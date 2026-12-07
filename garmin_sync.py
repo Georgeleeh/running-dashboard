@@ -1,0 +1,394 @@
+"""Fetch running activities from Garmin Connect and cache them locally."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+TOKENSTORE = Path(os.getenv("GARMINTOKENS", "~/.garminconnect")).expanduser()
+DATA_DIR = Path(__file__).parent / "data"
+CACHE_FILE = DATA_DIR / "runs.json"
+PACE_EXCLUDE_FILE = Path(__file__).parent / "pace_exclude.json"
+EFFORTS_FILE = DATA_DIR / "garmin_efforts.json"   # best efforts by Garmin activity id
+PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this week's workouts
+FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
+
+RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running",
+             "indoor_running", "street_running", "virtual_run", "ultra_run"}
+
+
+def _slim(a: dict) -> dict:
+    """Keep only the fields the dashboard uses."""
+    return {
+        "id": a.get("activityId"),
+        "name": a.get("activityName") or "Run",
+        "type": (a.get("activityType") or {}).get("typeKey", "running"),
+        "start": a.get("startTimeLocal"),            # "YYYY-MM-DD HH:MM:SS"
+        "start_gmt": a.get("startTimeGMT"),          # used to match Strava activities
+        "distance_m": a.get("distance") or 0.0,
+        "duration_s": a.get("movingDuration") or a.get("duration") or 0.0,
+        "elevation_m": a.get("elevationGain") or 0.0,
+        "avg_hr": a.get("averageHR"),
+        "max_hr": a.get("maxHR"),
+        "calories": a.get("calories"),
+        "cadence": a.get("averageRunningCadenceInStepsPerMinute"),
+        "manual": bool(a.get("manualActivity")),
+    }
+
+
+def sync_from_garmin(days: int = 365) -> dict:
+    """Pull the last `days` of runs using saved tokens; write and return the cache."""
+    from garminconnect import Garmin  # imported lazily so demo mode needs no login
+
+    if not TOKENSTORE.exists():
+        raise RuntimeError("Not signed in yet. Run `python login.py` in a terminal first.")
+
+    client = Garmin()
+    client.login(str(TOKENSTORE))  # loads + refreshes tokens; no password needed
+
+    start = (date.today() - timedelta(days=days)).isoformat()
+    activities = client.get_activities_by_date(start, date.today().isoformat())
+    runs = [_slim(a) for a in activities
+            if (a.get("activityType") or {}).get("typeKey") in RUN_TYPES]
+    runs.sort(key=lambda r: r["start"] or "")
+
+    payload = {
+        "athlete": client.get_full_name(),
+        "synced_at": datetime.now().isoformat(timespec="seconds"),
+        "source": "garmin",
+        "runs": runs,
+    }
+    DATA_DIR.mkdir(exist_ok=True)
+    CACHE_FILE.write_text(json.dumps(payload, indent=1))
+    return payload
+
+
+def apply_pace_exclusions(payload: dict) -> dict:
+    """Flag runs listed in pace_exclude.json so the UI leaves them out of pace stats."""
+    ids: set = set()
+    if PACE_EXCLUDE_FILE.exists():
+        ids = {str(i) for i in json.loads(PACE_EXCLUDE_FILE.read_text()).get("ids", [])}
+    for r in payload.get("runs", []):
+        r["pace_excluded"] = str(r.get("id")) in ids
+    return payload
+
+
+def load_efforts() -> dict:
+    return json.loads(EFFORTS_FILE.read_text()) if EFFORTS_FILE.exists() else {}
+
+
+def fetch_efforts(runs: list[dict], limit: int = 40) -> int:
+    """Download the original file for runs with no best efforts yet and work them out.
+
+    Capped per sync to stay polite to Garmin; the rest are picked up on later syncs.
+    Returns how many runs were processed.
+    """
+    import io
+    import zipfile
+    from garminconnect import Garmin
+    import efforts
+
+    cache = load_efforts()
+    todo = [r for r in runs if not r.get("efforts") and str(r["id"]) not in cache
+            and r.get("source") != "strava" and (r.get("distance_m") or 0) >= 1000][-limit:]
+    if not todo:
+        return 0
+    client = Garmin()
+    client.login(str(TOKENSTORE))
+    for r in todo:
+        try:
+            raw = client.download_activity(str(r["id"]), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
+                cache[str(r["id"])] = efforts.efforts_from_file(name, z.read(name), r.get("distance_m"))
+        except Exception:
+            cache[str(r["id"])] = {}   # don't retry a file that can't be read
+    DATA_DIR.mkdir(exist_ok=True)
+    EFFORTS_FILE.write_text(json.dumps(cache))
+    return len(todo)
+
+
+def apply_efforts(runs: list[dict]) -> None:
+    """Prefer efforts worked out from Garmin's own file over the Strava copy."""
+    cache = load_efforts()
+    for r in runs:
+        e = cache.get(str(r["id"]))
+        if e:
+            r["efforts"] = e
+
+
+STEP_LABELS = {"warmup": "Warm up", "cooldown": "Cool down", "interval": "Run", "recovery": "Recover",
+               "rest": "Rest", "repeat": "Repeat", "other": "Other", "main": "Run"}
+
+
+def _typical_speed(days: int = 28) -> float:
+    """Your average speed (m/s) over recent runs; used when a step has no pace target."""
+    cache = load_cache() or {"runs": []}
+    since = (date.today() - timedelta(days=days)).isoformat()
+    recent = [r for r in cache["runs"] if (r.get("start") or "") >= since and r.get("duration_s")] or cache["runs"]
+    dist = sum(r.get("distance_m") or 0 for r in recent)
+    secs = sum(r.get("duration_s") or 0 for r in recent)
+    return dist / secs if secs else 2.5   # 2.5 m/s = 6:40/km
+
+
+def _simplify_steps(steps: list[dict], typical: float) -> list[dict]:
+    """Garmin workout steps -> what the dashboard shows, with distance/time estimates.
+
+    Pace targets come as a speed range in m/s; estimates use the middle of the range,
+    or your typical pace when the step has no pace target.
+    """
+    out = []
+    for st in sorted(steps or [], key=lambda x: x.get("stepOrder") or 0):
+        kind = (st.get("stepType") or {}).get("stepTypeKey") or "other"
+        if st.get("type") == "RepeatGroupDTO" or kind == "repeat":
+            children = _simplify_steps(st.get("workoutSteps") or [], typical)
+            n = int(st.get("numberOfIterations") or st.get("endConditionValue") or 1)
+            est_m = n * sum(c["est_m"] or 0 for c in children)
+            est_s = n * sum(c["est_s"] or 0 for c in children)
+            out.append({"kind": "repeat", "label": f"Repeat {n}×", "times": n, "steps": children,
+                        "est_m": est_m or None, "est_s": est_s or None,
+                        "skip_last_rest": bool(st.get("skipLastRestStep"))})
+            continue
+        cond = (st.get("endCondition") or {}).get("conditionTypeKey")
+        val = st.get("endConditionValue")
+        target = (st.get("targetType") or {}).get("workoutTargetTypeKey")
+        fast = slow = None
+        if target in ("pace.zone", "speed.zone") and st.get("targetValueOne") and st.get("targetValueTwo"):
+            fast, slow = sorted([st["targetValueOne"], st["targetValueTwo"]], reverse=True)   # m/s
+        speed = (fast + slow) / 2 if fast else typical
+        secs = metres = None
+        if cond == "time" and val:
+            secs, metres = float(val), float(val) * speed
+        elif cond == "distance" and val:
+            metres, secs = float(val), float(val) / speed
+        hr = None
+        if target == "heart.rate.zone":
+            lo, hi = st.get("targetValueOne"), st.get("targetValueTwo")
+            hr = f"{int(lo)}–{int(hi)} bpm" if lo and hi and lo > 30 else (f"HR zone {st.get('zoneNumber')}" if st.get("zoneNumber") else "heart rate")
+        out.append({
+            "kind": kind, "label": STEP_LABELS.get(kind, kind.replace("_", " ").title()),
+            "end": cond if cond in ("time", "distance") else "open",   # open = press lap to finish
+            "seconds": float(val) if cond == "time" and val else None,
+            "metres": float(val) if cond == "distance" and val else None,
+            "fast": fast, "slow": slow, "hr": hr,
+            "est_m": metres, "est_s": secs, "estimated_from": "target" if fast else "typical",
+            "note": st.get("description") or "",
+        })
+    return out
+
+
+def _workout_steps(client, uuid: str, typical: float) -> dict | None:
+    """Steps of one Garmin Coach workout (the call behind Garmin Connect's workout page)."""
+    full = client.connectapi(f"{client.garmin_connect_workout_service_url}/fbt-adaptive/{uuid}")
+    steps = []
+    for seg in sorted(full.get("workoutSegments") or [], key=lambda x: x.get("segmentOrder") or 0):
+        steps += _simplify_steps(seg.get("workoutSteps") or [], typical)
+    # Garmin leaves the recovery after the final rep out of its own estimates even when
+    # skipLastRestStep isn't set; mirror that whenever it's what makes the totals agree.
+    garmin_s = full.get("estimatedDurationInSecs")
+    total_s = sum(s["est_s"] or 0 for s in steps)
+    for grp in (x for x in steps if x["kind"] == "repeat" and x["steps"]):
+        last = grp["steps"][-1]
+        if last["kind"] in ("recovery", "rest") and last["est_s"] and (
+                grp["skip_last_rest"] or (garmin_s and abs(total_s - last["est_s"] - garmin_s) < 1)):
+            grp["skip_last_rest"] = True
+            grp["est_s"] -= last["est_s"]
+            grp["est_m"] -= last["est_m"] or 0
+            total_s -= last["est_s"]
+    est_m = sum(s["est_m"] or 0 for s in steps) or None
+    est_s = total_s or garmin_s
+    return {"steps": steps, "est_m": full.get("estimatedDistanceInMeters") or est_m, "est_s": est_s,
+            "effect": full.get("trainingEffectLabel"),
+            "aerobic_te": full.get("estimatedTrainingEffect"),
+            "anaerobic_te": full.get("estimatedAnaerobicTrainingEffect")}
+
+
+def fetch_plan() -> dict | None:
+    """Fetch the active running plan (e.g. Garmin Coach) and its workouts for this week.
+
+    Garmin Coach (adaptive) plans only publish the current Monday-Sunday week; it
+    re-plans the next week from how this one went. Returns None when no plan is active.
+    """
+    from garminconnect import Garmin
+
+    client = Garmin()
+    client.login(str(TOKENSTORE))
+    active = (client.get_active_training_plans() or {}).get("trainingPlanList") or []
+    running = [p for p in active
+               if (p.get("trainingType") or {}).get("typeKey", "").lower() == "running"]
+    if not running:
+        plan = None
+    else:
+        meta = running[0]
+        pid = meta["trainingPlanId"]
+        adaptive = meta.get("trainingPlanCategory") == "FBT_ADAPTIVE"
+        detail = (client.get_adaptive_training_plan_by_id(pid) if adaptive
+                  else client.get_training_plan_by_id(pid)) or {}
+        today = date.today().isoformat()
+        phases = [{"phase": p.get("trainingPhase"), "start": p.get("startDate"), "end": p.get("endDate")}
+                  for p in detail.get("adaptivePlanPhases") or []]
+        current = next((p["phase"] for p in phases if p["start"] <= today <= p["end"]), None)
+        workouts, week, typical = [], None, _typical_speed()
+        for t in sorted(detail.get("taskList") or [], key=lambda t: (t.get("calendarDate") or "", t.get("workoutOrder") or 0)):
+            w = t.get("taskWorkout") or {}
+            week = week or t.get("weekId")
+            workouts.append({
+                "date": t.get("calendarDate"),
+                "name": w.get("workoutName") or ("Rest" if w.get("restDay") else "Workout"),
+                "description": w.get("workoutDescription") or "",
+                "duration_s": w.get("estimatedDurationInSecs"),
+                "rest": bool(w.get("restDay")),
+                "key": bool(t.get("keyWorkout")),
+                "long": bool(t.get("longWkt")),
+                "effect": w.get("trainingEffectLabel"),
+                "status": w.get("adaptiveCoachingWorkoutStatus"),
+            })
+            if adaptive and w.get("workoutUuid") and not w.get("restDay"):
+                try:
+                    workouts[-1].update(_workout_steps(client, w["workoutUuid"], typical))
+                except Exception:
+                    pass   # the card still shows; just without steps
+        plan = {
+            "id": pid, "name": detail.get("name") or meta.get("name"),
+            "adaptive": adaptive,
+            "start": (meta.get("startDate") or "")[:10], "end": (meta.get("endDate") or "")[:10],
+            "weeks": meta.get("durationInWeeks"), "week": week,
+            "phases": phases, "phase": current,
+            "workouts": workouts,
+        }
+    DATA_DIR.mkdir(exist_ok=True)
+    PLAN_FILE.write_text(json.dumps({"fetched_at": datetime.now().isoformat(timespec="seconds"), "plan": plan}, indent=1))
+    return plan
+
+
+def load_plan(max_age_h: float = 3) -> dict | None:
+    """Cached plan, refreshed from Garmin when older than max_age_h (Coach re-plans daily)."""
+    if PLAN_FILE.exists():
+        cached = json.loads(PLAN_FILE.read_text())
+        age = datetime.now() - datetime.fromisoformat(cached["fetched_at"])
+        if age < timedelta(hours=max_age_h) and cached.get("fetched_at", "")[:10] == date.today().isoformat():
+            return cached["plan"]
+    return fetch_plan()
+
+
+def _hms(v) -> float | None:
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str) and ":" in v:
+        h, m, s = (v.split(":") + ["0", "0"])[:3] if v.count(":") == 2 else ("0", *v.split(":"))
+        return int(h) * 3600 + int(m) * 60 + float(s)
+    return None
+
+
+def fetch_fitness() -> dict:
+    """Garmin's race predictions (today + monthly history) and heart-rate zones."""
+    from garminconnect import Garmin
+
+    client = Garmin()
+    client.login(str(TOKENSTORE))
+    out: dict = {"fetched_at": datetime.now().isoformat(timespec="seconds")}
+    keys = {"5k": "time5K", "10k": "time10K", "half": "timeHalfMarathon", "marathon": "timeMarathon"}
+    try:
+        latest = client.get_race_predictions() or {}
+        out["race_predictions"] = {k: _hms(latest.get(v)) for k, v in keys.items()}
+        hist = client.get_race_predictions((date.today() - timedelta(days=200)).isoformat(),
+                                           date.today().isoformat(), "monthly") or []
+        out["race_history"] = [{"date": h.get("calendarDate"), **{k: _hms(h.get(v)) for k, v in keys.items()}}
+                               for h in hist if isinstance(h, dict)]
+    except Exception:
+        out["race_predictions"] = None
+    try:
+        zones = client.get_heart_rate_zones() or []
+        z = next((z for z in zones if z.get("sport") in ("RUNNING", "DEFAULT")), zones[0] if zones else None)
+        if z:
+            out["hr_zones"] = {k: z.get(k) for k in ("zone1Floor", "zone2Floor", "zone3Floor", "zone4Floor",
+                                                    "zone5Floor", "maxHeartRateUsed")}
+    except Exception:
+        pass
+    # fitness metrics, a year of history each, kept as [date, value] pairs
+    today, start = date.today().isoformat(), (date.today() - timedelta(days=365)).isoformat()
+    try:
+        out["vo2max"] = [[g["calendarDate"], g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue")]
+                         for g in (m.get("generic") for m in client.get_max_metrics_range(start, today) or [])
+                         if g and (g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue"))]
+    except Exception:
+        pass
+    try:
+        r = client.connectapi(f"{client.garmin_connect_rhr_url}/{client.display_name}",
+                              params={"fromDate": start, "untilDate": today, "metricId": 60})
+        out["rhr"] = [[x["calendarDate"], x["value"]]
+                      for x in r["allMetrics"]["metricsMap"]["WELLNESS_RESTING_HEART_RATE"] if x.get("value")]
+    except Exception:
+        pass
+    try:
+        hrv = (client.get_hrv_data_range((date.today() - timedelta(days=180)).isoformat(), today) or {}).get("hrvSummaries") or []
+        out["hrv"] = [[h["calendarDate"], h.get("weeklyAvg"), h.get("lastNightAvg")] for h in hrv if h.get("weeklyAvg")]
+        if hrv:
+            last = hrv[-1]
+            out["hrv_now"] = {k: last.get(k) for k in ("calendarDate", "weeklyAvg", "lastNightAvg", "status", "baseline")}
+    except Exception:
+        pass
+    try:
+        fa = client.get_fitnessage_data(today) or {}
+        out["fitness_age"] = {k: fa.get(k) for k in ("chronologicalAge", "fitnessAge", "achievableFitnessAge")}
+        out["fitness_age_history"] = [[w["calendarDate"], w["values"]["fitnessAge"]]
+                                      for w in client.get_fitness_age_weekly(weeks=52) or []
+                                      if (w.get("values") or {}).get("fitnessAge")]
+    except Exception:
+        pass
+    DATA_DIR.mkdir(exist_ok=True)
+    FITNESS_FILE.write_text(json.dumps(out, indent=1))
+    return out
+
+
+def load_fitness(max_age_h: float = 12) -> dict:
+    if FITNESS_FILE.exists():
+        cached = json.loads(FITNESS_FILE.read_text())
+        if datetime.now() - datetime.fromisoformat(cached["fetched_at"]) < timedelta(hours=max_age_h):
+            return cached
+    try:
+        return fetch_fitness()
+    except Exception:
+        return json.loads(FITNESS_FILE.read_text()) if FITNESS_FILE.exists() else {}
+
+
+def load_cache() -> dict | None:
+    if CACHE_FILE.exists():
+        return json.loads(CACHE_FILE.read_text())
+    return None
+
+
+def demo_data(days: int = 365, seed: int = 7) -> dict:
+    """Plausible fake training year so the dashboard can be tried without Garmin."""
+    rng = random.Random(seed)
+    runs, today = [], date.today()
+    names = ["Morning Run", "Easy Run", "Tempo Run", "Lunch Run", "Intervals",
+             "Park Run", "Recovery Jog", "Hill Repeats"]
+    for i in range(days, -1, -1):
+        d = today - timedelta(days=i)
+        fitness = 1 + 0.25 * (days - i) / days            # slowly getting fitter
+        if rng.random() > (0.62 if d.weekday() != 6 else 0.85):
+            continue
+        long_run = d.weekday() == 6
+        km = rng.uniform(12, 22) if long_run else rng.uniform(4, 10)
+        km *= 0.9 + 0.1 * fitness
+        pace = rng.gauss(330 if not long_run else 350, 18) / fitness ** 0.35  # s/km
+        hr = rng.gauss(148 if not long_run else 142, 6)
+        h = rng.choice([6, 7, 12, 18]) if not long_run else 8
+        runs.append({
+            "id": i, "name": "Long Run" if long_run else rng.choice(names),
+            "type": "running",
+            "start": f"{d.isoformat()} {h:02d}:{rng.randint(0, 59):02d}:00",
+            "distance_m": round(km * 1000, 1),
+            "duration_s": round(km * pace),
+            "elevation_m": round(abs(rng.gauss(60, 40)) * km / 8),
+            "avg_hr": round(hr), "max_hr": round(hr + rng.uniform(12, 30)),
+            "calories": round(km * 68),
+            "cadence": round(rng.gauss(172, 4)),
+        })
+    return {"athlete": "Demo Runner", "synced_at": datetime.now().isoformat(timespec="seconds"),
+            "source": "demo", "runs": runs}

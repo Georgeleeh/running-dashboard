@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Local data: your synced runs, plan, fitness and Strava caches
+data/
+
+# Personal settings (activity IDs). The app works without them and creates races.json when needed.
+pace_exclude.json
+races.json
+
+# Strava exports, in case one is dropped into the folder
+export_*.zip
+activities.csv
+
+# Secrets, if ever added
+.env
+
+# Editor / OS / tooling
+.claude/
+.DS_Store
+.vscode/
+.idea/

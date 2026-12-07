@@ -1,0 +1,880 @@
+// Garmin run dashboard - vanilla JS + SVG, no dependencies.
+(() => {
+  const state = { data: null, days: 365, unit: localStorage.getItem("unit") || "km",
+    paceMode: localStorage.getItem("paceMode") || "all", predDist: "marathon", pred: null, tagFilter: "all" };
+  const $ = (s) => document.querySelector(s);
+  const tip = $("#tip");
+  const NS = "http://www.w3.org/2000/svg";
+  const MI = 1609.344;
+
+  // ---------- formatting ----------
+  const perUnit = () => (state.unit === "km" ? 1000 : MI);
+  const dist = (m, dp = 1) => (m / perUnit()).toFixed(dp);
+  const noPace = (r) => r.manual || r.pace_excluded;
+  const paceSec = (r) => r.duration_s / (r.distance_m / perUnit());
+  const fmtPace = (s) => {
+    if (!isFinite(s)) return "–";
+    const m = Math.floor(s / 60), ss = Math.round(s % 60);
+    return ss === 60 ? `${m + 1}:00` : `${m}:${String(ss).padStart(2, "0")}`;
+  };
+  const fmtDur = (s) => {
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = Math.round(s % 60);
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${m}:${String(ss).padStart(2, "0")}`;
+  };
+  const hours = (s) => (s / 3600).toFixed(s < 36000 ? 1 : 0);
+  const elev = (m) => (state.unit === "km" ? `${Math.round(m).toLocaleString()} m` : `${Math.round(m * 3.28084).toLocaleString()} ft`);
+  const parseDate = (s) => new Date(s.replace(" ", "T"));
+  const dfmt = (d, o = { day: "numeric", month: "short" }) => d.toLocaleDateString(undefined, o);
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+  const el = (tag, attrs = {}, parent) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const niceMax = (v) => {
+    if (v <= 0) return 1;
+    const p = 10 ** Math.floor(Math.log10(v)), f = v / p;
+    return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((c) => f <= c) * p;
+  };
+
+  // ---------- tooltip ----------
+  const showTip = (html, ev) => {
+    tip.innerHTML = html; tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+    if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+    tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+  };
+  const hideTip = () => { tip.hidden = true; };
+
+  // ---------- data slicing ----------
+  const allRuns = () => (state.data?.runs || []).filter((r) => r.start && r.distance_m > 0)
+    .map((r) => ({ ...r, date: parseDate(r.start), label: escapeHtml(r.title || r.name) }));
+  // Ranges cover whole weeks: they start on the Monday on or before (today - days + 1),
+  // so the first week in the weekly chart is never cut short.
+  const rangeStart = () => mondayOf(new Date(Date.now() - (state.days - 1) * 864e5));
+  const tomorrow = () => { const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() + 1); return t; };
+  const inWindow = (runs, from, to) => runs.filter((r) => r.date >= from && r.date < to);
+
+  // ---------- KPIs ----------
+  function renderKpis(runs, prev) {
+    const sum = (a, k) => a.reduce((t, r) => t + (r[k] || 0), 0);
+    const avgPace = (all) => { const a = all.filter((r) => !noPace(r)); return sum(a, "duration_s") / (sum(a, "distance_m") / perUnit()); };
+    const hrRuns = runs.filter((r) => r.avg_hr);
+    const avgHr = hrRuns.length ? Math.round(hrRuns.reduce((t, r) => t + r.avg_hr * r.duration_s, 0) / sum(hrRuns, "duration_s")) : null;
+    const pct = (a, b) => {
+      if (!b) return prev.length ? "" : "no earlier data to compare";
+      const p = Math.round(((a - b) / b) * 100);
+      return `${p >= 0 ? "▲" : "▼"} ${Math.abs(p)}% vs previous`;
+    };
+    const paceDelta = () => {
+      if (!prev.length || !runs.length) return "";
+      const d = avgPace(runs) - avgPace(prev);
+      return `${d <= 0 ? "▲ faster" : "▼ slower"} by ${fmtPace(Math.abs(d))} vs previous`;
+    };
+    const tiles = [
+      ["Distance", Math.round(sum(runs, "distance_m") / perUnit()).toLocaleString(), state.unit, pct(sum(runs, "distance_m"), sum(prev, "distance_m"))],
+      ["Runs", runs.length, "", pct(runs.length, prev.length)],
+      ["Time", hours(sum(runs, "duration_s")), "h", pct(sum(runs, "duration_s"), sum(prev, "duration_s"))],
+      ["Avg pace", runs.length ? fmtPace(avgPace(runs)) : "–", `/${state.unit}`, paceDelta()],
+      ["Elevation", elev(sum(runs, "elevation_m")).split(" ")[0], state.unit === "km" ? "m" : "ft", pct(sum(runs, "elevation_m"), sum(prev, "elevation_m"))],
+      ["Avg heart rate", avgHr ?? "–", avgHr ? "bpm" : "", ""],
+    ];
+    $("#kpis").innerHTML = tiles.map(([l, v, u, d]) =>
+      `<div class="kpi"><div class="label">${l}</div><div class="value">${v}<small>${u}</small></div><div class="delta">${d || "&nbsp;"}</div></div>`).join("");
+  }
+
+  // ---------- weekly bars ----------
+  function renderWeekly(runs) {
+    const host = $("#weekly"); host.innerHTML = "";
+    const weeks = new Map();
+    const start = rangeStart();
+    for (let d = new Date(start); d <= new Date(); d.setDate(d.getDate() + 7)) weeks.set(dayKey(d), { start: new Date(d), m: 0, n: 0, s: 0 });
+    for (const r of runs) {
+      const w = weeks.get(dayKey(mondayOf(r.date)));
+      if (w) { w.m += r.distance_m; w.n++; w.s += r.duration_s; }
+    }
+    const data = [...weeks.values()];
+    const firstIdx = data.findIndex((w) => w.n > 0);
+    const active = firstIdx < 0 ? [] : data.slice(firstIdx);
+    const avg = active.length ? active.reduce((t, w) => t + w.m, 0) / active.length / perUnit() : 0;
+    $("#weekly-hint").textContent = `avg ${avg.toFixed(1)} ${state.unit}/week`;
+
+    const W = host.clientWidth || 900, H = 230, P = { l: 36, r: 8, t: 10, b: 24 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Weekly distance bar chart" }, host);
+    const max = niceMax(Math.max(...data.map((w) => w.m / perUnit()), 1));
+    const y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
+    for (let i = 0; i <= 4; i++) {
+      const v = (max / 4) * i;
+      el("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gridline" }, svg);
+      el("text", { x: P.l - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = +v.toFixed(1);
+    }
+    const slot = (W - P.l - P.r) / data.length, gap = Math.max(2, slot * 0.22), bw = slot - gap;
+    const labelEvery = Math.ceil(data.length / Math.floor((W - P.l) / 60));
+    data.forEach((w, i) => {
+      const v = w.m / perUnit(), x = P.l + i * slot + gap / 2, top = y(v), base = y(0);
+      if (v > 0) {
+        const h = base - top, r = Math.min(4, bw / 2, h);
+        // rounded data-end, square baseline
+        el("path", { class: "bar", d: `M${x},${base}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${base}Z` }, svg);
+      }
+      if (i % labelEvery === 0) el("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }, svg).textContent = dfmt(w.start);
+      const hit = el("rect", { class: "hit", x: P.l + i * slot, y: P.t, width: slot, height: H - P.t - P.b }, svg);
+      hit.addEventListener("mousemove", (ev) => showTip(
+        `<b>Week of ${dfmt(w.start, { day: "numeric", month: "short", year: "numeric" })}</b>${v.toFixed(1)} ${state.unit} · ${w.n} run${w.n === 1 ? "" : "s"}<br><span class="muted">${fmtDur(w.s)} moving</span>`, ev));
+      hit.addEventListener("mouseleave", hideTip);
+    });
+  }
+
+  // ---------- pace trend ----------
+  function renderPace(runs) {
+    const host = $("#pace"); host.innerHTML = "";
+    const easy = state.paceMode === "easy";
+    const tr = easy ? state.pred?.easy_trend : null;
+    const easyIds = new Set(state.pred?.easy_ids || []);
+    const conv = perUnit() / 1000;                       // trend paces come in s/km
+    let pts = runs.filter((r) => !noPace(r) && r.distance_m >= 1000 && r.duration_s > 0)
+      .map((r) => ({ r, p: paceSec(r) }))
+      .filter((d) => d.p < (state.unit === "km" ? 900 : 1450)); // drop walks / GPS junk
+    if (easy) pts = pts.filter((d) => easyIds.has(d.r.id));
+    $("#pace-legend").innerHTML = easy
+      ? `<span><i class="dot"></i>Easy run</span><span><i class="line"></i>Trend</span><span><i class="line dash"></i>Projection</span><span><i class="band"></i>Likely range</span>`
+      : `<span><i class="dot"></i>Each run</span><span><i class="line"></i>10-run average</span>`;
+    if (easy && !state.pred) { host.innerHTML = `<p class="empty">Working out your easy-pace trend…</p>`; return; }
+    if (pts.length < 2) { host.innerHTML = `<p class="empty">Not enough ${easy ? "easy " : ""}runs in this range.</p>`; return; }
+    const avg = pts.map((_, i) => {
+      const w = pts.slice(Math.max(0, i - 9), i + 1);
+      return w.reduce((t, d) => t + d.r.duration_s, 0) / (w.reduce((t, d) => t + d.r.distance_m, 0) / perUnit());
+    });
+
+    const W = host.clientWidth || 500, H = 250, P = { l: 44, r: 10, t: 10, b: 24 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Pace per run with 10-run average" }, host);
+    const proj = (tr?.projection || []).map((q) => ({ t: parseDate(q.date + " 12:00:00").getTime(), p: q.pace * conv, lo: q.lo * conv, hi: q.hi * conv }));
+    const t0 = pts[0].r.date.getTime(), t1 = Math.max(pts.at(-1).r.date.getTime(), proj.at(-1)?.t || 0) || t0 + 1;
+    const ps = pts.map((d) => d.p).concat(proj.flatMap((q) => [q.lo, q.hi]));
+    const lo = Math.floor((Math.min(...ps) - 10) / 30) * 30, hi = Math.ceil((Math.max(...ps) + 10) / 30) * 30;
+    const x = (t) => P.l + (W - P.l - P.r) * ((t - t0) / Math.max(1, t1 - t0));
+    const y = (p) => P.t + (H - P.t - P.b) * ((p - lo) / (hi - lo)); // faster = higher
+    const step = Math.max(30, Math.ceil((hi - lo) / 5 / 30) * 30);
+    for (let p = lo; p <= hi; p += step) {
+      el("line", { x1: P.l, x2: W - P.r, y1: y(p), y2: y(p), class: "gridline" }, svg);
+      el("text", { x: P.l - 8, y: y(p) + 4, "text-anchor": "end" }, svg).textContent = fmtPace(p);
+    }
+    const nTicks = Math.max(2, Math.floor((W - P.l) / 90));
+    for (let i = 0; i < nTicks; i++) {
+      const t = t0 + ((t1 - t0) * i) / (nTicks - 1);
+      el("text", { x: x(t), y: H - 6, "text-anchor": i === 0 ? "start" : i === nTicks - 1 ? "end" : "middle" }, svg).textContent = dfmt(new Date(t));
+    }
+    if (proj.length) {
+      const now = proj[0].t;
+      el("rect", { class: "future", x: x(now), y: P.t, width: Math.max(0, x(t1) - x(now)), height: H - P.t - P.b }, svg);
+      el("path", { class: "band", d: proj.map((q, i) => `${i ? "L" : "M"}${x(q.t).toFixed(1)},${y(q.lo).toFixed(1)}`).join("")
+        + [...proj].reverse().map((q) => `L${x(q.t).toFixed(1)},${y(q.hi).toFixed(1)}`).join("") + "Z" }, svg);
+      el("text", { x: x(now) + 4, y: P.t + 11 }, svg).textContent = "Projection";
+    }
+    const dots = pts.map((d) => el("circle", { class: "pt", cx: x(d.r.date.getTime()), cy: y(d.p), r: 4 }, svg));
+    if (tr) {
+      // the fitted line is straight: clip it to the chart's start (the range may be shorter than the fit)
+      const [a, b] = tr.fit.map((f) => ({ t: parseDate(f.date + " 12:00:00").getTime(), p: f.pace * conv }));
+      const at = (t) => a.p + ((b.p - a.p) * (t - a.t)) / Math.max(1, b.t - a.t);
+      const ta = Math.max(a.t, t0);
+      el("path", { class: "avg", d: `M${x(ta)},${y(at(ta))}L${x(b.t)},${y(b.p)}` }, svg);
+      el("path", { class: "avg dash", d: proj.map((q, i) => `${i ? "L" : "M"}${x(q.t).toFixed(1)},${y(q.p).toFixed(1)}`).join("") }, svg);
+    } else {
+      el("path", { class: "avg", d: pts.map((d, i) => `${i ? "L" : "M"}${x(d.r.date.getTime()).toFixed(1)},${y(avg[i]).toFixed(1)}`).join("") }, svg);
+    }
+    const cross = el("line", { class: "cross", y1: P.t, y2: H - P.b, visibility: "hidden" }, svg);
+    const hit = el("rect", { class: "hit", x: P.l, y: P.t, width: W - P.l - P.r, height: H - P.t - P.b }, svg);
+    let last = -1;
+    hit.addEventListener("mousemove", (ev) => {
+      const b = svg.getBoundingClientRect(), mx = ((ev.clientX - b.left) / b.width) * W;
+      let i = 0, best = Infinity;
+      pts.forEach((d, j) => { const dd = Math.abs(x(d.r.date.getTime()) - mx); if (dd < best) { best = dd; i = j; } });
+      if (last >= 0) dots[last].classList.remove("on");
+      const q = proj.length > 1 && mx > x(proj[0].t) + 6 ? proj.reduce((m, p) => (Math.abs(x(p.t) - mx) < Math.abs(x(m.t) - mx) ? p : m)) : null;
+      if (q) {
+        last = -1;
+        cross.setAttribute("x1", x(q.t)); cross.setAttribute("x2", x(q.t)); cross.setAttribute("visibility", "visible");
+        showTip(`<b>Projected easy pace</b><span class="muted">week of ${dfmt(new Date(q.t), { day: "numeric", month: "short", year: "numeric" })}</span><br>${fmtPace(q.p)} /${state.unit}<br><span class="muted">likely ${fmtPace(q.lo)}–${fmtPace(q.hi)}</span>`, ev);
+        return;
+      }
+      dots[i].classList.add("on"); last = i;
+      const cx = x(pts[i].r.date.getTime());
+      cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      const r = pts[i].r;
+      showTip(`<b>${r.label}</b><span class="muted">${dfmt(r.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span><br>Pace ${fmtPace(pts[i].p)} /${state.unit} · ${dist(r.distance_m)} ${state.unit}<br>${easy ? `Avg HR ${r.avg_hr ? Math.round(r.avg_hr) + " bpm" : "–"}` : `10-run avg ${fmtPace(avg[i])} /${state.unit}`}`, ev);
+    });
+    hit.addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); if (last >= 0) dots[last].classList.remove("on"); });
+  }
+
+  // ---------- bests ----------
+  function renderBests(runs) {
+    const host = $("#bests");
+    if (!runs.length) { host.innerHTML = `<p class="empty">No runs in this range.</p>`; return; }
+    const by = (f) => runs.reduce((a, b) => (f(b) > f(a) ? b : a));
+    const longest = by((r) => r.distance_m);
+    const fast = runs.filter((r) => !noPace(r) && r.distance_m >= 5000);
+    const fastest = fast.length ? fast.reduce((a, b) => (paceSec(b) < paceSec(a) ? b : a)) : null;
+    const climb = by((r) => r.elevation_m || 0);
+    const weeks = {};
+    runs.forEach((r) => { const k = dayKey(mondayOf(r.date)); weeks[k] = (weeks[k] || 0) + r.distance_m; });
+    const [bwk, bwm] = Object.entries(weeks).sort((a, b) => b[1] - a[1])[0];
+    const card = (l, v, w) => `<div class="best"><div class="label">${l}</div><div class="value">${v}</div><div class="when">${w}</div></div>`;
+    host.innerHTML = [
+      card("Longest run", `${dist(longest.distance_m)} ${state.unit}`, `${longest.label} · ${dfmt(longest.date)}`),
+      card("Fastest pace (5k+)", fastest ? `${fmtPace(paceSec(fastest))} /${state.unit}` : "–", fastest ? `${dist(fastest.distance_m)} ${state.unit} · ${dfmt(fastest.date)}` : "No 5k+ runs"),
+      card("Biggest week", `${dist(bwm)} ${state.unit}`, `Week of ${dfmt(new Date(bwk + "T00:00"))}`),
+      card("Most climbing", elev(climb.elevation_m || 0), `${climb.label} · ${dfmt(climb.date)}`),
+      card("Longest time out", fmtDur(by((r) => r.duration_s).duration_s), dfmt(by((r) => r.duration_s).date)),
+      card("Run streak", `${streak(runs)} days`, "longest consecutive run days"),
+    ].join("");
+  }
+  function streak(runs) {
+    const days = [...new Set(runs.map((r) => dayKey(r.date)))].sort();
+    let best = 0, cur = 0, prev = null;
+    for (const d of days) {
+      const t = new Date(d + "T00:00").getTime();
+      cur = prev !== null && Math.round((t - prev) / 864e5) === 1 ? cur + 1 : 1;
+      best = Math.max(best, cur); prev = t;
+    }
+    return best;
+  }
+
+  // ---------- training plan (Garmin Coach): phase timeline + this week ----------
+  const PHASE_NAMES = { TRANSITION: "Start", BASE: "Base", BUILD: "Build", PEAK: "Peak", TAPER: "Taper", TARGET_EVENT_DAY: "Race" };
+  const nice = (s) => s.replace(/(\d)x(\d)/g, "$1×$2").replace(/\s*@\s*/g, " @ ");
+  const mins = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
+  function renderPlan(all) {
+    const plan = state.plan, box = $("#plan");
+    $("#plan-empty").hidden = !state.planLoaded || !!plan;
+    if (!plan) { box.hidden = true; return; }
+    box.hidden = false;
+    const today = dayKey(new Date());
+    const d = (s) => new Date(s + "T00:00");
+    $("#plan-name").textContent = plan.name;
+    const phase = PHASE_NAMES[plan.phase] || (plan.phase || "").toLowerCase();
+    $("#plan-sub").textContent = [plan.adaptive ? "Garmin Coach" : "Training plan", phase && `${phase} phase`,
+      plan.week && plan.weeks && `week ${plan.week} of ${plan.weeks}`].filter(Boolean).join(" · ");
+    const toGo = Math.round((d(plan.end) - d(today)) / 864e5);
+    $("#plan-countdown").innerHTML = toGo >= 0
+      ? `<b>${toGo}</b> day${toGo === 1 ? "" : "s"}<span>to race day · ${dfmt(d(plan.end), { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>` : "";
+
+    // phase timeline, proportional to each phase's length
+    const t0 = d(plan.start), t1 = d(plan.end), span = Math.max(1, t1 - t0);
+    $("#plan-phases").innerHTML = (plan.phases || []).map((p) => {
+      const days = Math.max(1, (d(p.end) - d(p.start)) / 864e5 + 1);
+      const cls = p.start <= today && today <= p.end ? "now" : p.end < today ? "done" : "";
+      const label = days >= 10 || cls === "now" ? `<span>${PHASE_NAMES[p.phase] || p.phase}</span>` : "";
+      return `<div class="seg ${cls}" style="flex:${days}" title="${PHASE_NAMES[p.phase] || p.phase}: ${dfmt(d(p.start))} – ${dfmt(d(p.end))}">${label}</div>`;
+    }).join("") + `<div class="today" style="left:calc(${Math.min(100, Math.max(0, ((d(today) - t0) / span) * 100))}% - 1px)" title="Today"></div>`;
+
+    // this week's days; a day counts as done if Garmin says so or you ran that day
+    const ranOn = new Set(all.map((r) => dayKey(r.date)));
+    renderWeekTotal(plan, all, today, ranOn);
+    $("#plan-week").innerHTML = (plan.workouts || []).map((w, i) => {
+      const isToday = w.date === today, past = w.date < today;
+      const done = !w.rest && (/^COMPLETE/.test(w.status || "") || ranOn.has(w.date));
+      const tags = [];
+      if (done) tags.push('<span class="tag ok">✓ Done</span>');
+      else if (past && !w.rest) tags.push('<span class="tag">Missed</span>');
+      if (w.key) tags.push('<span class="tag">Key</span>');
+      if (w.long) tags.push('<span class="tag">Long run</span>');
+      const date = d(w.date);
+      const open = w.steps?.length ? ` role="button" tabindex="0" data-w="${i}" aria-label="Show steps for ${escapeHtml(w.name)}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
+      return `<div class="day${w.rest ? " rest" : ""}${isToday ? " today" : ""}${past ? " past" : ""}${done ? " done" : ""}${open ? " clickable" : ""}"${open}>
+        <div class="dow"><span>${dfmt(date, { weekday: "short", day: "numeric" })}</span>${isToday ? "<em>Today</em>" : ""}</div>
+        <div class="wname">${w.rest ? "Rest day" : escapeHtml(w.name)}</div>
+        ${w.description ? `<div class="wdesc">${escapeHtml(nice(w.description))}</div>` : ""}
+        ${w.duration_s || w.est_s ? `<div class="wdur">${mins(w.est_s || w.duration_s)}${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}</div>` : ""}
+        <div class="tags">${tags.join("")}</div></div>`;
+    }).join("");
+  }
+
+  // Weekly total = what you've actually run this week + estimates for the workouts still to come.
+  // A day you've already run counts its real distance; missed past workouts count nothing.
+  function renderWeekTotal(plan, all, today, ranOn) {
+    const ws = plan.workouts || [];
+    if (!ws.length) { $("#plan-total").innerHTML = ""; return; }
+    const first = ws[0].date, last = ws.at(-1).date;
+    const doneRuns = all.filter((r) => { const k = dayKey(r.date); return k >= first && k <= last && k <= today; });
+    const doneM = doneRuns.reduce((t, r) => t + r.distance_m, 0);
+    const doneS = doneRuns.reduce((t, r) => t + (r.duration_s || 0), 0);
+    const ahead = ws.filter((w) => !w.rest && (w.date > today || (w.date === today && !ranOn.has(today))));
+    const planM = ahead.reduce((t, w) => t + (w.est_m || 0), 0);
+    const planS = ahead.reduce((t, w) => t + (w.est_s || w.duration_s || 0), 0);
+    const missed = ws.filter((w) => !w.rest && w.date < today && !ranOn.has(w.date)).length;
+    const total = doneM + planM;
+    // last Mon–Sun, for context
+    const lastStart = new Date(first + "T00:00"); lastStart.setDate(lastStart.getDate() - 7);
+    const prevM = all.filter((r) => r.date >= lastStart && dayKey(r.date) < first).reduce((t, r) => t + r.distance_m, 0);
+    const pct = (m) => (total ? (m / total) * 100 : 0);
+    const n = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+    // training load by Sunday if you do the rest of the plan: this week vs the average of it and the 3 weeks before
+    const monday = new Date(first + "T00:00"), back3 = new Date(monday); back3.setDate(back3.getDate() - 21);
+    const prev3 = all.filter((r) => r.date >= back3 && r.date < monday).reduce((t, r) => t + r.distance_m, 0);
+    const chronic = (prev3 + total) / 4;
+    const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic } : null;
+    const nowLoad = acwrSeries(all).at(-1);
+    state.weekLoad = load;
+    $("#plan-total").innerHTML = `
+      <div class="wt-head">
+        <div><span class="wt-label">This week</span><b>≈${dist(total)} ${state.unit}</b><span class="wt-time">${mins(doneS + planS)}</span></div>
+        <div class="wt-prev">Last week ${dist(prevM)} ${state.unit}</div>
+      </div>
+      ${load ? `<div class="wt-load" id="wt-load" tabindex="0">
+        <span class="wt-label">Training load</span>
+        <span class="load-chip ${acwrZone(load.v)[0]}">≈${load.v.toFixed(2)} by Sunday · ${acwrZone(load.v)[1]}</span>
+        ${nowLoad ? `<span class="wt-time">now ${nowLoad.v.toFixed(2)} (last 7 days)</span>` : ""}
+        ${loadMeter(load.v, nowLoad?.v)}
+      </div>` : ""}
+      <div class="wt-bar" role="img" aria-label="${dist(doneM)} ${state.unit} done, about ${dist(planM)} ${state.unit} planned">
+        <div class="wt-done" style="width:${pct(doneM)}%"></div><div class="wt-plan" style="width:${pct(planM)}%"></div>
+      </div>
+      <div class="wt-legend">
+        <span><i class="wt-done"></i>${dist(doneM)} ${state.unit} done · ${n(doneRuns.length, "run")}</span>
+        <span><i class="wt-plan"></i>≈${dist(planM)} ${state.unit} planned · ${n(ahead.length, "workout")}</span>
+        ${missed ? `<span>${n(missed, "missed workout")}</span>` : ""}
+      </div>`;
+  }
+
+  function loadMeter(v, now) {
+    const lo = 0.5, hi = 2.0, x = (u) => `${(100 * (Math.min(hi, Math.max(lo, u)) - lo)) / (hi - lo)}%`;
+    return `<span class="meter" aria-hidden="true">
+      <i class="z low" style="left:0;width:${x(0.8)}"></i><i class="z ok" style="left:${x(0.8)};width:calc(${x(1.3)} - ${x(0.8)})"></i>
+      <i class="z high" style="left:${x(1.3)};width:calc(${x(1.5)} - ${x(1.3)})"></i><i class="z risk" style="left:${x(1.5)};right:0"></i>
+      ${now != null ? `<i class="mk now" style="left:${x(now)}" title="now"></i>` : ""}<i class="mk" style="left:${x(v)}"></i></span>`;
+  }
+
+  // ---------- workout detail (steps, like Garmin Connect's workout page) ----------
+  const STEP_CLASS = { warmup: "easy", cooldown: "easy", interval: "hard", recovery: "rec", rest: "rec" };
+  const speedTxt = (s) => s.fast ? `${fmtPace(perUnit() / s.fast)}–${fmtPace(perUnit() / s.slow)} /${state.unit}` : (s.hr || "No target");
+  const approx = (m) => (m ? `≈${dist(m, 2)} ${state.unit}` : "");
+  const stepEnd = (s) => s.end === "time" ? fmtDur(s.seconds) : s.end === "distance" ? `${dist(s.metres, 2)} ${state.unit}` : "Lap button";
+  function flatten(steps) {   // expand repeats for the effort profile
+    const out = [];
+    for (const s of steps) {
+      if (s.kind !== "repeat") { out.push(s); continue; }
+      for (let k = 0; k < s.times; k++) {
+        const kids = flatten(s.steps);
+        out.push(...(k === s.times - 1 && s.skip_last_rest ? kids.slice(0, -1) : kids));
+      }
+    }
+    return out;
+  }
+  function stepRow(s) {
+    const est = s.end === "distance" ? (s.est_s ? `≈${fmtDur(s.est_s)}` : "") : approx(s.est_m);
+    return `<li class="step ${STEP_CLASS[s.kind] || "hard"}">
+      <div class="s-main"><b>${escapeHtml(s.label)}</b><span>${stepEnd(s)}</span></div>
+      <div class="s-sub"><span>${speedTxt(s)}</span><span class="est">${est}${s.estimated_from === "typical" && est ? "*" : ""}</span></div>
+      ${s.note ? `<div class="s-note">${escapeHtml(s.note)}</div>` : ""}</li>`;
+  }
+  function openWorkout(w) {
+    const date = new Date(w.date + "T00:00");
+    const flat = flatten(w.steps).filter((s) => s.est_s);
+    const total = flat.reduce((t, s) => t + s.est_s, 0) || 1;
+    const speeds = flat.map((s) => (s.fast ? (s.fast + s.slow) / 2 : 0)).filter(Boolean);
+    const lo = Math.min(...speeds, Infinity), hi = Math.max(...speeds, 0);
+    const profile = flat.map((s) => {
+      const v = s.fast ? (s.fast + s.slow) / 2 : lo;
+      const h = hi > lo ? 30 + 70 * ((v - lo) / (hi - lo)) : 60;
+      return `<div class="bar ${STEP_CLASS[s.kind] || "hard"}" style="flex:${s.est_s};height:${h}%" title="${escapeHtml(s.label)} · ${stepEnd(s)} · ${speedTxt(s)}"></div>`;
+    }).join("");
+    const usedTypical = JSON.stringify(w.steps).includes('"estimated_from":"typical"');
+    const list = w.steps.map((s) => s.kind !== "repeat" ? stepRow(s) : `
+      <li class="repeat"><div class="r-h"><b>${s.label}</b><span class="est">${approx(s.est_m)}${s.est_s ? ` · ${mins(s.est_s)}` : ""}</span></div>
+        <ol>${s.steps.map(stepRow).join("")}</ol>
+        ${s.skip_last_rest ? '<div class="s-note">No recovery after the last rep</div>' : ""}</li>`).join("");
+    const te = [w.aerobic_te && `Aerobic ${w.aerobic_te.toFixed(1)}`, w.anaerobic_te && `Anaerobic ${w.anaerobic_te.toFixed(1)}`].filter(Boolean).join(" · ");
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><div class="hint">${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}</div>
+        <h3 id="wkt-title">${escapeHtml(w.name)}</h3>${w.description ? `<div class="hint">${escapeHtml(nice(w.description))}</div>` : ""}</div>
+        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      <div class="w-stats">
+        <div><span>Time</span><b>${mins(w.est_s || w.duration_s)}</b></div>
+        <div><span>Distance</span><b>${w.est_m ? `≈${dist(w.est_m)} ${state.unit}` : "–"}</b></div>
+        ${te ? `<div><span>Training effect</span><b>${te}</b></div>` : ""}
+      </div>
+      <div class="profile" aria-hidden="true">${profile}</div>
+      <ol class="steps">${list}</ol>
+      <p class="foot">Distances are estimates: each step's time at the middle of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>`;
+    const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").focus();
+    $("#wkt-close").onclick = closeWorkout;
+  }
+  // ---------- run details (Runs page) ----------
+  const tagLabel = (t) => state.data?.tag_labels?.[t] || t.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const tagPills = (r) => (r.tags || []).map((t) => `<span class="pill t-${escapeHtml(t)}">${escapeHtml(tagLabel(t))}</span>`).join("")
+    + (r.all_out && !(r.tags || []).includes("race") ? `<span class="pill t-race">All-out</span>` : "");
+  const SOURCE_TXT = {
+    you: "Set by you.",
+    strava: "From the run type in Strava.",
+    title: "Guessed from the title (this run isn't in your Strava data).",
+  };
+  function openRun(id) {
+    const r = allRuns().find((x) => String(x.id) === String(id));
+    if (!r) return;
+    const used = state.pred?.races_used?.some((u) => String(u.id) === String(r.id));
+    const ignored = r.all_out && state.pred?.races_used && !used && r.all_out_source !== "you";
+    const effs = PB_DISTANCES.filter(([k]) => r.efforts?.[k]).map(([k, name, m]) =>
+      `<div><span>${name}</span><b>${fmtDur(Math.round(r.efforts[k]))}</b><small>${fmtPace(r.efforts[k] / (m / perUnit()))} /${state.unit}</small></div>`).join("");
+    const stat = (k, v) => (v ? `<div><span>${k}</span><b>${v}</b></div>` : "");
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><div class="hint">${dfmt(r.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
+        <h3 id="wkt-title">${r.label}</h3>
+        <div class="pills">${tagPills(r)}</div></div>
+        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      ${r.description ? `<p class="r-desc">${escapeHtml(r.description)}</p>` : ""}
+      <div class="w-stats r-stats">
+        ${stat("Distance", `${dist(r.distance_m, 2)} ${state.unit}`)}${stat("Time", fmtDur(r.duration_s))}
+        ${stat("Pace", noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`)}${stat("Avg HR", r.avg_hr && `${Math.round(r.avg_hr)} bpm`)}
+        ${stat("Max HR", r.max_hr && `${Math.round(r.max_hr)} bpm`)}${stat("Elevation", elev(r.elevation_m || 0))}
+        ${stat("Cadence", r.cadence && `${Math.round(r.cadence)} spm`)}${stat("Calories", r.calories && Math.round(r.calories))}
+      </div>
+      ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
+      <div class="allout">
+        <label class="switch"><input type="checkbox" id="allout" ${r.all_out ? "checked" : ""}><span class="knob" aria-hidden="true"></span>
+          <span><b>All-out effort</b><small>Races and time trials. Race predictions use these to learn how well you hold pace over distance.</small></span></label>
+        <div class="src">${SOURCE_TXT[r.all_out_source] || ""}
+          ${r.all_out_source === "you" ? ` <button class="linkish" id="allout-reset">Go back to automatic</button>` : ""}</div>
+        ${ignored ? `<div class="src warn">Not used in predictions right now: it was much slower than your fitness at the time, so it looks like it wasn't all-out.
+          <button class="linkish" id="allout-force">Count it anyway</button></div>` : ""}
+      </div>
+      <p class="foot">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${r.source === "strava" ? "From Strava" : "From Garmin"}${r.type ? ` · ${r.type.replace(/_/g, " ")}` : ""}</p>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+    const save = async (value) => {
+      $("#wkt-body").classList.add("busy");
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/all-out`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
+        if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+        await Promise.all([load("/api/runs"), loadPred()]);
+        openRun(r.id);
+      } catch (e) {
+        alert(`Couldn't save: ${e.message}`);
+      } finally { $("#wkt-body").classList.remove("busy"); }
+    };
+    $("#allout").onchange = (e) => save(e.target.checked);
+    if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
+    if ($("#allout-force")) $("#allout-force").onclick = () => save(true);
+  }
+  const rowOpen = (e) => {
+    const tr = e.target.closest("tr[data-id]"); if (!tr || e.target.closest("a")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = tr; openRun(tr.dataset.id);
+  };
+  $("#runs tbody").addEventListener("click", rowOpen);
+  $("#runs tbody").addEventListener("keydown", rowOpen);
+
+  function closeWorkout() {
+    $("#wkt").hidden = true; document.body.classList.remove("modal-open");
+    state.lastTile?.focus();
+  }
+  $("#wkt").addEventListener("click", (e) => { if (e.target.id === "wkt") closeWorkout(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#wkt").hidden) closeWorkout(); });
+  const tileOpen = (e) => {
+    const t = e.target.closest(".day[data-w]"); if (!t) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = t; openWorkout(state.plan.workouts[+t.dataset.w]);
+  };
+  $("#plan-total").addEventListener("mousemove", (ev) => {
+    if (ev.target.closest("#wt-load") && state.weekLoad) showTip(`<b>Training load by Sunday</b>${acwrTip(state.weekLoad, true)}`, ev); else hideTip();
+  });
+  $("#plan-total").addEventListener("mouseleave", hideTip);
+  $("#plan-week").addEventListener("click", tileOpen);
+  $("#plan-week").addEventListener("keydown", tileOpen);
+
+  // ---------- all-time PBs (best efforts within runs; ignores the range filter) ----------
+  const PB_DISTANCES = [["1k", "1 km", 1000], ["1mi", "1 mile", 1609.344], ["5k", "5 km", 5000],
+    ["10k", "10 km", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]];
+  function renderAllTime(all) {
+    const fmtT = (s) => fmtDur(Math.round(s));
+    const runLink = (r) => r.strava_id
+      ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label;
+    const day = (r) => dfmt(r.date, { day: "numeric", month: "short", year: "numeric" });
+    $("#pbs").innerHTML = PB_DISTANCES.map(([key, name, metres]) => {
+      const ranked = all.filter((r) => !noPace(r) && r.efforts?.[key])
+        .sort((a, b) => a.efforts[key] - b.efforts[key]);
+      if (!ranked.length) return `<div class="pb none"><div class="label">${name}</div><div class="value">–</div><div class="when">Not run yet</div></div>`;
+      const [best] = ranked, s = best.efforts[key];
+      const others = ranked.slice(1, 5).map((r, i) => `<li><span class="rk">${i + 2}</span><span class="t">${fmtT(r.efforts[key])}</span>
+        <span class="r" title="${r.label}">${r.label}</span><span class="d">${dfmt(r.date, { day: "numeric", month: "short", year: "2-digit" })}</span></li>`).join("");
+      return `<div class="pb"><div class="label">${name}</div>
+        <div class="value">${fmtT(s)}</div>
+        <div class="pace">${fmtPace(s / (metres / perUnit()))} /${state.unit}</div>
+        <div class="run">${runLink(best)}</div><div class="when">${day(best)}</div>
+        ${others ? `<ol class="pb-top">${others}</ol>` : '<div class="next">Only effort so far</div>'}</div>`;
+    }).join("");
+  }
+
+  // ---------- fitness (Overview) ----------
+  // series: [[YYYY-MM-DD, value], ...]
+  const series = (pairs) => (pairs || []).filter((p) => p[1] != null).map(([d, v]) => ({ t: parseDate(d + " 12:00:00").getTime(), v }));
+  const valueAt = (s, t) => { let v = null; for (const p of s) { if (p.t <= t) v = p.v; else break; } return v; };
+  function acwrSeries(all) {
+    // acute:chronic workload: last 7 days' distance vs the average week of the last 28 days
+    const out = [], day = 864e5, end = new Date(); end.setHours(23, 59, 59, 0);
+    for (let t = end.getTime() - 364 * day; t <= end.getTime(); t += 7 * day) {
+      const sum = (n) => all.filter((r) => r.date.getTime() > t - n * day && r.date.getTime() <= t).reduce((s, r) => s + r.distance_m, 0);
+      const chronic = sum(28) / 4;
+      if (chronic > 0) out.push({ t, v: sum(7) / chronic, a: sum(7), c: chronic });
+    }
+    return out;
+  }
+  function spark(host, s, from, fmt, band) {
+    const pts = s.filter((p) => p.t >= from);
+    if (pts.length < 2) return;
+    const W = host.clientWidth || 160, H = 38, pad = 3;
+    const vs = pts.map((p) => p.v).concat(band || []);
+    let lo = Math.min(...vs), hi = Math.max(...vs); if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const x = (t) => pad + (W - 2 * pad) * ((t - pts[0].t) / Math.max(1, pts.at(-1).t - pts[0].t));
+    const y = (v) => H - pad - (H - 2 * pad) * ((v - lo) / (hi - lo));
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true" }, host);
+    if (band) el("rect", { class: "sp-band", x: 0, width: W, y: y(band[1]), height: Math.max(1, y(band[0]) - y(band[1])) }, svg);
+    el("path", { class: "sp", d: pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("") }, svg);
+    const dot = el("circle", { class: "sp-dot", r: 3, cx: x(pts.at(-1).t), cy: y(pts.at(-1).v) }, svg);
+    svg.addEventListener("mousemove", (ev) => {
+      const b = svg.getBoundingClientRect(), mx = ((ev.clientX - b.left) / b.width) * W;
+      const p = pts.reduce((m, q) => (Math.abs(x(q.t) - mx) < Math.abs(x(m.t) - mx) ? q : m));
+      dot.setAttribute("cx", x(p.t)); dot.setAttribute("cy", y(p.v));
+      showTip(`<b>${fmt(p.v, p)}</b><span class="muted">${dfmt(new Date(p.t), { day: "numeric", month: "short", year: "numeric" })}</span>`, ev);
+    });
+    svg.addEventListener("mouseleave", () => { hideTip(); dot.setAttribute("cx", x(pts.at(-1).t)); dot.setAttribute("cy", y(pts.at(-1).v)); });
+  }
+  const acwrZone = (v) => (v < 0.8 ? ["low", "Lighter than usual"] : v <= 1.3 ? ["ok", "Productive range"] : v <= 1.5 ? ["high", "Ramping quickly"] : ["risk", "Sharp jump"]);
+  function acwrTip(p, projected) {
+    const zones = [[0, 0.8, "Under 0.8", "Lighter than usual: recovery, taper, or losing fitness if it lasts"],
+      [0.8, 1.3, "0.8–1.3", "Productive: building steadily on what your body is used to"],
+      [1.3, 1.5, "1.3–1.5", "Ramping quickly: fine for a week, watch for niggles"],
+      [1.5, Infinity, "Over 1.5", "Sharp jump: injury risk rises noticeably"]];
+    return `<span class="muted">How this week's running compares with what you're used to.</span>
+      <div class="tip-calc">${projected
+        ? `This week (done + planned) <b>≈${dist(p.a)} ${state.unit}</b> ÷ average of this week and the 3 before <b>≈${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b> by Sunday`
+        : `Last 7 days <b>${dist(p.a)} ${state.unit}</b> ÷ average week over the last 28 days <b>${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b>`}</div>
+      <table class="tip-zones">${zones.map(([lo, hi, r, d]) => `<tr class="${p.v >= lo && p.v < hi ? "on" : ""}"><td>${r}</td><td>${d}</td></tr>`).join("")}</table>
+      <span class="muted">Based on distance only, so a week of hard intervals counts the same as easy running.</span>`;
+  }
+  function renderFitness(all) {
+    const host = $("#fitness");
+    const P = state.pred;
+    if (!P) return;
+    const F = P.fitness || {}, from = rangeStart().getTime();
+    const since = dfmt(new Date(from), new Date(from).getFullYear() === new Date().getFullYear()
+      ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+    $("#fit-hint").textContent = `trends and changes since ${since} (the date range)`;
+    const change = (s, dp, lowerBetter, unit = "") => {
+      // compare with the value at the start of the range, or the first one after it if the data starts later
+      const base = [...s].reverse().find((p) => p.t <= from) || s.find((p) => p.t >= from), b = s.at(-1)?.v;
+      if (!base || b == null || base === s.at(-1)) return "";
+      const bd = new Date(Math.max(base.t, from));
+      const when = dfmt(bd, bd.getFullYear() === new Date().getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+      const d = b - base.v; if (Math.abs(d) < 0.5 * 10 ** -dp) return `<span class="chg">no change since ${when}</span>`;
+      const good = lowerBetter ? d < 0 : d > 0;
+      return `<span class="chg ${good ? "up" : "down"}">${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(dp)}${unit} since ${when}</span>`;
+    };
+    // resting HR jumps around day to day, so trend and compare its 7-day average
+    const rhrDaily = series(F.rhr);
+    const rhr = rhrDaily.map((p) => { const w = rhrDaily.filter((q) => q.t > p.t - 7 * 864e5 && q.t <= p.t); return { t: p.t, v: w.reduce((a, q) => a + q.v, 0) / w.length }; });
+    const vdot = series(P.vdot_history), vo2 = series(F.vo2max), hrv = series((F.hrv || []).map((h) => [h[0], h[1]]));
+    const age = series(F.fitness_age_history), acwr = acwrSeries(all);
+    const hn = F.hrv_now, fa = F.fitness_age, ac = acwr.at(-1)?.v;
+    const acZone = ac == null ? "" : ac < 0.8 ? "Lighter than usual" : ac <= 1.3 ? "Steady build: the productive range" : ac <= 1.5 ? "Ramping up quickly" : "Big jump: higher injury risk";
+    const HRV_STATUS = { BALANCED: "Balanced", UNBALANCED: "Unbalanced", LOW: "Low", POOR: "Poor" };
+    const tiles = [
+      vdot.length && { key: "vdot", label: "VDOT", value: vdot.at(-1).v.toFixed(1), sub: "From your race times and hard efforts", chg: change(vdot, 1), s: vdot, fmt: (v) => `VDOT ${v.toFixed(1)}`,
+        tip: "Jack Daniels' performance-based fitness score: the VO₂max your best recent effort implies. Drives the race predictions." },
+      vo2.length && { key: "vo2", label: "VO₂max", unit: "ml/kg/min", value: vo2.at(-1).v.toFixed(1), sub: `Garmin estimate · ${dfmt(new Date(vo2.at(-1).t))}`, chg: change(vo2, 1), s: vo2, fmt: (v) => `VO₂max ${v.toFixed(1)}`,
+        tip: "Garmin's estimate of your maximal oxygen uptake, from heart rate against pace on your runs." },
+      rhr.length && { key: "rhr", label: "Resting HR", unit: "bpm", value: Math.round(rhr.at(-1).v), sub: `7-day average · today ${Math.round(rhrDaily.at(-1).v)}`, chg: change(rhr, 0, true, " bpm"), s: rhr, fmt: (v) => `${v.toFixed(1)} bpm (7-day avg)`,
+        tip: "Lower usually means a fitter heart. A sudden rise of 5+ bpm can mean fatigue, illness or poor sleep." },
+      hn && { key: "hrv", label: "HRV", unit: "ms", value: hn.weeklyAvg, sub: `${HRV_STATUS[hn.status] || (hn.status || "").toLowerCase()} · 7-night average · usual ${hn.baseline?.balancedLow}–${hn.baseline?.balancedUpper}`,
+        chg: change(hrv, 0, false, " ms"), s: hrv, fmt: (v) => `${Math.round(v)} ms (7-night avg)`, band: hn.baseline ? [hn.baseline.balancedLow, hn.baseline.balancedUpper] : null, warn: hn.status && hn.status !== "BALANCED",
+        tip: "Overnight heart-rate variability. Within your usual range means you're recovering well; below it suggests stress or fatigue." },
+      fa?.fitnessAge && { key: "age", label: "Fitness age", unit: "years", value: fa.fitnessAge.toFixed(1), sub: `Actual age ${fa.chronologicalAge}${fa.achievableFitnessAge ? ` · could reach ${fa.achievableFitnessAge.toFixed(1)}` : ""}`,
+        chg: change(age, 1, true, " yrs"), s: age, fmt: (v) => `${v.toFixed(1)} years`, tip: "Garmin's fitness age, from VO₂max, resting heart rate, BMI and weekly vigorous activity." },
+      ac != null && { key: "acwr", label: "Training load", unit: "acute:chronic", value: ac.toFixed(2), sub: acZone, chg: "", s: acwr, fmt: (v, p) => `${v.toFixed(2)}</b>${dist(p.a)} ${state.unit} in the 7 days to here vs ${dist(p.c)} ${state.unit}/week over the 28 days<b>`,
+        band: [0.8, 1.3], warn: ac > 1.5, tip: acwrTip(acwr.at(-1)) },
+    ].filter(Boolean);
+    host.innerHTML = tiles.map((t) => `<div class="ft${t.warn ? " warn" : ""}" data-k="${t.key}">
+      <div class="label">${t.label}</div>
+      <div class="value">${t.value}${t.unit ? `<small>${t.unit}</small>` : ""}</div>
+      <div class="sub">${t.sub}</div>${t.chg ? `<div class="sub">${t.chg}</div>` : ""}
+      <div class="spark" data-k="${t.key}"></div></div>`).join("") || `<p class="empty">No fitness data yet. Sync to fetch it from Garmin.</p>`;
+    tiles.forEach((t) => spark(host.querySelector(`.spark[data-k="${t.key}"]`), t.s, from, t.fmt, t.band));
+    host.querySelectorAll(".ft").forEach((node) => {
+      const t = tiles.find((x) => x.key === node.dataset.k);
+      node.addEventListener("mousemove", (ev) => { if (!ev.target.closest(".spark svg")) showTip(`<b>${t.label}</b>${t.tip}`, ev); });
+      node.addEventListener("mouseleave", hideTip);
+    });
+  }
+
+  // ---------- race predictions ----------
+  const PRED_DISTANCES = [["5k", "5 km", 5000], ["10k", "10 km", 10000], ["half", "Half marathon", 21097.5], ["marathon", "Marathon", 42195]];
+  const pctErr = (p, a) => ((p - a) / a) * 100;
+  function renderPredictions() {
+    const P = state.pred;
+    if (!P) return;
+    if (P.error || !P.reference) {
+      $("#preds").innerHTML = `<p class="empty">${escapeHtml(P.error || "No efforts of a mile or longer yet: sync some runs first.")}</p>`; return;
+    }
+    const fmtT = (s) => (s ? fmtDur(Math.round(s)) : "–");
+    const head = (p) => p.personal ?? p.vdot;
+    const ago = P.history.length > 3 ? P.history[P.history.length - 4] : null;   // ~3 months back
+    $("#pred-hint").textContent = `based on ${P.reference.key === "1mi" ? "a 1 mile" : `a ${P.reference.key}`} effort on ${dfmt(parseDate(P.reference.date + " 12:00:00"))} · VDOT ${P.vdot.toFixed(1)}`;
+    $("#preds").innerHTML = PRED_DISTANCES.map(([key, name, metres]) => {
+      const p = P.predictions[key], t = head(p), g = P.garmin?.[key];
+      const was = ago?.[key];
+      const delta = was ? t - was : null;
+      const chg = delta == null || Math.abs(delta) < 1 ? `<div class="when">No change in 3 months</div>`
+        : `<div class="when ${delta < 0 ? "up" : "down"}">${delta < 0 ? "▲" : "▼"} ${fmtT(Math.abs(delta))} ${delta < 0 ? "faster" : "slower"} than 3 months ago</div>`;
+      const rows = [
+        g ? ["Garmin", g, "Garmin's prediction from VO2max and recent training"] : null,
+        p.personal && Math.abs(p.personal - p.vdot) > 1 ? ["VDOT", p.vdot, "If your endurance matched your speed (fully trained for this distance)"] : null,
+        ["Riegel", p.riegel, "Classic formula: T₂ = T₁ × (D₂/D₁)^1.06"],
+      ].filter(Boolean);
+      return `<div class="pb pred"><div class="label">${name}</div>
+        <div class="value">${fmtT(t)}</div>
+        <div class="pace">${fmtPace(t / (metres / perUnit()))} /${state.unit}</div>
+        ${chg}
+        <dl class="alts">${rows.map(([k, v, why]) => `<div title="${why}"><dt>${k}</dt><dd>${fmtT(v)}</dd></div>`).join("")}</dl></div>`;
+    }).join("");
+    renderPredChart();
+    renderEasyOutlook();
+    renderTrainingPaces();
+    renderMethod();
+  }
+
+  function renderPredChart() {
+    const host = $("#pred-chart"); host.innerHTML = "";
+    const P = state.pred, key = state.predDist;
+    const mine = P.history.filter((h) => h[key]).map((h) => ({ t: parseDate(h.date + " 12:00:00").getTime(), v: h[key] }));
+    const garmin = (P.garmin_history || []).filter((h) => h[key] && h.date).map((h) => ({ t: parseDate(h.date + " 12:00:00").getTime(), v: h[key] }));
+    if (P.garmin?.[key]) garmin.push({ t: Date.now(), v: P.garmin[key] });
+    const series = [["s1", "Your prediction", mine], ["", "Garmin", garmin]].filter((s) => s[2].length);
+    const all = series.flatMap((s) => s[2]);
+    if (all.length < 2) { host.innerHTML = `<p class="empty">Not enough history yet.</p>`; return; }
+    const W = host.clientWidth || 500, H = 220, Pd = { l: 58, r: 12, t: 10, b: 24 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Predicted ${key} time over time` }, host);
+    const t0 = Math.min(...all.map((d) => d.t)), t1 = Math.max(...all.map((d) => d.t));
+    const vs = all.map((d) => d.v), span = Math.max(...vs) - Math.min(...vs);
+    const unit = span > 1800 ? 600 : span > 600 ? 300 : span > 180 ? 60 : 30;
+    const lo = Math.floor((Math.min(...vs) - unit / 2) / unit) * unit, hi = Math.ceil((Math.max(...vs) + unit / 2) / unit) * unit;
+    const x = (t) => Pd.l + (W - Pd.l - Pd.r) * ((t - t0) / Math.max(1, t1 - t0));
+    const y = (v) => Pd.t + (H - Pd.t - Pd.b) * ((v - lo) / (hi - lo));   // faster = higher
+    const step = Math.max(unit, Math.ceil((hi - lo) / 5 / unit) * unit);
+    for (let v = lo; v <= hi; v += step) {
+      el("line", { x1: Pd.l, x2: W - Pd.r, y1: y(v), y2: y(v), class: "gridline" }, svg);
+      el("text", { x: Pd.l - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = fmtDur(v);
+    }
+    const nT = Math.max(2, Math.min(7, Math.floor((W - Pd.l) / 80)));
+    for (let i = 0; i < nT; i++) {
+      const t = t0 + ((t1 - t0) * i) / (nT - 1);
+      el("text", { x: x(t), y: H - 6, "text-anchor": i === 0 ? "start" : i === nT - 1 ? "end" : "middle" }, svg).textContent = dfmt(new Date(t), { month: "short", year: "2-digit" });
+    }
+    for (const [cls, name, pts] of series) {
+      el("path", { class: `avg ${cls}`, d: pts.map((d, i) => `${i ? "L" : "M"}${x(d.t).toFixed(1)},${y(d.v).toFixed(1)}`).join("") }, svg);
+      pts.forEach((d) => {
+        const c = el("circle", { class: `mk ${cls}`, cx: x(d.t), cy: y(d.v), r: 4 }, svg);
+        c.addEventListener("mousemove", (ev) => showTip(`<b>${name}</b><span class="muted">${dfmt(new Date(d.t), { day: "numeric", month: "short", year: "numeric" })}</span><br>${fmtDur(Math.round(d.v))}`, ev));
+        c.addEventListener("mouseleave", hideTip);
+      });
+    }
+  }
+
+  function renderEasyOutlook() {
+    const tr = state.pred.easy_trend, conv = perUnit() / 1000, u = state.unit;
+    if (!tr) { $("#easy-outlook").innerHTML = `<p class="empty">Needs at least 8 easy runs in the last 16 weeks.</p>`; return; }
+    const end = tr.projection.at(-1), race = state.pred.race_day;
+    const wk = tr.slope_s_per_week * conv;
+    const trendTxt = Math.abs(wk) < 0.3 ? "holding steady" : `${wk < 0 ? "getting faster" : "getting slower"} by about ${Math.abs(wk).toFixed(1)} s/${u} a week`;
+    const when = dfmt(parseDate(end.date + " 12:00:00"), { day: "numeric", month: "short", year: "numeric" });
+    $("#easy-outlook").innerHTML = `<div class="outlook">
+      <div><div class="label">Easy pace now</div><div class="big">${fmtPace(tr.now * conv)}<small> /${u}</small></div></div>
+      <div><div class="label">${race ? "Before race day" : "In 12 weeks"} (${when})</div><div class="big">${fmtPace(end.pace * conv)}<small> /${u}</small></div>
+        <div class="when">likely ${fmtPace(end.lo * conv)}–${fmtPace(end.hi * conv)}</div></div></div>
+      <p class="note">From ${tr.n} easy runs since ${dfmt(parseDate(tr.since + " 12:00:00"))}, you're ${trendTxt}. Single runs vary by about ±${Math.round(tr.spread_runs * conv)} s/${u}
+      (hills, heat, tiredness), so the trend uses a robust straight-line fit (Theil–Sen) that isn't thrown off by odd runs.
+      Gains slow down over time, so the projection follows the trend for 12 weeks at most and then holds level.
+      Easy = titled easy, base, recovery or long, or untitled with average heart rate at or below ${Math.round(state.pred.hr_ceiling || 0)} bpm (your zone 4 floor).</p>`;
+  }
+
+  function renderTrainingPaces() {
+    const tp = state.pred.training_paces, mps = (v) => perUnit() / v;   // m/s -> s per unit
+    if (!tp) { $("#train-paces").innerHTML = ""; return; }
+    const rng = ([a, b]) => (Math.abs(a - b) < 1e-6 ? fmtPace(mps(a)) : `${fmtPace(mps(Math.max(a, b)))}–${fmtPace(mps(Math.min(a, b)))}`);
+    const rows = [["Easy / long", tp.easy, "Most of your running. Conversational."], ["Marathon", tp.marathon, "Race pace at your current VDOT."],
+      ["Threshold", tp.threshold, "Comfortably hard, about an hour's race effort. Tempo runs, cruise intervals."],
+      ["Interval", tp.interval, "Hard 3–5 min reps (VO₂max)."]];
+    $("#train-paces").innerHTML = `<table class="mini"><tbody>${rows.map(([n, v, w]) => `<tr><th>${n}</th><td class="n">${rng(v)} /${state.unit}</td><td class="w">${w}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  function renderMethod() {
+    const P = state.pred, ref = P.reference, fmtT = (s) => fmtDur(Math.round(s));
+    const c = P.endurance_c;
+    const keep = (d) => (c == null ? null : Math.round((1 - c * Math.log(Math.max(d, 10000) / 10000)) * 100));
+    const bt = P.backtest.filter((b) => b.all_out);
+    const mae = (k) => bt.length ? bt.reduce((t, b) => t + Math.abs(pctErr(b[k], b.actual)), 0) / bt.length : null;
+    const mP = mae("personal"), mV = mae("vdot");
+    $("#bt-hint").textContent = bt.length ? `tested on ${bt.length} past race${bt.length === 1 ? "" : "s"}: typically within ${mP.toFixed(0)}%` : "";
+    const sign = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+    $("#pred-method").innerHTML = `<div class="method">
+      <div><h3>1 · How fit you are right now</h3>
+        <p>Your strongest effort in the last 12 weeks: <b>${ref.key === "1mi" ? "1 mile" : ref.key} in ${fmtT(ref.seconds)}</b>, within <b>${escapeHtml(ref.run)}</b> (${dfmt(parseDate(ref.date + " 12:00:00"), { day: "numeric", month: "short", year: "numeric" })}).
+        Jack Daniels' VDOT formulas turn that into a fitness score of <b>${P.vdot.toFixed(1)}</b> and an equivalent time at every distance. That's the <b>VDOT</b> figure.
+        It assumes you're as well trained for long races as for short ones.</p></div>
+      <div><h3>2 · How well you hold it over distance</h3>
+        <p>${c == null ? "No long races yet, so the headline uses VDOT as is." : `Comparing your races with your fitness at the time, you keep about <b>${keep(21097.5)}%</b> of it over a half marathon and <b>${keep(42195)}%</b> over a marathon
+        (a fully endurance-trained runner keeps ~100%). The headline prediction applies this to the VDOT figure. Up to 10 km it's the same as VDOT.`}
+        All-out efforts are runs with the Race run type in Strava (or a race-like title if Strava doesn't have them).
+        To change one, click it on the <a href="#/runs">Runs</a> page and use the <b>All-out effort</b> switch.</p>
+        ${P.races_used.length ? `<ul class="used">${P.races_used.map((r) => `<li><span>${escapeHtml(r.title)}</span><span class="d">${dfmt(parseDate(r.date + " 12:00:00"), { month: "short", year: "numeric" })}</span><span class="n">${Math.round(r.ratio * 100)}%</span></li>`).join("")}</ul>` : ""}</div>
+      <div><h3>3 · Other views</h3>
+        <p><b>Garmin</b> estimates from your VO₂max and recent training load. <b>Riegel</b> is the classic formula most apps used to use (it assumes the same drop-off for everyone).
+        Treat the spread between them as the real uncertainty: a prediction is what you'd run all-out today, not after the rest of your plan.</p></div>
+    </div>
+    ${P.backtest.length ? `<h3 class="bt-h">Checked against your past races</h3>
+    <p class="note">Each race predicted using only the runs before it.${mP != null ? ` Average miss: <b>${mP.toFixed(1)}%</b> for the headline method vs ${mV.toFixed(1)}% for VDOT alone.` : ""}</p>
+    <div class="table-wrap"><table class="bt"><thead><tr><th>Race</th><th>Date</th><th class="n">Actual</th><th class="n">Predicted</th><th class="n">Miss</th><th class="n">VDOT alone</th></tr></thead><tbody>
+    ${P.backtest.map((b) => `<tr class="${b.all_out ? "" : "dim"}" ${b.all_out ? "" : 'title="Much slower than your fitness at the time, so treated as not all-out and left out"'}>
+      <td>${escapeHtml(b.title)}${b.all_out ? "" : " <small>not all-out</small>"}</td><td>${dfmt(parseDate(b.date + " 12:00:00"), { day: "numeric", month: "short", year: "2-digit" })}</td>
+      <td class="n">${fmtT(b.actual)}</td><td class="n">${fmtT(b.personal)}</td><td class="n">${sign(pctErr(b.personal, b.actual))}</td><td class="n">${sign(pctErr(b.vdot, b.actual))}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}`;
+  }
+
+  // ---------- calendar heatmap (last 52 weeks, sequential blue) ----------
+  function renderHeat(all) {
+    const host = $("#heat"); host.innerHTML = "";
+    const byDay = {};
+    all.forEach((r) => { const k = dayKey(r.date); (byDay[k] ||= { m: 0, names: [] }).m += r.distance_m; byDay[k].names.push(r.label); });
+    const end = new Date(); end.setHours(0, 0, 0, 0);
+    const start = mondayOf(new Date(end - 364 * 864e5));
+    const cell = 13, g = 3, L = 28, T = 18;
+    const nWeeks = Math.ceil(((end - start) / 864e5 + 1) / 7);
+    const svg = el("svg", { width: L + nWeeks * (cell + g), height: T + 7 * (cell + g), role: "img", "aria-label": "Daily distance calendar" }, host);
+    ["Mon", "", "Wed", "", "Fri", "", "Sun"].forEach((d, i) => d && (el("text", { x: 0, y: T + i * (cell + g) + 10 }, svg).textContent = d));
+    const thresholds = [5, 10, 15].map((k) => k * 1000); // m: <5k, 5-10k, 10-15k, 15k+
+    let lastMonth = -1;
+    for (let d = new Date(start), i = 0; d <= end; d.setDate(d.getDate() + 1), i++) {
+      const w = Math.floor(i / 7), dow = i % 7, k = dayKey(d), v = byDay[k]?.m || 0;
+      if (dow === 0 && d.getMonth() !== lastMonth) {
+        lastMonth = d.getMonth();
+        el("text", { x: L + w * (cell + g), y: 11 }, svg).textContent = d.toLocaleDateString(undefined, { month: "short" });
+      }
+      const lvl = v === 0 ? 0 : 1 + thresholds.filter((t) => v >= t).length;
+      const rect = el("rect", { x: L + w * (cell + g), y: T + dow * (cell + g), width: cell, height: cell, fill: `var(--seq-${lvl})` }, svg);
+      const day = new Date(d);
+      rect.addEventListener("mousemove", (ev) => showTip(`<b>${dfmt(day, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</b>${v ? `${dist(v)} ${state.unit}<br><span class="muted">${byDay[k].names.join(", ")}</span>` : '<span class="muted">Rest day</span>'}`, ev));
+      rect.addEventListener("mouseleave", hideTip);
+    }
+    host.scrollLeft = host.scrollWidth;
+  }
+
+  // ---------- table ----------
+  const TAG_FILTERS = [["all", "All", () => true], ["race", "Race", (r) => r.tags?.includes("race")],
+    ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
+    ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
+    ["all_out", "All-out efforts", (r) => r.all_out]];
+  function renderTable(runs) {
+    const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0];
+    $("#tag-filter").innerHTML = TAG_FILTERS.map(([k, name, test]) => {
+      const n = runs.filter(test).length;
+      return `<button data-tag="${k}" class="${k === f[0] ? "on" : ""}" ${n || k === f[0] ? "" : "disabled"}>${name} <span>${n}</span></button>`;
+    }).join("");
+    const rows = runs.filter(f[2]).reverse();
+    $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} in range${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first · click a run for details`;
+    $("#runs tbody").innerHTML = rows.map((r) => `<tr data-id="${escapeHtml(r.id)}" tabindex="0" class="clickable">
+      <td>${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })}</td>
+      <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}</small></td>
+      <td class="n">${dist(r.distance_m, 2)} ${state.unit}</td>
+      <td class="n">${fmtDur(r.duration_s)}</td>
+      <td class="n">${fmtPace(paceSec(r))} /${state.unit}</td>
+      <td class="n">${r.avg_hr ? Math.round(r.avg_hr) + " bpm" : "–"}</td>
+      <td class="n">${elev(r.elevation_m || 0)}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs in this range.</td></tr>`;
+  }
+  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // ---------- orchestration ----------
+  // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs" };
+  const RANGE_PAGES = new Set(["overview", "runs"]);
+  const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : "overview"; };
+  function showPage() {
+    const page = currentPage();
+    document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== page; });
+    document.querySelectorAll(".tabs a").forEach((a) => {
+      if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    $("#range").hidden = !RANGE_PAGES.has(page);
+    document.title = `${PAGES[page]} · Run Log`;
+    hideTip();
+    render();   // charts measure their width, so draw them once their page is visible
+  }
+  addEventListener("hashchange", () => { showPage(); scrollTo(0, 0); });
+
+  function render() {
+    if (!state.data) return;
+    const all = allRuns();
+    const start = rangeStart(), end = tomorrow();
+    const runs = inWindow(all, start, end);
+    // "previous" = the same number of days immediately before the range
+    const prevStart = new Date(start); prevStart.setDate(prevStart.getDate() - Math.round((end - start) / 864e5));
+    const covered = all.length && all[0].date <= new Date(prevStart.getTime() + 7 * 864e5);
+    const prev = covered ? inWindow(all, prevStart, start) : [];
+    const synced = state.data.synced_at ? new Date(state.data.synced_at) : null;
+    const sv = state.data.strava;
+    const stravaTxt = !sv ? "" : sv.connected ? ` · Strava${sv.source === "export" ? " export" : ""}: ${sv.matched} matched${sv.added ? `, ${sv.added} Strava-only` : ""}` : " · Strava not connected";
+    $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
+    $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
+    renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs);
+    if (currentPage() === "predictions") renderPredictions();
+  }
+
+  async function load(url, opts) {
+    const btn = $("#sync"); btn.classList.add("busy");
+    try {
+      const res = await fetch(url, opts), body = await res.json();
+      if (!res.ok || body.error) throw new Error(body.error || res.statusText);
+      state.data = body; $("#error").hidden = true; render();
+    } catch (e) {
+      $("#error").textContent = `Couldn't load runs: ${e.message}`; $("#error").hidden = false;
+      if (!state.data) $("#meta").textContent = "No data yet";
+    } finally { btn.classList.remove("busy"); }
+  }
+
+  const seg = (id, attr, apply) => $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    apply(b.dataset[attr]); render();
+  });
+  seg("#range", "days", (v) => (state.days = +v));
+  seg("#pace-mode", "m", (v) => { state.paceMode = v; localStorage.setItem("paceMode", v); });
+  seg("#pred-dist", "k", (v) => (state.predDist = v));
+  $("#tag-filter").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tag]"); if (!b) return;
+    state.tagFilter = b.dataset.tag; render();
+  });
+  $("#easy-link").addEventListener("click", () => {
+    state.paceMode = "easy"; localStorage.setItem("paceMode", "easy");
+    $("#pace-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === "easy"));
+  });
+  $("#pace-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === state.paceMode));
+  seg("#units", "u", (v) => { state.unit = v; localStorage.setItem("unit", v); });
+  $("#units").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.u === state.unit));
+  $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); }));
+  addEventListener("scroll", hideTip, { passive: true });
+  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+
+  showPage();
+  load("/api/runs");
+  const loadPlan = () => fetch("/api/plan").then((r) => r.json())
+    .then((b) => { state.plan = b.plan; state.planLoaded = true; render(); })
+    .catch(() => { state.planLoaded = true; render(); });
+  loadPlan();
+  const loadPred = () => fetch("/api/predictions").then((r) => r.json())
+    .then((b) => { state.pred = b; render(); })
+    .catch((e) => { state.pred = { error: `Couldn't work out predictions: ${e.message}` }; render(); });
+  loadPred();
+})();

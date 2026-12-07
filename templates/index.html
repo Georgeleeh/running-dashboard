@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run Log · Garmin Dashboard</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M13.5 5.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM9.8 8.9 7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3A7.3 7.3 0 0 0 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5 0-.8.1L6 8.3V13h2V9.6l1.8-.7" fill="currentColor"/></svg>
+    </div>
+    <div>
+      <h1>Run Log</h1>
+      <p class="sub" id="meta">Loading…</p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Pages">
+    <a href="#/" data-page="overview">Overview</a>
+    <a href="#/schedule" data-page="schedule">Workout Schedule</a>
+    <a href="#/pbs" data-page="pbs">All-time PBs</a>
+    <a href="#/predictions" data-page="predictions">Predictions</a>
+    <a href="#/runs" data-page="runs">Runs</a>
+  </nav>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Date range" id="range">
+      <button data-days="28">4W</button>
+      <button data-days="91">3M</button>
+      <button data-days="182">6M</button>
+      <button data-days="365" class="on">1Y</button>
+    </div>
+    <div class="seg" role="group" aria-label="Units" id="units">
+      <button data-u="km" class="on">km</button>
+      <button data-u="mi">mi</button>
+    </div>
+    <button class="sync" id="sync" {% if demo %}disabled title="Demo mode"{% endif %}>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18 3v4.5h-4.5M6 21v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>Sync</span>
+    </button>
+  </div>
+</header>
+
+{% if demo %}<div class="banner">Demo mode: showing generated sample runs. Run <code>python login.py</code> then <code>python app.py</code> for your real data.</div>{% endif %}
+<div class="banner error" id="error" hidden></div>
+<div class="banner" id="note" hidden></div>
+
+<main>
+  <section class="page" data-page="overview" aria-label="Overview">
+    <section class="kpis" id="kpis"></section>
+    <div class="grid">
+    <article class="card wide">
+      <div class="card-h"><h2>Fitness</h2><span class="hint" id="fit-hint"></span></div>
+      <div class="fit" id="fitness"><p class="empty">Loading fitness…</p></div>
+      <details class="fit-about">
+        <summary>VDOT vs VO₂max: what's the difference?</summary>
+        <p><b>VO₂max</b> is the most oxygen your body can use, in ml per kg per minute. Garmin estimates it from your heart rate against your pace on runs.
+        <b>VDOT</b> (Jack Daniels) works backwards from how fast you've actually run: it's the VO₂max a runner with typical running economy would need to run your times.
+        It folds in economy, pacing and how hard you pushed, so it's usually several points lower than a lab or watch VO₂max, and it's what predicts race times.
+        A rising VO₂max with a flat VDOT usually means your engine is improving but you haven't raced or run hard enough recently to show it.</p>
+      </details>
+    </article>
+
+    <article class="card wide">
+      <div class="card-h"><h2>Weekly distance</h2><span class="hint" id="weekly-hint"></span></div>
+      <div class="chart" id="weekly"></div>
+    </article>
+
+    <article class="card">
+      <div class="card-h">
+        <h2>Pace trend</h2>
+        <div class="seg small" role="group" aria-label="Which runs" id="pace-mode">
+          <button data-m="all" class="on">All runs</button>
+          <button data-m="easy">Easy runs</button>
+        </div>
+      </div>
+      <div class="legend" id="pace-legend"></div>
+      <div class="chart" id="pace"></div>
+    </article>
+
+    <article class="card">
+      <div class="card-h"><h2>Highlights</h2><span class="hint">in range</span></div>
+      <div class="bests" id="bests"></div>
+    </article>
+
+    <article class="card wide">
+      <div class="card-h">
+        <h2>Consistency</h2>
+        <div class="scale" aria-hidden="true"><span>Less</span><i class="s0"></i><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="s4"></i><span>More</span></div>
+      </div>
+      <div class="heat" id="heat"></div>
+    </article>
+    </div>
+  </section>
+
+  <section class="page" data-page="schedule" aria-label="Workout schedule" hidden>
+    <section class="card plan" id="plan">
+    <div class="card-h">
+      <div><h2 id="plan-name"></h2><div class="hint" id="plan-sub"></div></div>
+      <div class="countdown" id="plan-countdown"></div>
+    </div>
+    <div class="phases" id="plan-phases"></div>
+    <div class="week-total" id="plan-total"></div>
+    <div class="week" id="plan-week"></div>
+  </section>
+    <p class="empty" id="plan-empty" hidden>No active training plan in Garmin Connect. Start one (e.g. a Garmin Coach plan) and it will appear here.</p>
+  </section>
+
+  <section class="page" data-page="pbs" aria-label="All-time PBs" hidden>
+    <article class="card">
+      <div class="card-h"><h2>All-time PBs</h2><span class="hint">fastest stretch within any run · paused time excluded</span></div>
+      <div class="pbs" id="pbs"></div>
+    </article>
+  </section>
+
+  <section class="page" data-page="predictions" aria-label="Predictions" hidden>
+    <article class="card">
+      <div class="card-h"><h2>Race predictions</h2><span class="hint" id="pred-hint"></span></div>
+      <div class="pbs preds" id="preds"><p class="empty">Working out predictions…</p></div>
+    </article>
+    <div class="grid" style="margin-top:14px">
+      <article class="card">
+        <div class="card-h">
+          <h2>Prediction over time</h2>
+          <div class="seg small" role="group" aria-label="Distance" id="pred-dist">
+            <button data-k="5k">5k</button><button data-k="10k">10k</button><button data-k="half">Half</button><button data-k="marathon" class="on">Marathon</button>
+          </div>
+        </div>
+        <div class="legend"><span><i class="line s1"></i>Your prediction</span><span><i class="line"></i>Garmin</span></div>
+        <div class="chart" id="pred-chart"></div>
+      </article>
+      <article class="card">
+        <div class="card-h"><h2>Easy pace outlook</h2><a class="hint" href="#/" id="easy-link">see the chart on Overview → Easy runs</a></div>
+        <div id="easy-outlook"></div>
+        <div class="card-h" style="margin-top:16px"><h2>Training paces</h2><span class="hint">Daniels, from your current fitness</span></div>
+        <div id="train-paces"></div>
+      </article>
+      <article class="card wide">
+        <div class="card-h"><h2>How these are worked out</h2><span class="hint" id="bt-hint"></span></div>
+        <div id="pred-method"></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="page" data-page="runs" aria-label="Runs" hidden>
+    <article class="card wide">
+      <div class="card-h"><h2>Runs</h2><span class="hint" id="runs-hint"></span></div>
+      <div class="chips" role="group" aria-label="Filter by tag" id="tag-filter"></div>
+      <div class="table-wrap">
+        <table id="runs">
+          <thead><tr><th>Date</th><th>Run</th><th class="n">Distance</th><th class="n">Time</th><th class="n">Pace</th><th class="n">Avg HR</th><th class="n">Elev</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </article>
+  </section>
+</main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="modal" id="wkt" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="wkt-title" id="wkt-body"></div></div>
+<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,228 @@
+# Run Log: a Garmin running dashboard
+
+A small Flask app that pulls your runs from Garmin Connect and shows them on a dashboard:
+headline stats, weekly distance, pace trend with a 10-run average, personal bests,
+a calendar heatmap of the year, and a table of recent runs. It has km/mi and date-range toggles.
+
+## Pages
+
+| Page | Address | What's on it |
+|---|---|---|
+| Overview | `#/` | Headline stats, fitness (VDOT, VO₂max, resting HR, HRV, fitness age, training load), weekly distance, pace trend, highlights, consistency calendar (uses the date range) |
+| Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total, workouts and their steps |
+| All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
+| Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
+| Runs | `#/runs` | Every run in the selected date range, newest first, filterable by Strava tag. Click a run for its details and the all-out switch |
+
+The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere.
+
+## Quick start
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+python app.py --demo      # try it with sample data → http://127.0.0.1:5050
+```
+
+## Connecting your Garmin account
+
+### Why this doesn't use Garmin's "official" API
+
+Garmin's official APIs (the **Garmin Connect Developer Program**: Health API, Activity API, etc.)
+are only for **businesses**. You apply at <https://developer.garmin.com/gc-developer-program/>
+with a company and a product description, Garmin reviews it (usually over several weeks), and then
+you build an OAuth flow and receive data by webhook. There's no self-serve "personal API key".
+
+For a personal dashboard, this app uses the open-source
+[`garminconnect`](https://github.com/cyberjunky/python-garminconnect) library instead. It signs in
+the same way the Garmin Connect website does. The trade-offs:
+
+- It's **unofficial**. Garmin can change things and break it until the library is updated
+  (`pip install -U garminconnect` usually fixes it).
+- Your **password is used once**, in your own terminal, to get OAuth tokens. Only the tokens are saved
+  (in `~/.garminconnect`, readable only by you). The app never sees or stores your password.
+- Use it for your own account only, and don't sync too often. Garmin rate-limits logins.
+
+### Step by step
+
+1. **Check that you can log in at <https://connect.garmin.com>** and that your runs show up there.
+   If you signed up with Google or Apple, first set a Garmin password under
+   *Account Settings → Account Information → Change Password* (or use "Forgot password").
+2. **Run the sign-in script in your own terminal:**
+   ```bash
+   python login.py
+   ```
+   Enter your Garmin email and password (the password stays hidden as you type).
+3. **If you have two-step verification turned on**, Garmin emails you a code (or it's in your
+   authenticator app). Type it in when the script asks.
+4. You'll see `Signed in as <your name>. Tokens saved`.
+5. **Start the dashboard:**
+   ```bash
+   python app.py
+   ```
+   Open <http://127.0.0.1:5050>. The first load pulls the last 12 months of runs, which can take
+   a few seconds, and caches them in `data/runs.json`. Click **Sync** to fetch new runs.
+
+### Revoking access / signing out
+
+- Delete the tokens: `rm -rf ~/.garminconnect`
+- To revoke them on Garmin's side as well, change your Garmin password. That invalidates any saved session.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "Not signed in yet" | Run `python login.py` first. |
+| "Too many login attempts" | Garmin is rate-limiting you. Wait 15–30 minutes. |
+| 401 / authentication failed | Check your password at connect.garmin.com, then run `login.py` again. |
+| Worked before, now fails | `pip install -U garminconnect`, then run `login.py` again. |
+| Old `oauth1_token.json` files | These are from an older library version. Run `login.py` again to create new tokens. |
+
+## Adding Strava titles and descriptions (optional)
+
+All the numbers come from Garmin. Strava only supplies the title and description you wrote there.
+Each run is matched to its Garmin twin by start time (within 3 minutes) and distance (within 15%).
+
+### Option A: Strava data export (free, recommended)
+
+1. On strava.com go to **Settings → My Account → Download or Delete Your Account → Get Started →
+   Request Your Archive**. Strava emails you a link to a zip, usually within a few hours.
+2. Import it (pass the zip as is; there's no need to unzip it):
+   ```bash
+   python strava_import.py ~/Downloads/export_12345678.zip
+   ```
+   It reports how many runs were imported and how many matched your Garmin runs.
+3. Reload the dashboard. The header shows `Strava export: N matched`.
+
+Runs that are on Strava but not on Garmin (for example from before you had the watch) are added too,
+using Strava's moving time, distance, elevation and calories. They have no heart rate, so they're left
+out of the heart-rate average. The table marks them "from Strava". Times are shown in this computer's time zone.
+
+The run type you set in Strava (Race, Long run, Workout, plus Recovery in the export) becomes a tag: the Runs page
+can filter by it, and Race tags decide which runs count as all-out for race predictions.
+With the Strava API, the run type comes through too (Race, Long run, Workout).
+
+Only `activities.csv` is read from the zip. The export doesn't update itself, so to pick up titles
+and descriptions for newer runs, request a fresh export and run the import again. Older runs are kept.
+
+### Option B: Strava API (automatic, needs a Strava subscription)
+
+Since mid-2026 Strava marks API apps **Inactive** (HTTP 403) unless the account that owns the app has
+an active Strava subscription. If you have one:
+
+1. Create an app at <https://www.strava.com/settings/api>. Set **Website** to `http://localhost`
+   and **Authorization Callback Domain** to `localhost`, and add any icon. Reactivate it there if it shows as inactive.
+2. Run `python strava_login.py`, paste the Client ID and Secret, and click **Authorize** in the browser.
+3. Click **Sync**. Descriptions cost one request per run, and Strava allows about 100 every 15 minutes,
+   so a long history can take a couple of syncs.
+
+Sync skips the API once you've imported an export. To switch back to the API, delete `data/strava.json`.
+To disconnect the API, delete `~/.strava/tokens.json` and revoke the app at <https://www.strava.com/settings/apps>.
+
+## Training plan (Garmin Coach)
+
+If you have an active running plan in Garmin Connect, such as a Garmin Coach plan, a panel at the top shows:
+- the plan's name, current phase, week number and a countdown to race day
+- a timeline of the plan's phases (Base, Build, Peak, Taper) with a marker for today
+- this week's suggested workouts: name, target (e.g. 3×8:00 @ 5:45/km), estimated duration, and Key and Long-run flags.
+  A workout is marked ✓ Done if Garmin says it's complete or you ran that day. Past workouts you didn't do show as Missed.
+
+Above the days, **This week** adds up the distance you've already run this week (every run, plan or not)
+and the estimated distance of the workouts still to come, including today's if you haven't run yet.
+It also shows the total time, last week's distance for comparison, and how many workouts you missed.
+**Training load** shows the acute:chronic ratio you'd reach by Sunday if you do the rest of the week's workouts:
+this week's total (done + planned) ÷ the average of this week and the 3 weeks before. A coloured bar marks it, and today's value,
+against the ranges (under 0.8 lighter than usual, 0.8–1.3 productive, 1.3–1.5 ramping quickly, over 1.5 a sharp jump).
+Hover over it for the working.
+
+Click (or press Enter on) a workout to see its steps, like Garmin Connect's workout page: an effort
+profile, then each step with its duration or distance, pace target, and an estimated distance. Repeats are grouped.
+Distances are estimated from each step's time at the middle of its pace range (Garmin doesn't provide one).
+Steps without a pace target (e.g. heart-rate targets) use your average pace over the last 4 weeks, marked with \*.
+As in Garmin's own totals, the recovery after the final rep is left out.
+
+Garmin Coach adapts each week to how your training went, so Garmin only publishes the current
+Monday–Sunday week. Next week's workouts appear once it starts. The plan refreshes on Sync, and when
+the dashboard opens if the saved copy is more than 3 hours old.
+
+## All-time PBs
+
+The **All-time PBs** panel shows your fastest 1 km, mile, 5 km, 10 km, half marathon and marathon
+*within* any run (for example, the quickest 5 km inside a 10 km race), plus your next-best effort. They're worked out
+from each run's original recording:
+
+- **Runs in your Strava export:** read from the FIT, GPX or TCX files in the zip when you run `strava_import.py`.
+- **Newer runs:** on **Sync**, the original file is downloaded from Garmin. This is capped at 40 per sync.
+
+Paused time doesn't count. Treadmill runs you've calibrated afterwards are scaled to the corrected distance.
+Results match Garmin's own PBs to within about a second (a calibrated treadmill run can differ by a few seconds).
+Runs recorded on a phone (GPX) depend on phone GPS, which is less precise than a watch.
+Runs listed in `pace_exclude.json` are ignored.
+
+## Fitness panel
+
+The **Fitness** panel on Overview shows where you are now, with a trend line and the change over the selected date range:
+
+| Measure | Where it comes from |
+|---|---|
+| **VDOT** | Worked out here from your best effort of a mile or more in the 12 weeks before each week (see Pace predictions) |
+| **VO₂max** | Garmin's estimate, from heart rate against pace on your runs |
+| **Resting HR** | Garmin, 7-day average (lower is generally fitter; a jump can mean fatigue or illness) |
+| **HRV** | Garmin's 7-night average and status, with your usual range shaded |
+| **Fitness age** | Garmin, from VO₂max, resting HR, BMI and vigorous activity |
+| **Training load** | Worked out here: last 7 days' distance ÷ your average week over the last 28 days. 0.8–1.3 (shaded) is the usual productive range; above 1.5 is a sharp jump |
+
+**VDOT vs VO₂max:** VO₂max is your aerobic engine size (Garmin estimates it from heart rate). VDOT is worked out
+from how fast you've actually run, so it also reflects running economy and how hard you've raced. It's usually lower
+than VO₂max, and it's what the race predictions use. Garmin data (VO₂max, resting HR, HRV, fitness age) refreshes
+on Sync, or when the page opens if the saved copy is more than 12 hours old. Garmin's training status, lactate threshold and
+endurance score aren't shown because Garmin returns nothing for them for this watch.
+
+## Pace predictions
+
+The **Predictions** page predicts what you'd run all-out *today* at 5 km, 10 km, half and marathon.
+
+1. **Current fitness (VDOT).** Your strongest effort of a mile or more in the last 12 weeks (from the
+   best-effort data above) gives a VDOT score using Jack Daniels' and Jimmy Gilbert's formulas. VDOT then gives an
+   equivalent time at every distance. That's the **VDOT** row. It assumes you're as well trained for long races as short ones.
+2. **Your endurance.** For each race, the app compares your result with your VDOT at the time. Beyond 10 km
+   it fits how much of that fitness you keep as distance grows (`ratio = 1 − c·ln(D / 10 km)`). The headline
+   prediction is VDOT scaled by that ratio, so up to 10 km it equals VDOT.
+   Short races run well below your fitness (a jogged parkrun) are treated as not all-out and ignored.
+3. **Comparisons:** Garmin's own race predictor (fetched on Sync, or when the page opens if the saved copy is over
+   12 hours old) and Riegel's classic formula (`T₂ = T₁ × (D₂/D₁)^1.06`).
+
+At the bottom of the page each past race is predicted using only the runs before it, and the
+prediction is compared with your actual time. This is how the method was chosen: the headline was about 6% off on
+average against about 10% for VDOT alone.
+
+**Which runs count as all-out efforts:**
+1. Anything you've set with the **All-out effort** switch (click a run on the Runs page). Saved in `races.json`.
+2. Otherwise, runs whose Strava run type is **Race**.
+3. Runs that aren't in your Strava data at all (e.g. newer than your last export) are guessed from the title
+   ("10k", "Half", "parkrun"…).
+
+Short races that came out well below your fitness are assumed not all-out and left out, unless you switched them on yourself.
+
+**Easy-pace outlook.** On Overview, switch the pace chart to **Easy runs**. It shows your easy runs, a
+robust trend line (Theil–Sen, which odd runs don't throw off) through the last 16 weeks, and a dashed projection with a
+shaded likely range (80%) up to race day, or 12 weeks ahead if there's no plan. Improvement slows over time, so the projection
+follows the trend for at most 12 weeks and then holds level. A run counts as easy if its title says easy, base, recovery,
+long run or jog, or, for untitled runs, if its average heart rate is at or below your zone 4 floor from Garmin.
+
+## Files
+
+- `login.py`: one-time interactive sign-in that saves tokens
+- `garmin_sync.py`: fetches running activities, keeps the fields the dashboard uses, caches them, and generates demo data
+- `pace_exclude.json` (optional, not committed): Garmin activity IDs to leave out of pace stats (bad GPS, hand-entered runs),
+  as `{"ids": [12345678901]}`. They still count toward distance and time. Reload the page after editing it.
+- `strava_import.py`: imports titles and descriptions from a Strava export zip or `activities.csv`
+- `strava_login.py`: one-time Strava connection (OAuth in your browser)
+- `strava_sync.py`: Strava token refresh, title and description sync, and matching Strava runs to Garmin runs
+- `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
+- `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
+- `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
+- `app.py`: Flask server, bound to localhost only (`--demo`, `--port`)
+- `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
