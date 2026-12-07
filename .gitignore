@@ -22,3 +22,6 @@ activities.csv
 .DS_Store
 .vscode/
 .idea/
+
+# Docker data folder (see docker-compose.yml)
+runlog-data/

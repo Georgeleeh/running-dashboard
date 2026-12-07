@@ -14,8 +14,10 @@ from pathlib import Path
 
 import requests
 
-TOKEN_FILE = Path(os.getenv("STRAVA_TOKENS", "~/.strava/tokens.json")).expanduser()
-DATA_DIR = Path(__file__).parent / "data"
+import config
+
+TOKEN_FILE = config.STRAVA_TOKENS
+DATA_DIR = config.DATA_DIR
 CACHE_FILE = DATA_DIR / "strava.json"
 
 AUTH_URL = "https://www.strava.com/oauth/authorize"
@@ -91,7 +93,7 @@ def load_cache() -> dict:
 
 
 def _save_cache(cache: dict) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_FILE.write_text(json.dumps(cache, indent=1))
 
 

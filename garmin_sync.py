@@ -9,10 +9,12 @@ import random
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-TOKENSTORE = Path(os.getenv("GARMINTOKENS", "~/.garminconnect")).expanduser()
-DATA_DIR = Path(__file__).parent / "data"
+import config
+
+TOKENSTORE = config.GARMIN_TOKENS
+DATA_DIR = config.DATA_DIR
 CACHE_FILE = DATA_DIR / "runs.json"
-PACE_EXCLUDE_FILE = Path(__file__).parent / "pace_exclude.json"
+PACE_EXCLUDE_FILE = config.SETTINGS_DIR / "pace_exclude.json"
 EFFORTS_FILE = DATA_DIR / "garmin_efforts.json"   # best efforts by Garmin activity id
 PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this week's workouts
 FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
@@ -62,7 +64,7 @@ def sync_from_garmin(days: int = 365) -> dict:
         "source": "garmin",
         "runs": runs,
     }
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_FILE.write_text(json.dumps(payload, indent=1))
     return payload
 
@@ -107,7 +109,7 @@ def fetch_efforts(runs: list[dict], limit: int = 40) -> int:
                 cache[str(r["id"])] = efforts.efforts_from_file(name, z.read(name), r.get("distance_m"))
         except Exception:
             cache[str(r["id"])] = {}   # don't retry a file that can't be read
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     EFFORTS_FILE.write_text(json.dumps(cache))
     return len(todo)
 
@@ -260,7 +262,7 @@ def fetch_plan() -> dict | None:
             "phases": phases, "phase": current,
             "workouts": workouts,
         }
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     PLAN_FILE.write_text(json.dumps({"fetched_at": datetime.now().isoformat(timespec="seconds"), "plan": plan}, indent=1))
     return plan
 
@@ -340,7 +342,7 @@ def fetch_fitness() -> dict:
                                       if (w.get("values") or {}).get("fitnessAge")]
     except Exception:
         pass
-    DATA_DIR.mkdir(exist_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     FITNESS_FILE.write_text(json.dumps(out, indent=1))
     return out
 

@@ -1,0 +1,15 @@
+services:
+  runlog:
+    build: .
+    image: runlog
+    container_name: runlog
+    restart: unless-stopped
+    ports:
+      - "5050:5050"        # change the left number to use another port on the Pi
+    volumes:
+      - ./runlog-data:/data   # runs, plan, settings and Garmin/Strava tokens
+    environment:
+      TZ: Europe/London
+      SYNC_EVERY_HOURS: "6"   # background sync from Garmin; remove to only sync with the button
+      # RUNLOG_PASSWORD: "choose-something"   # turn on if the dashboard is reachable beyond your home network
+      # RUNLOG_USER: "runner"

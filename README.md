@@ -26,6 +26,73 @@ pip install -r requirements.txt
 python app.py --demo      # try it with sample data → http://127.0.0.1:5050
 ```
 
+## Running it on a server with Docker (e.g. a Raspberry Pi)
+
+The repo includes a `Dockerfile` and `docker-compose.yml`. The container runs the app under gunicorn and keeps
+everything it writes (cached runs, plan, settings, and your Garmin and Strava tokens) in one folder,
+`./runlog-data`, mounted at `/data`.
+
+### Before you start
+
+On the Pi, run `uname -m`. It should say **`aarch64`** (64-bit Raspberry Pi OS). On a 32-bit OS (`armv7l`) the
+Garmin library's `curl_cffi` dependency has no ready-made package and is impractical to build.
+
+### Set up
+
+```bash
+git clone git@github.com:Georgeleeh/running-dashboard.git
+cd running-dashboard
+mkdir -p runlog-data          # create it yourself so it's owned by you (uid 1000), not root
+docker compose build
+```
+
+**Sign in to Garmin**, either:
+- in the container (asks for your email, password and 2FA code):
+  ```bash
+  docker compose run --rm -it runlog python login.py
+  ```
+- or copy the tokens from a computer where you've already run `login.py`:
+  ```bash
+  mkdir -p runlog-data/garmin-tokens
+  scp ~/.garminconnect/garmin_tokens.json pi@<pi>:running-dashboard/runlog-data/garmin-tokens/
+  ```
+
+**Optional: bring your existing data across** so the first start doesn't re-download everything, and you keep the
+best efforts from your Strava export, your all-out settings and pace exclusions:
+```bash
+scp data/*.json races.json pace_exclude.json pi@<pi>:running-dashboard/runlog-data/
+```
+
+**Strava:**
+- Export: copy the zip to the Pi, then
+  `docker compose run --rm -v ~/export_12345678.zip:/import/export.zip:ro runlog python strava_import.py /import/export.zip`
+- API: `strava_login.py` needs a browser on the same machine, so run it on your computer and copy
+  `~/.strava/tokens.json` to `runlog-data/strava-tokens.json`.
+
+**Start it:**
+```bash
+docker compose up -d
+```
+Open `http://<pi>:5050`. To update after pulling new code: `git pull && docker compose up -d --build`.
+Logs: `docker compose logs -f runlog`.
+
+### Settings (environment variables in `docker-compose.yml`)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TZ` | `Europe/London` | Your time zone. Run times, "today" and the plan's Done/Missed depend on it |
+| `SYNC_EVERY_HOURS` | `6` in the compose file | Sync from Garmin in the background this often. Remove it to only sync with the button |
+| `RUNLOG_PASSWORD` | off | Ask for a password (browser sign-in box). User name is `runner`, or set `RUNLOG_USER` |
+| `RUNLOG_DATA` | `/data` in the image | Where everything is stored |
+| `RUNLOG_DEMO` | off | `1` shows sample data |
+
+**Security:** the dashboard shows your runs, heart rate and HRV, and lets people press Sync. On your home network or
+over Tailscale/a VPN that's fine as it is. If you expose it to the internet through a reverse proxy, set
+`RUNLOG_PASSWORD` or use your proxy's login, and serve it over HTTPS (the password box sends the password with every
+request). `/healthz` is always open, for Docker's health check.
+
+Running without Docker on another machine: `python app.py --host 0.0.0.0` listens on your network instead of just this computer.
+
 ## Connecting your Garmin account
 
 ### Why this doesn't use Garmin's "official" API
@@ -224,5 +291,7 @@ long run or jog, or, for untitled runs, if its average heart rate is at or below
 - `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
 - `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
-- `app.py`: Flask server, bound to localhost only (`--demo`, `--port`)
+- `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
+- `config.py`: where data and tokens are stored, and the environment-variable settings
+- `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)

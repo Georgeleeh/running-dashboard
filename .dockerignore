@@ -1,0 +1,15 @@
+.git
+.gitignore
+.venv
+.claude
+__pycache__
+*.pyc
+data
+runlog-data
+races.json
+pace_exclude.json
+export_*.zip
+activities.csv
+.env
+.DS_Store
+README.md

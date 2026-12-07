@@ -2,6 +2,9 @@
 
     python app.py            # real data (run `python login.py` first)
     python app.py --demo     # fake data, no Garmin account needed
+
+In Docker it runs under gunicorn (`app:app`) and is configured with environment
+variables: see config.py.
 """
 
 from __future__ import annotations
@@ -9,21 +12,48 @@ from __future__ import annotations
 import argparse
 import logging
 
-from flask import Flask, jsonify, render_template, request
+import hmac
+import threading
+import time
+
+from flask import Flask, Response, jsonify, render_template, request
 
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import config
 import garmin_sync
 import predictions
 import strava_sync
 
-RACES_FILE = Path(__file__).parent / "races.json"
+RACES_FILE = config.SETTINGS_DIR / "races.json"
 
 app = Flask(__name__)
-app.config["DEMO"] = False
+app.config["DEMO"] = config.DEMO
 log = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+# One sync at a time: the Sync button and the background schedule share Garmin's rate limits
+# and the same cache files.
+_sync_lock = threading.Lock()
+
+
+@app.before_request
+def require_password():
+    """Optional HTTP Basic auth (RUNLOG_PASSWORD), for when the dashboard is reachable by others."""
+    if not config.PASSWORD or request.path == "/healthz":
+        return None
+    auth = request.authorization
+    if auth and hmac.compare_digest(auth.username or "", config.USER) \
+            and hmac.compare_digest(auth.password or "", config.PASSWORD):
+        return None
+    return Response("Sign in to see the dashboard.", 401, {"WWW-Authenticate": 'Basic realm="Run Log"'})
+
+
+@app.get("/healthz")
+def healthz():
+    return "ok"
 
 
 @app.get("/")
@@ -174,11 +204,17 @@ def plan():
 def sync():
     if app.config["DEMO"]:
         return jsonify(garmin_sync.demo_data())
-    try:
-        payload = garmin_sync.sync_from_garmin()
-    except Exception as e:  # surface a readable error in the UI
-        log.exception("Garmin sync failed")
-        return jsonify({"error": str(e)}), 502
+    with _sync_lock:
+        try:
+            return jsonify(run_sync())
+        except Exception as e:  # surface a readable error in the UI
+            log.exception("Garmin sync failed")
+            return jsonify({"error": str(e)}), 502
+
+
+def run_sync() -> dict:
+    """Fetch runs, Strava data, best efforts, the training plan and fitness data. Call under _sync_lock."""
+    payload = garmin_sync.sync_from_garmin()
 
     note = None
     # Once you've imported a Strava export, Sync leaves Strava alone (the API app is inactive
@@ -203,14 +239,47 @@ def sync():
         garmin_sync.fetch_fitness()
     except Exception:
         log.exception("Fetching Garmin race predictions failed")
-    return jsonify(payload)
+    return payload
+
+
+def _scheduled_sync_loop(hours: float) -> None:
+    """Background sync every `hours`. The first one runs soon after start-up if the cache is older than that."""
+    interval = hours * 3600
+    time.sleep(60)
+    while True:
+        cached = garmin_sync.load_cache() or {}
+        try:
+            age = time.time() - datetime.fromisoformat(cached["synced_at"]).timestamp()
+        except (KeyError, ValueError):
+            age = float("inf")
+        if age >= interval - 60 and garmin_sync.TOKENSTORE.exists():
+            with _sync_lock:
+                try:
+                    run_sync()
+                    log.info("Scheduled sync done")
+                except Exception:
+                    log.exception("Scheduled sync failed")
+            age = 0
+        time.sleep(max(60, interval - age))
+
+
+def start_scheduler() -> None:
+    if config.SYNC_EVERY_HOURS > 0 and not app.config["DEMO"]:
+        log.info("Syncing from Garmin every %s hours", config.SYNC_EVERY_HOURS)
+        threading.Thread(target=_scheduled_sync_loop, args=(config.SYNC_EVERY_HOURS,), daemon=True).start()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", action="store_true", help="use generated sample data")
     parser.add_argument("--port", type=int, default=5050)
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on (default: this computer only; 0.0.0.0 = your whole network)")
     args = parser.parse_args()
-    app.config["DEMO"] = args.demo
-    # Bound to localhost only: the dashboard exposes your Garmin data.
-    app.run(host="127.0.0.1", port=args.port, debug=False)
+    app.config["DEMO"] = args.demo or config.DEMO
+    if args.host != "127.0.0.1" and not config.PASSWORD:
+        log.warning("Listening on %s with no RUNLOG_PASSWORD: anyone who can reach it can see your data", args.host)
+    start_scheduler()
+    app.run(host=args.host, port=args.port, debug=False)
+else:
+    start_scheduler()   # under gunicorn
