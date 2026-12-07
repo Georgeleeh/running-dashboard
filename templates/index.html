@@ -39,6 +39,7 @@
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18 3v4.5h-4.5M6 21v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       <span>Sync</span>
     </button>
+    {% if can_sign_out %}<form method="post" action="/logout"><button class="signout" type="submit">Sign out</button></form>{% endif %}
   </div>
 </header>
 

@@ -16,7 +16,9 @@ import hmac
 import threading
 import time
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session
+from flask.sessions import SecureCookieSessionInterface
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import json
 from datetime import datetime, timedelta
@@ -39,16 +41,75 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 _sync_lock = threading.Lock()
 
 
+class _SessionInterface(SecureCookieSessionInterface):
+    """Mark the sign-in cookie Secure whenever the page came over HTTPS (e.g. through nginx)."""
+    def get_cookie_secure(self, app):
+        return request.is_secure
+
+
+# Behind a reverse proxy, trust its X-Forwarded-Proto/For so HTTPS is detected.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.session_interface = _SessionInterface()
+app.config.update(SESSION_COOKIE_NAME="runlog_session", SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_HTTPONLY=True,
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=config.SESSION_DAYS))
+if config.PASSWORD:
+    app.secret_key = config.secret_key()
+
+OPEN_PATHS = {"/healthz", "/login", "/logout"}
+
+
+def _password_tag() -> str:
+    """Changes when RUNLOG_PASSWORD changes, so a new password signs every browser out."""
+    return hmac.new(app.secret_key.encode(), config.PASSWORD.encode(), "sha256").hexdigest()[:16]
+
+
+def _password_ok(user: str | None, password: str | None) -> bool:
+    return hmac.compare_digest((user or config.USER).encode(), config.USER.encode()) \
+        and hmac.compare_digest((password or "").encode(), config.PASSWORD.encode())
+
+
 @app.before_request
 def require_password():
-    """Optional HTTP Basic auth (RUNLOG_PASSWORD), for when the dashboard is reachable by others."""
-    if not config.PASSWORD or request.path == "/healthz":
+    """Optional sign-in (RUNLOG_PASSWORD). A sign-in is remembered for RUNLOG_SESSION_DAYS."""
+    if not config.PASSWORD or request.path in OPEN_PATHS or request.path.startswith("/static/"):
         return None
-    auth = request.authorization
-    if auth and hmac.compare_digest(auth.username or "", config.USER) \
-            and hmac.compare_digest(auth.password or "", config.PASSWORD):
+    if session.get("pw") == _password_tag():
         return None
-    return Response("Sign in to see the dashboard.", 401, {"WWW-Authenticate": 'Basic realm="Run Log"'})
+    auth = request.authorization          # scripts can still use HTTP Basic auth
+    if auth and _password_ok(auth.username, auth.password):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "signed out"}), 401
+    return redirect(f"/login?next={request.full_path.rstrip('?')}")
+
+
+def _safe_next(url: str | None) -> str:
+    return url if url and url.startswith("/") and not url.startswith("//") else "/"
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not config.PASSWORD:
+        return redirect("/")
+    error = None
+    if request.method == "POST":
+        if _password_ok(request.form.get("username"), request.form.get("password")):
+            session.clear()
+            session.permanent = True
+            session["pw"] = _password_tag()
+            return redirect(_safe_next(request.form.get("next")))
+        time.sleep(1)                     # slow down password guessing
+        error = "That password isn't right."
+    return render_template("login.html", error=error, user=config.USER,
+                           next=_safe_next(request.values.get("next")),
+                           days=int(config.SESSION_DAYS)), 401 if error else 200
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
 
 
 @app.get("/healthz")
@@ -58,7 +119,7 @@ def healthz():
 
 @app.get("/")
 def index():
-    return render_template("index.html", demo=app.config["DEMO"])
+    return render_template("index.html", demo=app.config["DEMO"], can_sign_out=bool(config.PASSWORD))
 
 
 def _with_extras(payload: dict, strava_note: str | None = None) -> dict:

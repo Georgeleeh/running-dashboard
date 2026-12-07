@@ -13,3 +13,4 @@ services:
       SYNC_EVERY_HOURS: "6"   # background sync from Garmin; remove to only sync with the button
       # RUNLOG_PASSWORD: "choose-something"   # turn on if the dashboard is reachable beyond your home network
       # RUNLOG_USER: "runner"
+      # RUNLOG_SESSION_DAYS: "90"             # how long a browser stays signed in after its last visit

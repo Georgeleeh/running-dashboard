@@ -1,5 +1,12 @@
 // Garmin run dashboard - vanilla JS + SVG, no dependencies.
 (() => {
+  // If the sign-in has expired, an API call comes back 401: go to the sign-in page.
+  const _fetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const res = await _fetch(...args);
+    if (res.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.hash);
+    return res;
+  };
   const state = { data: null, days: 365, unit: localStorage.getItem("unit") || "km",
     paceMode: localStorage.getItem("paceMode") || "all", predDist: "marathon", pred: null, tagFilter: "all" };
   const $ = (s) => document.querySelector(s);

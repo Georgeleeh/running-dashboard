@@ -82,14 +82,20 @@ Logs: `docker compose logs -f runlog`.
 |---|---|---|
 | `TZ` | `Europe/London` | Your time zone. Run times, "today" and the plan's Done/Missed depend on it |
 | `SYNC_EVERY_HOURS` | `6` in the compose file | Sync from Garmin in the background this often. Remove it to only sync with the button |
-| `RUNLOG_PASSWORD` | off | Ask for a password (browser sign-in box). User name is `runner`, or set `RUNLOG_USER` |
+| `RUNLOG_PASSWORD` | off | Ask for a password on a sign-in page. Each browser stays signed in (see below) |
+| `RUNLOG_SESSION_DAYS` | `90` | How long a browser stays signed in after its last visit. Every visit restarts the count |
+| `RUNLOG_SECRET_KEY` | generated | Signs the sign-in cookie. By default a random key is made once and kept in `secret_key` in the data folder |
 | `RUNLOG_DATA` | `/data` in the image | Where everything is stored |
 | `RUNLOG_DEMO` | off | `1` shows sample data |
 
 **Security:** the dashboard shows your runs, heart rate and HRV, and lets people press Sync. On your home network or
 over Tailscale/a VPN that's fine as it is. If you expose it to the internet through a reverse proxy, set
-`RUNLOG_PASSWORD` or use your proxy's login, and serve it over HTTPS (the password box sends the password with every
-request). `/healthz` is always open, for Docker's health check.
+`RUNLOG_PASSWORD` or use your proxy's login, and serve it over HTTPS. `/healthz` is always open, for Docker's health check.
+
+Signing in: the dashboard remembers each browser with a signed, HttpOnly cookie, marked Secure when the page comes
+over HTTPS (it trusts the proxy's `X-Forwarded-Proto`). Signing in again isn't needed for `RUNLOG_SESSION_DAYS` after
+the last visit, or until you press **Sign out**. Changing `RUNLOG_PASSWORD` signs every browser out, and so does
+deleting `secret_key`. Scripts can still use HTTP Basic auth (user `runner`, or `RUNLOG_USER`).
 
 Running without Docker on another machine: `python app.py --host 0.0.0.0` listens on your network instead of just this computer.
 
