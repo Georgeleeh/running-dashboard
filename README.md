@@ -314,6 +314,7 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
+- `static/sw.js`: the service worker that keeps a copy for offline use (served at `/sw.js`)
 - `static/icons/`: the home-screen icon (`icon.svg` is the source; the PNGs are made from it)
 
 ## On your phone (add to home screen)
@@ -330,6 +331,27 @@ Add it from your HTTPS address if you have one. When you come back to the
 app after a few minutes, it reloads the latest data, so runs the background sync (`SYNC_EVERY_HOURS`) has picked up
 appear, along with **How did it go?** for any new ones. Tap **Sync** to fetch from Garmin straight away. On a phone the
 page tabs are one row you can swipe sideways, and the header scrolls away with the page.
+
+### Offline
+
+Once you've opened the dashboard with a connection, it keeps a copy of the page and your latest data on the device, so
+it still opens with no signal (or when the Pi is off). A bar at the top says you're offline and when the data is from.
+
+- **Works offline:** everything you can look at, plus editing a run's title, description, tags and shoe, the all-out
+  switch, **How did it go?**, and marking a planned workout as skipped. Edits show straight away, marked
+  *waiting to sync*.
+- **Needs a connection:** Sync, adding or changing shoes, uploading a Hevy export, **Undo my edits**, and signing out.
+  They're greyed out while offline. Map backgrounds don't load, but routes you've opened before still draw.
+- **Back online:** the page notices (it retries every 30 seconds, and whenever you come back to the app) and sends
+  what's waiting. Each run is checked field by field against the server: anything nobody else changed is saved; a
+  field that was also changed somewhere else in the meantime (another device, a Strava import) is a **sync conflict**.
+  A pop-up shows a merged version to check: tags from both, both descriptions one after the other, and this
+  device's title, shoe and all-out setting. Each field has a switch for **Both**, **This device** or **Elsewhere**;
+  **Looks good** saves it. ✕ leaves it for later; **Sort it out** in the bar brings it back.
+
+Edits waiting to sync live in that browser's storage. Signing out deletes them and the saved copy, after a warning
+if anything hasn't synced. In demo mode (`--demo`), the bar under the header has **Pretend I'm offline** and
+**Try a sync conflict**, so you can try both without a server.
 
 ## Strength workouts (Hevy)
 

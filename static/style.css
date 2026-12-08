@@ -537,3 +537,23 @@ main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); padding-left: c
   /* iPhone zooms in on any text box under 16px when you tap it */
   .r-edit input, .r-edit textarea, .r-edit select, .r-edit-form input, .login input[type=password], #s-ex { font-size: 16px; }
 }
+
+/* ---------- offline and sync conflicts ---------- */
+.offline-bar { color: var(--text-primary); border-color: color-mix(in srgb, var(--series-2) 55%, var(--border)); }
+.offline-bar b { color: var(--series-2); }
+.demo-tools { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; }
+.is-offline .online-only { opacity: .4; pointer-events: none; }
+.off-note { display: none; font-size: 12px; color: var(--text-secondary); }
+.is-offline .off-note { display: inline; }
+.pend { color: var(--series-2); font-weight: 600; }
+p.pend { font-size: 12.5px; margin: 8px 0 0; }
+.cf-why { font-size: 13px; color: var(--text-secondary); margin: 8px 0 14px; line-height: 1.5; }
+.cf-why b { color: var(--text-primary); }
+.cf-text { white-space: pre-line; }
+.cf-auto { list-style: none; padding: 0; margin: 0 0 4px; display: grid; gap: 10px; }
+.cf-auto li { border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px; }
+.cf-auto-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.cf-auto-h .hint { margin-right: auto; }
+.cf-seg button { font-size: 12px; padding: 3px 9px; }
+.cf-val { font-size: 13.5px; line-height: 1.45; }
+.cf-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }

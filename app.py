@@ -69,7 +69,7 @@ app.config.update(SESSION_COOKIE_NAME="runlog_session", SESSION_COOKIE_SAMESITE=
 if config.PASSWORD:
     app.secret_key = config.secret_key()
 
-OPEN_PATHS = {"/healthz", "/login", "/logout", "/manifest.webmanifest"}
+OPEN_PATHS = {"/healthz", "/login", "/logout", "/manifest.webmanifest", "/sw.js"}
 
 
 def _password_tag() -> str:
@@ -214,6 +214,15 @@ def run_reviewed(run_id: str):
     """Take a run out of the new-run pop-up without changing it."""
     run_notes.mark_reviewed(run_id)
     return jsonify({"ok": True})
+
+
+@app.get("/sw.js")
+def service_worker():
+    """Offline support. Served from the root (not /static/) so it can look after every page; never cached itself."""
+    res = app.send_static_file("sw.js")
+    res.headers["Cache-Control"] = "no-cache"
+    res.headers["Content-Type"] = "text/javascript; charset=utf-8"
+    return res
 
 
 @app.get("/manifest.webmanifest")

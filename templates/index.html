@@ -37,17 +37,22 @@
       <button data-u="km" class="on">km</button>
       <button data-u="mi">mi</button>
     </div>
-    <button class="sync" id="sync" {% if demo %}disabled title="Demo mode"{% endif %}>
+    <button class="sync online-only" id="sync" {% if demo %}disabled title="Demo mode"{% endif %}>
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12A8 8 0 0 1 18.3 7.1M18 3v4.5h-4.5M6 21v-4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       <span>Sync</span>
     </button>
-    {% if can_sign_out %}<form method="post" action="/logout"><button class="signout" type="submit">Sign out</button></form>{% endif %}
+    {% if can_sign_out %}<form method="post" action="/logout" class="online-only"><button class="signout" type="submit">Sign out</button></form>{% endif %}
   </div>
 </header>
 
 {% if demo %}<div class="banner">Demo mode: showing generated sample runs. Run <code>python login.py</code> then <code>python app.py</code> for your real data.</div>{% endif %}
 <div class="banner error" id="error" hidden></div>
 <div class="banner" id="note" hidden></div>
+<div class="banner offline-bar" id="offline" hidden></div>
+{% if demo %}<div class="banner demo-tools" id="demo-tools">
+  <label class="cf-check"><input type="checkbox" id="demo-off"> Pretend I'm offline</label>
+  <button class="linkish" id="demo-conflict">Try a sync conflict</button>
+</div>{% endif %}
 
 <main>
   <section class="page" data-page="overview" aria-label="Overview">
@@ -149,7 +154,7 @@
 
   <section class="page" data-page="runs" aria-label="Runs" hidden>
     <article class="card wide" id="shoes-card">
-      <div class="card-h"><h2>Shoes</h2><span class="hint" id="shoes-hint"></span><button class="linkish" id="shoe-add">+ Add a shoe</button></div>
+      <div class="card-h"><h2>Shoes</h2><span class="hint" id="shoes-hint"></span><button class="linkish online-only" id="shoe-add">+ Add a shoe</button></div>
       <div class="shoes" id="shoes"></div>
     </article>
     <article class="card wide">
@@ -196,7 +201,7 @@
       <article class="card wide" id="s-import">
         <div class="card-h"><h2>Hevy</h2><span class="hint" id="s-import-hint"></span></div>
         <p class="s-how">Hevy has no free API, so bring your sets in with its export: in the Hevy app go to <b>Profile → Settings → Export &amp; Import Data → Export Data → Export Workouts</b>, then upload <code>workout_data.csv</code> here. Each upload replaces the last (Hevy exports your whole history). Start a <b>Strength</b> activity on your watch alongside Hevy and each session gets your heart rate too.</p>
-        <label class="sync s-upload"><input type="file" id="s-file" accept=".csv,text/csv" class="vh">Upload Hevy export</label>
+        <label class="sync s-upload online-only"><input type="file" id="s-file" accept=".csv,text/csv" class="vh">Upload Hevy export</label>
       </article>
     </div>
   </section>

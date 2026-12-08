@@ -447,11 +447,10 @@
       const skip = e.target.checked;
       $("#wkt-body").classList.add("busy");
       try {
-        const res = await fetch("/api/plan/skip", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ date: w.date, name: w.name, skip }) });
-        const body = await res.json();
-        if (!res.ok) throw new Error(body.error || res.statusText);
-        state.skipped = new Set(body.skipped);
+        const { how, body } = await saveEdit({ kind: "skip", date: w.date, name: w.name, skip });
+        if (body?.skipped) state.skipped = new Set(body.skipped);
+        else state.skipped[skip ? "add" : "delete"](skipKey(w));
+        applySkips();
         render();                       // week total, training load and tiles update straight away
       } catch (err) {
         e.target.checked = !skip;
@@ -567,18 +566,18 @@
       <form id="r-edit">
         ${runFields({ title: r.title || r.name, description: r.description, tags: r.tags, shoe: r.shoe })}
         <div class="r-actions"><button class="sync" type="submit">Save</button>
-          ${r.edited?.length ? `<button type="button" class="linkish" id="r-reset">Undo my edits (back to ${r.strava_id ? "Strava" : "Garmin"})</button>` : ""}</div>
+          ${r.edited?.length ? `<button type="button" class="linkish online-only" id="r-reset">Undo my edits (back to ${r.strava_id ? "Strava" : "Garmin"})</button>` : ""}</div>
         ${shoes().length ? "" : `<p class="src">No shoes yet: add them in the Shoes card on the Runs page.</p>`}
       </form></details>`;
   }
   async function saveRun(r, changes, reopen = true) {
     $("#wkt-body").classList.add("busy");
     try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/notes`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
-      if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+      const cur = runValues(r), base = Object.fromEntries(Object.keys(changes).map((f) => [f, cur[f]]));
+      const { how } = await saveEdit({ kind: "run", run: String(r.id), base, changes });
       if (!reopen) closeWorkout(true);
-      await Promise.all([load("/api/runs"), "tags" in changes ? loadPred() : null]);
+      if (how === "queued") showQueued();                 // offline: kept on this device for now
+      else await Promise.all([load("/api/runs"), "tags" in changes ? loadPred() : null]);
       if (reopen) openRun(r.id);
     } catch (e) {
       alert(`Couldn't save: ${e.message}`);
@@ -656,8 +655,8 @@
     };
     $("#nr-skip").onclick = async () => {
       closeWorkout(true);
-      await fetch(`/api/runs/${encodeURIComponent(r.id)}/reviewed`, { method: "POST" });
-      await load("/api/runs");
+      const { how } = await saveEdit({ kind: "reviewed", run: String(r.id) }).catch(() => ({}));
+      if (how === "queued") showQueued(); else await load("/api/runs");
     };
   }
 
@@ -671,7 +670,7 @@
         <label>Brand and model<input name="brand" maxlength="80" value="${escapeHtml(s?.brand || "")}" placeholder="e.g. ASICS Gel-Nimbus 28"></label>
         <label>Retire at (${u})<input name="limit" type="number" min="0" step="1" value="${toU(s?.limit_km ?? 700)}"></label>
         <label>Already run in them before tracking (${u})<input name="start" type="number" min="0" step="0.1" value="${toU(s?.start_km ?? 0)}"></label>
-        <div class="r-actions"><button class="sync" type="submit">${s ? "Save" : "Add shoe"}</button></div>
+        <div class="r-actions"><button class="sync online-only" type="submit">${s ? "Save" : "Add shoe"}</button><span class="off-note">Shoes can only be changed when you're online.</span></div>
       </form>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout;
@@ -706,9 +705,9 @@
         <div class="shoe-sub">${s.runs} run${s.runs === 1 ? "" : "s"}${s.last ? ` · last ${dfmt(parseDate(s.last), { day: "numeric", month: "short", year: "numeric" })}` : ""}
           ${warn === "over" ? " · <b>past its limit: time for a new pair</b>" : warn === "near" ? ` · ${dist((s.limit_km - s.km) * 1000, 0)} ${state.unit} left` : ""}</div>
         <div class="shoe-actions">
-          ${!s.retired && s.id !== def ? `<button class="linkish" data-act="default" data-id="${escapeHtml(s.id)}">Make default</button>` : ""}
-          <button class="linkish" data-act="edit" data-id="${escapeHtml(s.id)}">Edit</button>
-          <button class="linkish" data-act="${s.retired ? "unretire" : "retire"}" data-id="${escapeHtml(s.id)}">${s.retired ? "Bring back" : "Retire"}</button></div>
+          ${!s.retired && s.id !== def ? `<button class="linkish online-only" data-act="default" data-id="${escapeHtml(s.id)}">Make default</button>` : ""}
+          <button class="linkish online-only" data-act="edit" data-id="${escapeHtml(s.id)}">Edit</button>
+          <button class="linkish online-only" data-act="${s.retired ? "unretire" : "retire"}" data-id="${escapeHtml(s.id)}">${s.retired ? "Bring back" : "Retire"}</button></div>
       </div>`;
     };
     const active = list.filter((s) => !s.retired).sort((a, b) => (b.last || "").localeCompare(a.last || ""));
@@ -740,6 +739,7 @@
         <h3 id="wkt-title">${r.label}</h3>
         <div class="pills">${tagPills(r)}</div></div>
         <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      ${r.pending ? `<p class="src pend">${r.pending === "conflict" ? "Changed here and somewhere else while you were offline: use <b>Sort it out</b> at the top of the page." : "Your changes are saved on this device and will sync when you're back online."}</p>` : ""}
       ${r.description ? `<p class="r-desc">${escapeHtml(r.description)}</p>` : ""}
       <div class="w-stats r-stats">
         ${stat("Distance", `${dist(r.distance_m, 2)} ${state.unit}`)}${stat("Time", fmtDur(r.duration_s))}
@@ -755,7 +755,7 @@
         <label class="switch"><input type="checkbox" id="allout" ${r.all_out ? "checked" : ""}><span class="knob" aria-hidden="true"></span>
           <span><b>All-out effort</b><small>Races and time trials. Race predictions use these to learn how well you hold pace over distance.</small></span></label>
         <div class="src">${SOURCE_TXT[r.all_out_source] || ""}
-          ${r.all_out_source === "you" ? ` <button class="linkish" id="allout-reset">Go back to automatic</button>` : ""}</div>
+          ${r.all_out_source === "you" ? ` <button class="linkish online-only" id="allout-reset">Go back to automatic</button>` : ""}</div>
         ${ignored ? `<div class="src warn">Not used in predictions right now: it was much slower than your fitness at the time, so it looks like it wasn't all-out.
           <button class="linkish" id="allout-force">Count it anyway</button></div>` : ""}
       </div>
@@ -765,9 +765,14 @@
     const save = async (value) => {
       $("#wkt-body").classList.add("busy");
       try {
-        const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/all-out`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
-        if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+        if (value === null) {                         // back to automatic needs the server to work it out
+          const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/all-out`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) });
+          if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+        } else {
+          const { how } = await saveEdit({ kind: "run", run: String(r.id), base: { all_out: !!r.all_out }, changes: { all_out: value } });
+          if (how === "queued") { showQueued(); openRun(r.id); return; }
+        }
         await Promise.all([load("/api/runs"), loadPred()]);
         openRun(r.id);
       } catch (e) {
@@ -791,9 +796,10 @@
   function closeWorkout(handled = false) {
     $("#wkt").hidden = true; document.body.classList.remove("modal-open");
     if (state.promptId && handled !== true) (state.newRunsLater ||= new Set()).add(state.promptId);   // ✕ = ask again next visit
-    state.promptId = null;
+    if (state.conflictId && handled !== true) (state.conflictsLater ||= new Set()).add(state.conflictId);
+    state.promptId = state.conflictId = null;
     state.lastTile?.focus();
-    if (handled !== true) maybeShowNewRun();          // next new run, if there is one
+    if (handled !== true && !maybeShowConflict()) maybeShowNewRun();   // next conflict or new run, if there is one
   }
   $("#wkt").addEventListener("click", (e) => { if (e.target.id === "wkt") closeWorkout(); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#wkt").hidden) closeWorkout(); });
@@ -1114,7 +1120,7 @@
     $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} in range${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first · click a run for details`;
     $("#runs tbody").innerHTML = rows.map((r) => `<tr data-id="${escapeHtml(r.id)}" tabindex="0" class="clickable">
       <td>${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })}</td>
-      <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}${r.shoe ? ` · ${escapeHtml(shoeName(r.shoe))}` : ""}</small></td>
+      <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}${r.shoe ? ` · ${escapeHtml(shoeName(r.shoe))}` : ""}${r.pending ? ` · <span class="pend">${r.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span>` : ""}</small></td>
       <td class="n">${dist(r.distance_m, 2)} ${state.unit}</td>
       <td class="n">${fmtDur(r.duration_s)}</td>
       <td class="n">${fmtPace(paceSec(r))} /${state.unit}</td>
@@ -1427,6 +1433,291 @@
     } finally { lbl.classList.remove("busy"); e.target.value = ""; }
   });
 
+  // ---------- offline: edits kept on this device, re-synced later, conflicts sorted out per run ----------
+  // While the Pi can't be reached, edits go into an "outbox" in this browser and show straight away. When it's back,
+  // each queued run edit is checked against the server's values now: a field nobody else touched is sent; a field
+  // that was also changed elsewhere (another device, a Strava import) is a conflict, and you choose what to keep.
+  const OUTBOX_KEY = "runlog-outbox", DEMO_SAVED = "runlog-demo-saved";
+  const isDemo = () => state.data?.source === "demo";
+  const readList = (store, k) => { try { return JSON.parse(store.getItem(k) || "[]"); } catch { return []; } };
+  let outbox = readList(localStorage, OUTBOX_KEY);
+  const saveOutbox = () => { localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); renderOffline(); };
+  const isOff = () => !!(state.offline || state.pretendOffline);
+  const enc = encodeURIComponent;
+  const FIELD_NAME = { title: "Title", description: "Description", tags: "Tags", shoe: "Shoe", all_out: "All-out effort" };
+  const runValues = (r) => ({ title: r.title || r.name || "", description: (r.description || "").trim(),
+    tags: (r.tags || []).slice().sort(), shoe: r.shoe || "", all_out: !!r.all_out });
+  const norm = (f, v) => (f === "tags" ? (v || []).slice().sort().join(",") : f === "all_out" ? String(!!v) : String(v ?? "").trim());
+  const same = (f, a, b) => norm(f, a) === norm(f, b);
+  class Offline extends Error {}
+
+  // Put queued (and, in the demo, "saved") edits on top of whatever data was loaded.
+  function overlay(data, withOutbox = true) {
+    if (!data?.runs) return data;
+    const demoSaved = data.source === "demo" ? readList(sessionStorage, DEMO_SAVED) : [];
+    const byId = new Map(data.runs.map((r) => [String(r.id), r]));
+    for (const it of [...demoSaved, ...(withOutbox ? outbox : [])]) {
+      if (it.kind !== "run" && it.kind !== "reviewed") continue;
+      data.new_runs = (data.new_runs || []).filter((n) => n.id !== String(it.run));   // saving counts as reviewed
+      const r = byId.get(String(it.run));
+      if (it.kind !== "run" || !r) continue;
+      const c = it.changes;
+      if ("title" in c) r.title = c.title || null;
+      if ("description" in c) r.description = c.description;
+      if ("tags" in c) { r.tags = c.tags; r.tags_source = "you"; }
+      if ("shoe" in c) { r.shoe = c.shoe || null; r.shoe_source = "you"; }
+      if ("all_out" in c) { r.all_out = c.all_out; r.all_out_source = "you"; }
+      if (outbox.includes(it)) r.pending = it.conflict ? "conflict" : "queued";
+    }
+    return data;
+  }
+  function applySkips() {
+    for (const it of outbox) if (it.kind === "skip") state.skipped?.[it.skip ? "add" : "delete"](`${it.date}|${it.name}`);
+  }
+
+  function queue(item) {
+    if (item.kind === "run") {
+      const old = outbox.find((x) => x.kind === "run" && x.run === item.run && !x.conflict);
+      if (old) {                                    // one queued edit per run: keep the oldest "before", the newest "after"
+        for (const [f, v] of Object.entries(item.changes)) { if (!(f in old.base)) old.base[f] = item.base[f]; old.changes[f] = v; }
+        for (const f of Object.keys(old.changes)) if (same(f, old.changes[f], old.base[f])) { delete old.changes[f]; delete old.base[f]; }
+        if (!Object.keys(old.changes).length) outbox = outbox.filter((x) => x !== old);
+        return saveOutbox();
+      }
+    }
+    if (item.kind === "skip") outbox = outbox.filter((x) => !(x.kind === "skip" && x.date === item.date && x.name === item.name));
+    if (item.kind === "reviewed" && outbox.some((x) => x.kind === "reviewed" && x.run === item.run)) return;
+    outbox.push({ ...item, at: new Date().toISOString() });
+    saveOutbox();
+  }
+
+  async function post(url, body) {
+    let res;
+    try {
+      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch { throw new Offline(); }
+    if ([502, 503, 504].includes(res.status)) throw new Offline();
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    return out;
+  }
+  async function send(item) {
+    if (isDemo()) {                                 // the demo has no server to save to: keep it for this browser tab
+      const list = readList(sessionStorage, DEMO_SAVED); list.push(item);
+      sessionStorage.setItem(DEMO_SAVED, JSON.stringify(list));
+      return {};
+    }
+    if (item.kind === "run") {
+      const { all_out, ...notes } = item.changes;
+      if (Object.keys(notes).length) await post(`/api/runs/${enc(item.run)}/notes`, notes);
+      if ("all_out" in item.changes) await post(`/api/runs/${enc(item.run)}/all-out`, { value: all_out });
+      return {};
+    }
+    if (item.kind === "reviewed") return post(`/api/runs/${enc(item.run)}/reviewed`);
+    if (item.kind === "skip") return post("/api/plan/skip", { date: item.date, name: item.name, skip: item.skip });
+  }
+  // Save an edit: to the server if it can be reached, otherwise queued here. Real errors (bad input) still throw.
+  async function saveEdit(item) {
+    if (!isOff()) {
+      try { return { how: "saved", body: await send(item) }; } catch (e) { if (!(e instanceof Offline)) throw e; state.offline ||= true; }
+    }
+    queue(item);
+    return { how: "queued" };
+  }
+  // after a queued edit there's nothing to fetch: redraw from what's in memory
+  const showQueued = () => { overlay(state.data); applySkips(); render(); };
+
+  // Send what's queued. Run edits are compared with the server's values now, field by field.
+  let flushing = false;
+  async function flush() {
+    if (flushing || isOff() || !outbox.some((x) => !x.conflict)) return;
+    flushing = true;
+    let failed = [];
+    try {
+      const res = await fetch("/api/runs");
+      if (!res.ok || res.headers.get("x-offline")) return;
+      const fresh = await res.json();
+      if (fresh.source === "demo") overlay(fresh, false);      // the demo's "server" is what was saved in this tab
+      const now = new Map(fresh.runs.map((r) => [String(r.id), runValues(r)]));
+      for (const it of outbox.filter((x) => !x.conflict)) {
+        try {
+          if (it.kind !== "run") { await send(it); outbox = outbox.filter((x) => x !== it); continue; }
+          const cur = now.get(String(it.run));
+          if (!cur) { outbox = outbox.filter((x) => x !== it); continue; }      // the run's gone
+          const go = {}, clash = {};
+          for (const [f, v] of Object.entries(it.changes)) {
+            if (same(f, cur[f], v)) continue;                                     // already like that
+            if (same(f, cur[f], it.base[f])) go[f] = v;                           // untouched elsewhere: yours goes in
+            else clash[f] = { phone: v, server: cur[f], base: it.base[f] };       // changed in both places
+          }
+          if (Object.keys(go).length) await send({ ...it, changes: go });
+          if (Object.keys(clash).length) {
+            it.conflict = clash; it.synced = Object.keys(go);
+            for (const f of Object.keys(it.changes)) if (!(f in clash)) { delete it.changes[f]; delete it.base[f]; }
+          } else outbox = outbox.filter((x) => x !== it);
+        } catch (e) {
+          if (e instanceof Offline) break;
+          failed.push(e.message); outbox = outbox.filter((x) => x !== it);
+        }
+      }
+    } finally {
+      flushing = false;
+      saveOutbox();
+    }
+    await load("/api/runs");
+    loadPlan(); loadPred();
+    if (failed.length) alert(`Some changes made offline couldn't be saved: ${failed.join("; ")}`);
+  }
+
+  // ---------- conflicts ----------
+  const conflicts = () => outbox.filter((x) => x.conflict);
+  const valueHtml = (f, v) => {
+    if (f === "tags") return v?.length ? v.map((t) => `<span class="pill t-${escapeHtml(t)}">${escapeHtml(tagLabel(t))}</span>`).join(" ") : '<span class="muted">No tags</span>';
+    if (f === "shoe") return v ? escapeHtml(shoeName(v)) : '<span class="muted">No shoe</span>';
+    if (f === "all_out") return v ? "Yes" : "No";
+    return v ? `<span class="cf-text">${escapeHtml(v)}</span>` : '<span class="muted">(empty)</span>';
+  };
+  // Both versions combined, where that makes sense; otherwise this phone's (the newer edit, most likely).
+  const combine = (f, a, b) => (f === "tags" ? [...new Set([...(a || []), ...(b || [])])].sort()
+    : f === "description" ? (!a ? b : !b ? a : a.includes(b) ? a : b.includes(a) ? b : `${a}\n\n${b}`) : a);
+  const canCombine = (f, c) => (f === "tags" || f === "description") && !same(f, combine(f, c.phone, c.server), c.phone) && !same(f, combine(f, c.phone, c.server), c.server);
+
+  function maybeShowConflict() {
+    if (!$("#wkt").hidden) return true;
+    state.conflictsLater ||= new Set();
+    const list = conflicts().filter((x) => !state.conflictsLater.has(x.run) && allRuns().some((r) => String(r.id) === x.run));
+    if (!list.length) return false;
+    openConflict(list[0], list.length);
+    return true;
+  }
+
+  function openConflict(it, left = 1) {
+    const r = allRuns().find((x) => String(x.id) === it.run);
+    const fields = Object.keys(it.conflict);
+    state.conflictId = it.run;
+    // Each field starts merged: both sets of tags, both descriptions; otherwise this device's (the newer edit, most
+    // likely). A switch per field changes it.
+    const choice = Object.fromEntries(fields.map((f) => [f, canCombine(f, it.conflict[f]) ? "merged" : "phone"]));
+    const valueOf = (f) => { const c = it.conflict[f]; return choice[f] === "merged" ? combine(f, c.phone, c.server) : c[choice[f]]; };
+    $("#wkt-body").innerHTML = `<div class="w-h"><div><div class="hint">Sync conflict${left > 1 ? ` · ${left - 1} more after this` : ""} · ${dfmt(r.date, { weekday: "long", day: "numeric", month: "long" })}</div>
+        <h3 id="wkt-title">${r.label}</h3></div><button class="close" id="wkt-close" aria-label="Decide later">✕</button></div>
+      <p class="cf-why">You changed this run on this device while offline, and it was also changed somewhere else since
+        (another device, or a Strava import). ${fields.length === 1 ? `<b>${FIELD_NAME[fields[0]]}</b> was` : `<b>${fields.map((f) => FIELD_NAME[f]).join(", ")}</b> were`} different in each,
+        so here's a merged version to check.
+        ${it.synced?.length ? `Your other changes (${it.synced.map((f) => FIELD_NAME[f].toLowerCase()).join(", ")}) have already synced.` : ""}</p>
+      <ul class="cf-auto">${fields.map((f) => {
+        const both = choice[f] === "merged";
+        return `<li data-f="${f}"><div class="cf-auto-h"><b>${FIELD_NAME[f]}</b><span class="hint">${both ? "combined both" : "kept this device's"}</span>
+          <div class="seg cf-seg" role="group" aria-label="${FIELD_NAME[f]}">
+            ${both ? '<button data-k="merged" class="on">Both</button>' : ""}<button data-k="phone"${both ? "" : ' class="on"'}>This device</button><button data-k="server">Elsewhere</button></div></div>
+          <div class="cf-val">${valueHtml(f, valueOf(f))}</div></li>`;
+      }).join("")}</ul>
+      <div class="r-actions"><button class="sync" id="cf-ok">Looks good</button></div>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = () => closeWorkout(); $("#wkt-close").focus();
+    $("#wkt-body").querySelectorAll(".cf-seg").forEach((g) => g.onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      const li = g.closest("li"), f = li.dataset.f;
+      choice[f] = b.dataset.k;
+      g.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+      li.querySelector(".cf-val").innerHTML = valueHtml(f, valueOf(f));
+      li.querySelector(".hint").textContent = { merged: "combined both", phone: "kept this device's", server: "kept the other version" }[choice[f]];
+    });
+    $("#cf-ok").onclick = () => resolveConflict(it, Object.fromEntries(fields.map((f) => [f, valueOf(f)])));
+  }
+  // Save the chosen values (compared with the server's, so choosing "Elsewhere" sends nothing).
+  async function resolveConflict(it, final) {
+    const changes = {}, base = {};
+    for (const [f, v] of Object.entries(final)) {
+      const server = f in it.conflict ? it.conflict[f].server : undefined;
+      if (f in it.conflict ? !same(f, v, server) : true) { changes[f] = v; base[f] = server ?? v; }
+    }
+    outbox = outbox.filter((x) => x !== it);
+    saveOutbox();
+    closeWorkout(true);
+    if (Object.keys(changes).length) {
+      try {
+        const { how } = await saveEdit({ kind: "run", run: it.run, base, changes });
+        if (how === "queued") { showQueued(); return; }
+      } catch (e) { alert(`Couldn't save: ${e.message}`); }
+    }
+    await load("/api/runs");
+    if ("tags" in changes || "all_out" in changes) loadPred();
+  }
+
+  // ---------- offline banner, and controls that need the server ----------
+  function renderOffline() {
+    const box = $("#offline"); if (!box) return;
+    const off = isOff(), waiting = outbox.filter((x) => !x.conflict).length, clash = conflicts().length;
+    document.body.classList.toggle("is-offline", off);
+    const saved = typeof state.offline === "string" ? new Date(state.offline) : null;
+    const bits = [];
+    if (off) bits.push(`<b>Offline</b>${state.pretendOffline ? " (pretend)" : ""} · showing what was saved on this device${saved && !isNaN(saved) ? ` at ${saved.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}. Edits are kept here and sync when you're back.`);
+    if (waiting) bits.push(`${plural(waiting, "change")} waiting to sync${off ? "" : ` <button class="linkish" id="off-sync">Sync now</button>`}`);
+    if (state.offline && !state.pretendOffline) bits.push(`<button class="linkish" id="off-retry">Try again</button>`);
+    if (clash) bits.push(`${clash === 1 ? "1 run was" : `${clash} runs were`} changed in two places <button class="linkish" id="off-fix">Sort it out</button>`);
+    box.innerHTML = bits.join(" · ");
+    box.hidden = !bits.length;
+    if ($("#off-sync")) $("#off-sync").onclick = () => flush();
+    if ($("#off-retry")) $("#off-retry").onclick = () => { load("/api/runs"); loadPlan(); loadPred(); };
+    if ($("#off-fix")) $("#off-fix").onclick = () => { state.conflictsLater = new Set(); maybeShowConflict(); };
+    if ($("#demo-off")) $("#demo-off").checked = !!state.pretendOffline;
+  }
+  // the phone can be online while the Pi isn't: keep checking every 30 s while the page is open
+  setInterval(() => { if (state.offline && !state.pretendOffline && !document.hidden && $("#wkt").hidden) load("/api/runs"); }, 30000);
+  addEventListener("online", () => { state.offline = null; load("/api/runs"); loadPlan(); loadPred(); });
+  addEventListener("offline", () => { state.offline ||= true; renderOffline(); });
+  // Sign out also forgets this device's saved copy (after a warning if edits haven't synced).
+  document.querySelector("form[action='/logout']")?.addEventListener("submit", (e) => {
+    if (outbox.length && !confirm(`${plural(outbox.length, "change")} made offline haven't synced yet and will be lost if you sign out. Sign out anyway?`)) { e.preventDefault(); return; }
+    localStorage.removeItem(OUTBOX_KEY);
+    navigator.serviceWorker?.controller?.postMessage("clear");
+  });
+
+  // ---------- demo: try offline mode and the conflict screens without a server ----------
+  function demoConflict() {
+    const r = allRuns().filter((x) => !noPace(x)).at(-1);
+    const sh = shoes().filter((s) => !s.retired);
+    const cur = runValues(r);
+    const conflict = {
+      title: { phone: "Tempo in the rain", server: "Lunchtime tempo", base: cur.title },
+      description: { phone: "Legs heavy after Monday's gym session. Last rep felt strong though.", server: "Windy on the seafront.", base: cur.description },
+      tags: { phone: ["workout"], server: ["long_run"], base: cur.tags },
+      ...(sh.length > 1 ? { shoe: { phone: sh[0].id, server: sh[1].id, base: cur.shoe } } : {}),
+    };
+    outbox = outbox.filter((x) => !(x.kind === "run" && x.run === String(r.id)));
+    // the other device's version becomes the demo "server", so choosing it shows it
+    const saved = readList(sessionStorage, DEMO_SAVED);
+    saved.push({ kind: "run", run: String(r.id), changes: Object.fromEntries(Object.entries(conflict).map(([f, c]) => [f, c.server])) });
+    sessionStorage.setItem(DEMO_SAVED, JSON.stringify(saved));
+    outbox.push({ kind: "run", run: String(r.id), base: Object.fromEntries(Object.entries(conflict).map(([f, c]) => [f, c.base])),
+      changes: Object.fromEntries(Object.entries(conflict).map(([f, c]) => [f, c.phone])), conflict, synced: [], at: new Date().toISOString() });
+    saveOutbox();
+    if (!$("#wkt").hidden) closeWorkout(true);
+    state.conflictsLater = new Set();
+    showQueued();
+    maybeShowConflict();
+  }
+  if ($("#demo-conflict") && $("#demo-off")) {
+    $("#demo-conflict").onclick = demoConflict;
+    $("#demo-off").addEventListener("change", (e) => {
+      state.pretendOffline = e.target.checked;
+      renderOffline();
+      if (!e.target.checked) flush();
+    });
+  }
+
+  // ---------- offline support: register the service worker ----------
+  if ("serviceWorker" in navigator && isSecureContext) {
+    navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).then((reg) => {
+      if (navigator.serviceWorker.controller) return;   // already looking after this page
+      // first visit: save what this page has already loaded, so it can open offline next time
+      const files = [...document.querySelectorAll("link[href], script[src]")].map((n) => n.href || n.src)
+        .filter((u) => new URL(u).origin === location.origin);
+      reg.active?.postMessage({ cache: ["/", ...files, "/api/runs", "/api/plan", "/api/predictions"] });
+    }).catch(() => {});
+  }
+
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
   const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", strength: "Strength" };
@@ -1470,11 +1761,18 @@
   async function load(url, opts) {
     const btn = $("#sync"); btn.classList.add("busy");
     try {
-      const res = await fetch(url, opts), body = await res.json();
+      const res = await fetch(url, opts);
+      if (!opts) state.offline = res.headers.get("x-offline") ? (res.headers.get("x-saved-at") || true) : null;
+      const body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
-      state.data = body; $("#error").hidden = true; render(); maybeShowNewRun();
+      state.data = overlay(body); $("#error").hidden = true; render(); renderOffline();
+      if (!maybeShowConflict()) maybeShowNewRun();
+      if (!isOff()) flush();
     } catch (e) {
-      $("#error").textContent = `Couldn't load runs: ${e.message}`; $("#error").hidden = false;
+      const unreachable = e instanceof TypeError;            // no connection to the dashboard at all
+      if (unreachable) { state.offline ||= true; renderOffline(); }
+      $("#error").textContent = unreachable ? `Can't reach Run Log right now${opts ? ", so it can't sync with Garmin" : ""}.` : `Couldn't load runs: ${e.message}`;
+      $("#error").hidden = false;
       if (!state.data) $("#meta").textContent = "No data yet";
     } finally { btn.classList.remove("busy"); }
   }
@@ -1505,7 +1803,7 @@
   showPage();
   load("/api/runs");
   const loadPlan = () => fetch("/api/plan").then((r) => r.json())
-    .then((b) => { state.plan = b.plan; state.skipped = new Set(b.skipped || []); state.planLoaded = true; render(); })
+    .then((b) => { state.plan = b.plan; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); })
     .catch(() => { state.planLoaded = true; render(); });
   loadPlan();
   const loadPred = () => fetch("/api/predictions").then((r) => r.json())
