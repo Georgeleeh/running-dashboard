@@ -33,6 +33,15 @@ RACES_FILE = config.SETTINGS_DIR / "races.json"
 
 app = Flask(__name__)
 app.config["DEMO"] = config.DEMO
+
+
+@app.url_defaults
+def _static_version(endpoint, values):
+    """Add ?v=<file's modified time> to static URLs, so browsers and proxy caches fetch new CSS/JS after an update."""
+    if endpoint == "static" and "filename" in values and "v" not in values:
+        f = Path(app.static_folder) / values["filename"]
+        if f.is_file():
+            values["v"] = int(f.stat().st_mtime)
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
