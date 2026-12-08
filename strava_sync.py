@@ -215,6 +215,8 @@ def merge_into(runs: list[dict], strava: dict | None = None) -> int:
                 r["description"] = best["description"]
             if "tags" in best:
                 r["tags"] = best["tags"]
+            if best.get("gear"):
+                r["strava_gear"] = best["gear"]
             matched += 1
     return matched
 
@@ -247,6 +249,7 @@ def strava_only_runs(runs: list[dict], strava: dict | None = None) -> list[dict]
             "manual": False,
             "efforts": a.get("efforts") or {},
             "strava_id": a["id"],
+            "strava_gear": a.get("gear"),
             "source": "strava",
         })
     return out

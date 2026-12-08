@@ -27,6 +27,7 @@ from pathlib import Path
 import config
 import garmin_sync
 import predictions
+import run_notes
 import strava_sync
 
 RACES_FILE = config.SETTINGS_DIR / "races.json"
@@ -145,16 +146,55 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
         info["synced_at"] = cache.get("synced_at")
     garmin_sync.apply_efforts(payload["runs"])
     garmin_sync.apply_pace_exclusions(payload)
+    run_notes.apply(payload["runs"])            # your titles, descriptions, tags and shoes
     overrides = _race_overrides()
     for r in payload["runs"]:
         r["all_out"], r["all_out_source"] = predictions.all_out_status(r, overrides)
     payload["tag_labels"] = strava_sync.TAG_LABELS
+    payload["shoes"] = run_notes.shoe_stats(payload["runs"])
     payload["strava"] = info
     return payload
 
 
 def _race_overrides() -> dict:
     return json.loads(RACES_FILE.read_text()) if RACES_FILE.exists() else {}
+
+
+@app.post("/api/runs/<run_id>/notes")
+def set_run_notes(run_id: str):
+    """Set a run's title, description, tags and shoe. A field set to null goes back to Strava/Garmin."""
+    body = request.get_json(silent=True) or {}
+    changes = {}
+    for k in ("title", "description", "shoe"):
+        if k in body:
+            if body[k] is not None and not isinstance(body[k], str):
+                return jsonify({"error": f"{k} must be text or null"}), 400
+            changes[k] = body[k].strip() if isinstance(body[k], str) else None
+    if "tags" in body:
+        tags = body["tags"]
+        if tags is not None and not (isinstance(tags, list) and all(isinstance(t, str) for t in tags)):
+            return jsonify({"error": "tags must be a list of text or null"}), 400
+        changes["tags"] = sorted({t.strip() for t in tags if t.strip()}) if tags is not None else None
+    if changes.get("title") == "":
+        changes["title"] = None                # an empty title means "use the original"
+    return jsonify({"note": run_notes.save_note(run_id, changes)})
+
+
+@app.post("/api/shoes")
+def add_shoe():
+    body = request.get_json(silent=True) or {}
+    name = (body.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "give the shoe a name"}), 400
+    num = lambda k: body.get(k) if isinstance(body.get(k), (int, float)) and body.get(k) >= 0 else None
+    return jsonify({"shoe": run_notes.add_shoe(name, brand=(body.get("brand") or ""),
+                                               limit_km=num("limit_km"), start_km=num("start_km") or 0)})
+
+
+@app.post("/api/shoes/<shoe_id>")
+def update_shoe(shoe_id: str):
+    shoe = run_notes.update_shoe(shoe_id, request.get_json(silent=True) or {})
+    return jsonify({"shoe": shoe}) if shoe else (jsonify({"error": "no such shoe"}), 404)
 
 
 @app.post("/api/runs/<run_id>/all-out")

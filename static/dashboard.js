@@ -456,8 +456,133 @@
   const SOURCE_TXT = {
     you: "Set by you.",
     strava: "From the run type in Strava.",
+    your_tags: "From the tags you set on this run (tag it Race to count it).",
     title: "Guessed from the title (this run isn't in your Strava data).",
   };
+  // ---------- shoes ----------
+  const shoes = () => state.data?.shoes?.shoes || [];
+  const shoeById = (id) => shoes().find((s) => s.id === id);
+  const shoeName = (id) => { const s = shoeById(id); return s ? s.name : ""; };
+  const SHOE_SRC = { you: "set by you", strava: "from Strava", default: "your default shoe" };
+  const EDIT_TAGS = ["race", "long_run", "workout", "recovery"];
+  const kmIn = (u) => (u * perUnit()) / 1000;        // a distance typed in your units -> km
+
+  function runEditForm(r) {
+    const tags = new Set(r.tags || []);
+    const opts = shoes().filter((s) => !s.retired || s.id === r.shoe)
+      .map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === r.shoe ? "selected" : ""}>${escapeHtml(s.name)}${s.retired ? " (retired)" : ""}</option>`).join("");
+    const recent = Date.now() - r.date < 2 * 864e5;   // just-finished runs open ready to edit
+    return `<details class="r-edit" ${recent ? "open" : ""}><summary>Edit title, description, tags and shoe</summary>
+      <form id="r-edit">
+        <label>Title<input name="title" value="${escapeHtml(r.title || r.name || "")}" maxlength="200"></label>
+        <label>Description<textarea name="description" rows="3" maxlength="5000">${escapeHtml(r.description || "")}</textarea></label>
+        <div class="r-field"><span>Tags</span><div class="chips" id="r-tags">${EDIT_TAGS.map((t) =>
+          `<button type="button" data-t="${t}" class="${tags.has(t) ? "on" : ""}" aria-pressed="${tags.has(t)}">${escapeHtml(tagLabel(t))}</button>`).join("")}</div></div>
+        <label>Shoe<select name="shoe"><option value="" ${r.shoe ? "" : "selected"}>No shoe</option>${opts}</select></label>
+        <div class="r-actions"><button class="sync" type="submit">Save</button>
+          ${r.edited?.length ? `<button type="button" class="linkish" id="r-reset">Undo my edits (back to ${r.strava_id ? "Strava" : "Garmin"})</button>` : ""}</div>
+        ${shoes().length ? "" : `<p class="src">No shoes yet: add them in the Shoes card on the Runs page.</p>`}
+      </form></details>`;
+  }
+  async function saveRun(r, changes) {
+    $("#wkt-body").classList.add("busy");
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/notes`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
+      if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+      await Promise.all([load("/api/runs"), "tags" in changes ? loadPred() : null]);
+      openRun(r.id);
+    } catch (e) {
+      alert(`Couldn't save: ${e.message}`);
+    } finally { $("#wkt-body").classList.remove("busy"); }
+  }
+  function wireRunEdit(r) {
+    const form = $("#r-edit"); if (!form) return;
+    $("#r-tags").onclick = (e) => {
+      const b = e.target.closest("button[data-t]"); if (!b) return;
+      b.classList.toggle("on"); b.setAttribute("aria-pressed", b.classList.contains("on"));
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const f = new FormData(form), changes = {};
+      const title = f.get("title").trim(), desc = f.get("description").trim(), shoe = f.get("shoe");
+      const tags = [...form.querySelectorAll("#r-tags .on")].map((b) => b.dataset.t);
+      if (title !== (r.title || r.name || "")) changes.title = title;
+      if (desc !== (r.description || "").trim()) changes.description = desc;
+      if (tags.slice().sort().join() !== (r.tags || []).slice().sort().join()) changes.tags = tags;
+      if (shoe !== (r.shoe || "")) changes.shoe = shoe;
+      if (!Object.keys(changes).length) { form.closest("details").open = false; return; }
+      saveRun(r, changes);
+    };
+    if ($("#r-reset")) $("#r-reset").onclick = () => saveRun(r, { title: null, description: null, tags: null, shoe: null });
+  }
+
+  function openShoe(s) {
+    const u = state.unit, toU = (km) => (km == null ? "" : +((km * 1000) / perUnit()).toFixed(1));
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><h3 id="wkt-title">${s ? "Edit shoe" : "Add a shoe"}</h3></div>
+        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      <form id="shoe-form" class="r-edit-form">
+        <label>Name<input name="name" required maxlength="80" value="${escapeHtml(s?.name || "")}" placeholder="e.g. Blue Comfies"></label>
+        <label>Brand and model<input name="brand" maxlength="80" value="${escapeHtml(s?.brand || "")}" placeholder="e.g. ASICS Gel-Nimbus 28"></label>
+        <label>Retire at (${u})<input name="limit" type="number" min="0" step="1" value="${toU(s?.limit_km ?? 700)}"></label>
+        <label>Already run in them before tracking (${u})<input name="start" type="number" min="0" step="0.1" value="${toU(s?.start_km ?? 0)}"></label>
+        <div class="r-actions"><button class="sync" type="submit">${s ? "Save" : "Add shoe"}</button></div>
+      </form>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = closeWorkout;
+    $("#shoe-form [name=name]").focus();
+    $("#shoe-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const body = { name: f.get("name").trim(), brand: f.get("brand").trim(),
+        limit_km: kmIn(+f.get("limit") || 0) || null, start_km: kmIn(+f.get("start") || 0) };
+      if (await shoeCall(s ? `/api/shoes/${encodeURIComponent(s.id)}` : "/api/shoes", body)) closeWorkout();
+    };
+  }
+  async function shoeCall(url, body) {
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+      await load("/api/runs");
+      return true;
+    } catch (e) { alert(`Couldn't save: ${e.message}`); return false; }
+  }
+  function renderShoes() {
+    const box = $("#shoes"); if (!box) return;
+    const list = shoes(), def = state.data?.shoes?.default;
+    const card = (s) => {
+      const pct = Math.min(100, (s.km / s.limit_km) * 100);
+      const warn = !s.retired && pct >= 100 ? "over" : !s.retired && pct >= 85 ? "near" : "";
+      return `<div class="shoe ${s.retired ? "retired" : ""} ${warn}">
+        <div class="shoe-h"><div><b>${escapeHtml(s.name)}</b>${s.id === def ? ' <span class="pill">Default</span>' : ""}${s.retired ? ' <span class="pill">Retired</span>' : ""}
+          ${s.brand ? `<small>${escapeHtml(s.brand)}</small>` : ""}</div>
+          <div class="shoe-km"><b>${dist(s.km * 1000)}</b> / ${dist(s.limit_km * 1000, 0)} ${state.unit}</div></div>
+        <div class="shoe-bar" role="img" aria-label="${Math.round(pct)}% of its life used"><i style="width:${pct}%"></i></div>
+        <div class="shoe-sub">${s.runs} run${s.runs === 1 ? "" : "s"}${s.last ? ` · last ${dfmt(parseDate(s.last), { day: "numeric", month: "short", year: "numeric" })}` : ""}
+          ${warn === "over" ? " · <b>past its limit: time for a new pair</b>" : warn === "near" ? ` · ${dist((s.limit_km - s.km) * 1000, 0)} ${state.unit} left` : ""}</div>
+        <div class="shoe-actions">
+          ${!s.retired && s.id !== def ? `<button class="linkish" data-act="default" data-id="${escapeHtml(s.id)}">Make default</button>` : ""}
+          <button class="linkish" data-act="edit" data-id="${escapeHtml(s.id)}">Edit</button>
+          <button class="linkish" data-act="${s.retired ? "unretire" : "retire"}" data-id="${escapeHtml(s.id)}">${s.retired ? "Bring back" : "Retire"}</button></div>
+      </div>`;
+    };
+    const active = list.filter((s) => !s.retired).sort((a, b) => (b.last || "").localeCompare(a.last || ""));
+    const retired = list.filter((s) => s.retired);
+    $("#shoes-hint").textContent = def ? `new runs go on ${shoeName(def)} unless you pick another` : "pick a default to fill in new runs";
+    box.innerHTML = (active.map(card).join("") || `<p class="empty">No shoes yet.</p>`)
+      + (retired.length ? `<details class="shoes-retired"><summary>${retired.length} retired</summary>${retired.map(card).join("")}</details>` : "");
+  }
+  $("#shoes-card").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]");
+    if (e.target.closest("#shoe-add")) { state.lastTile = e.target.closest("#shoe-add"); return openShoe(null); }
+    if (!b) return;
+    const id = b.dataset.id;
+    if (b.dataset.act === "edit") { state.lastTile = b; return openShoe(shoeById(id)); }
+    shoeCall(`/api/shoes/${encodeURIComponent(id)}`,
+      b.dataset.act === "default" ? { default: true } : { retired: b.dataset.act === "retire" });
+  });
+
   function openRun(id) {
     const r = allRuns().find((x) => String(x.id) === String(id));
     if (!r) return;
@@ -477,7 +602,9 @@
         ${stat("Pace", noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`)}${stat("Avg HR", r.avg_hr && `${Math.round(r.avg_hr)} bpm`)}
         ${stat("Max HR", r.max_hr && `${Math.round(r.max_hr)} bpm`)}${stat("Elevation", elev(r.elevation_m || 0))}
         ${stat("Cadence", r.cadence && `${Math.round(r.cadence)} spm`)}${stat("Calories", r.calories && Math.round(r.calories))}
+        ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
       </div>
+      ${runEditForm(r)}
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
       <div class="allout">
         <label class="switch"><input type="checkbox" id="allout" ${r.all_out ? "checked" : ""}><span class="knob" aria-hidden="true"></span>
@@ -502,6 +629,7 @@
         alert(`Couldn't save: ${e.message}`);
       } finally { $("#wkt-body").classList.remove("busy"); }
     };
+    wireRunEdit(r);
     $("#allout").onchange = (e) => save(e.target.checked);
     if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
     if ($("#allout-force")) $("#allout-force").onclick = () => save(true);
@@ -832,7 +960,7 @@
     $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} in range${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first · click a run for details`;
     $("#runs tbody").innerHTML = rows.map((r) => `<tr data-id="${escapeHtml(r.id)}" tabindex="0" class="clickable">
       <td>${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })}</td>
-      <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}</small></td>
+      <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}${r.shoe ? ` · ${escapeHtml(shoeName(r.shoe))}` : ""}</small></td>
       <td class="n">${dist(r.distance_m, 2)} ${state.unit}</td>
       <td class="n">${fmtDur(r.duration_s)}</td>
       <td class="n">${fmtPace(paceSec(r))} /${state.unit}</td>
@@ -873,7 +1001,7 @@
     const stravaTxt = !sv ? "" : sv.connected ? ` · Strava${sv.source === "export" ? " export" : ""}: ${sv.matched} matched${sv.added ? `, ${sv.added} Strava-only` : ""}` : " · Strava not connected";
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
-    renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs);
+    renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (currentPage() === "predictions") renderPredictions();
   }
 

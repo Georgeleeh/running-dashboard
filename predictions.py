@@ -91,7 +91,7 @@ def all_out_status(r: dict, overrides: dict | None = None) -> tuple[bool, str]:
     """Is this run an all-out effort (a race), and who says so?
 
     1. "you": set on the run's pop-up in the dashboard (stored in races.json)
-    2. "strava": the run's Strava run type is Race
+    2. "your_tags" / "strava": the run is tagged Race, in the dashboard or on Strava
     3. "title": runs with no Strava run type (not in your Strava data) are guessed from the title
     """
     overrides = overrides or {}
@@ -101,7 +101,7 @@ def all_out_status(r: dict, overrides: dict | None = None) -> tuple[bool, str]:
     if ids & set(map(str, overrides.get("remove", []))):
         return False, "you"
     if "tags" in r:
-        return "race" in r["tags"], "strava"
+        return "race" in r["tags"], "your_tags" if r.get("tags_source") == "you" else "strava"
     t = _title(r)
     return bool(re.search(RACE_WORDS, t)) and not re.search(TRAINING_WORDS, t), "title"
 

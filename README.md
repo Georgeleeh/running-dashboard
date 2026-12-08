@@ -12,7 +12,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
-| Runs | `#/runs` | Every run in the selected date range, newest first, filterable by Strava tag. Click a run for its details and the all-out switch |
+| Runs | `#/runs` | Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, to edit its title, description, tags and shoe, and for the all-out switch |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere.
 
@@ -60,7 +60,7 @@ docker compose build
 **Optional: bring your existing data across** so the first start doesn't re-download everything, and you keep the
 best efforts from your Strava export, your all-out settings and pace exclusions:
 ```bash
-scp data/*.json races.json pace_exclude.json pi@<pi>:running-dashboard/runlog-data/
+scp data/*.json *.json pi@<pi>:running-dashboard/runlog-data/   # races, pace_exclude, skipped, run_notes, shoes
 ```
 
 **Strava:**
@@ -291,12 +291,15 @@ long run or jog, or, for untitled runs, if its average heart rate is at or below
 - `garmin_sync.py`: fetches running activities, keeps the fields the dashboard uses, caches them, and generates demo data
 - `pace_exclude.json` (optional, not committed): Garmin activity IDs to leave out of pace stats (bad GPS, hand-entered runs),
   as `{"ids": [12345678901]}`. They still count toward distance and time. Reload the page after editing it.
-- `strava_import.py`: imports titles and descriptions from a Strava export zip or `activities.csv`
+- `strava_import.py`: imports titles, descriptions, tags and shoes (gear) from a Strava export zip or `activities.csv`
+- `run_notes.py`: your own run titles, descriptions, tags and shoes, edited on the dashboard
 - `strava_login.py`: one-time Strava connection (OAuth in your browser)
 - `strava_sync.py`: Strava token refresh, title and description sync, and matching Strava runs to Garmin runs
 - `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
 - `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
 - `skipped.json` (created by the app, not committed): planned workouts you've switched to **I'm skipping this one** on the Workout Schedule. They're left out of the week's distance estimate and training load. Entries are `date|workout name` and are forgotten after 4 weeks
+- `run_notes.json` (created by the app, not committed): titles, descriptions, tags and shoes you've set on a run's pop-up. They win over Strava and Garmin; **Undo my edits** removes them
+- `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings

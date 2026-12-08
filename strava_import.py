@@ -83,6 +83,7 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
     col = lambda name: header.index(name) if name in header else None
     i_id, i_date, i_name = col("Activity ID"), col("Activity Date"), col("Activity Name")
     i_type, i_desc, i_file = col("Activity Type"), col("Activity Description"), col("Filename")
+    i_gear = col("Activity Gear")   # the shoe, e.g. "ASICS Gel-Nimbus 28 Comfies"
     i_tag = col("Tag")   # Strava's run type: "running|race", "workout", "long_run", "running|recovery"
     if None in (i_id, i_date, i_name, i_type):
         raise SystemExit(f"Unexpected activities.csv columns: {header[:8]}…")
@@ -129,6 +130,7 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
             "cadence": cad * 2 if cad else None,   # Strava counts one foot; Garmin counts both
             "efforts": {},
             "tags": strava_sync.clean_tags(row[i_tag]) if i_tag is not None and len(row) > i_tag else [],
+            "gear": (row[i_gear].strip() if i_gear is not None and len(row) > i_gear else "") or None,
         }
         if read_file and i_file is not None and len(row) > i_file and row[i_file].strip():
             got = read_file(row[i_file].strip())
@@ -136,6 +138,15 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
                 acts[row[i_id]]["efforts"] = efforts.efforts_from_file(got[0], got[1], metres)
                 print(f"\r  best efforts: {len(acts)} runs", end="", flush=True)
     return acts, bad_dates
+
+
+def _read_shoes(path: Path) -> list[dict]:
+    """Rows of shoes.csv from the export zip (empty if there isn't one)."""
+    if path.suffix.lower() != ".zip":
+        return []
+    with zipfile.ZipFile(path) as z:
+        name = next((n for n in z.namelist() if n.rsplit("/", 1)[-1] == "shoes.csv"), None)
+        return list(csv.DictReader(io.StringIO(z.read(name).decode("utf-8-sig")))) if name else []
 
 
 def main() -> int:
@@ -156,6 +167,11 @@ def main() -> int:
     cache["export_file"] = path.name
     cache["synced_at"] = datetime.now().isoformat(timespec="seconds")
     strava_sync._save_cache(cache)
+
+    import run_notes
+    new_shoes = run_notes.import_strava_shoes(_read_shoes(path))
+    if new_shoes:
+        print(f"Added {new_shoes} shoes from your Strava gear. Manage them on the dashboard's Runs page.")
 
     described = sum(1 for a in acts.values() if a["description"])
     print(f"Imported {len(acts)} Strava runs ({described} with descriptions) from {path.name}.")

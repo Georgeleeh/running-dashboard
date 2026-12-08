@@ -399,3 +399,37 @@ tr.clickable:focus-visible { outline: none; }
 .day.skipped .wname, .day.skipped .wdesc, .day.skipped .wdur { text-decoration: line-through; text-decoration-color: var(--text-secondary); }
 .day .tag.skip { border-style: dashed; }
 .skipbox { margin: 0 0 14px; }
+
+/* Run edit form + shoes */
+.r-edit { margin-top: 14px; border: 1px solid var(--border); border-radius: 11px; padding: 10px 14px; }
+.r-edit summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.r-edit form, .r-edit-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.r-edit label, .r-edit-form label, .r-field > span { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.r-edit input, .r-edit textarea, .r-edit select, .r-edit-form input {
+  font: inherit; font-size: 14px; color: var(--text-primary); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
+.r-edit textarea { resize: vertical; }
+.r-edit input:focus-visible, .r-edit textarea:focus-visible, .r-edit select:focus-visible, .r-edit-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.r-field .chips { margin: 4px 0 0; }
+.r-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.r-edit .src { font-size: 12px; color: var(--text-secondary); margin: 0; }
+#shoes-card { margin-bottom: 14px; }
+#shoes-card .card-h { align-items: baseline; }
+#shoe-add { margin-left: auto; font-size: 13px; }
+.shoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.shoe { border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; }
+.shoe.retired { opacity: .6; }
+.shoe-h { display: flex; justify-content: space-between; gap: 10px; }
+.shoe-h small { display: block; font-size: 12px; color: var(--text-secondary); }
+.shoe-km { font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.shoe-km b { font-size: 15px; color: var(--text-primary); }
+.shoe-bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.shoe-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.shoe.near .shoe-bar i { background: var(--series-2); }
+.shoe.over .shoe-bar i { background: var(--critical); }
+.shoe-sub { font-size: 12px; color: var(--text-secondary); }
+.shoe-actions { display: flex; gap: 14px; font-size: 12.5px; }
+.shoes-retired { grid-column: 1 / -1; }
+.shoes-retired summary { cursor: pointer; font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px; }
+.shoes-retired[open] { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.shoes-retired[open] summary { grid-column: 1 / -1; }

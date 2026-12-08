@@ -10,6 +10,8 @@ data/
 pace_exclude.json
 races.json
 skipped.json
+run_notes.json
+shoes.json
 
 # Strava exports, in case one is dropped into the folder
 export_*.zip
