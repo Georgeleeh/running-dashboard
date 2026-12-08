@@ -395,3 +395,7 @@ tr.clickable:focus-visible { outline: none; }
 .login .sync { justify-content: center; padding: 9px 14px; }
 .login .hint { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); }
 .step .s-sub .avg { color: var(--text-primary); font-weight: 600; white-space: nowrap; }
+.day.skipped { opacity: .55; }
+.day.skipped .wname, .day.skipped .wdesc, .day.skipped .wdur { text-decoration: line-through; text-decoration-color: var(--text-secondary); }
+.day .tag.skip { border-style: dashed; }
+.skipbox { margin: 0 0 14px; }

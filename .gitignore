@@ -9,6 +9,7 @@ data/
 # Personal settings (activity IDs). The app works without them and creates races.json when needed.
 pace_exclude.json
 races.json
+skipped.json
 
 # Strava exports, in case one is dropped into the folder
 export_*.zip

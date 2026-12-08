@@ -9,7 +9,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Page | Address | What's on it |
 |---|---|---|
 | Overview | `#/` | Headline stats, fitness (VDOT, VO₂max, resting HR, HRV, fitness age, training load), weekly distance, pace trend, highlights, consistency calendar (uses the date range) |
-| Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total, workouts and their steps |
+| Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
 | Runs | `#/runs` | Every run in the selected date range, newest first, filterable by Strava tag. Click a run for its details and the all-out switch |
@@ -296,6 +296,7 @@ long run or jog, or, for untitled runs, if its average heart rate is at or below
 - `strava_sync.py`: Strava token refresh, title and description sync, and matching Strava runs to Garmin runs
 - `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
 - `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
+- `skipped.json` (created by the app, not committed): planned workouts you've switched to **I'm skipping this one** on the Workout Schedule. They're left out of the week's distance estimate and training load. Entries are `date|workout name` and are forgotten after 4 weeks
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings

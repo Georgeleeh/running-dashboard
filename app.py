@@ -30,6 +30,7 @@ import predictions
 import strava_sync
 
 RACES_FILE = config.SETTINGS_DIR / "races.json"
+SKIP_FILE = config.SETTINGS_DIR / "skipped.json"     # planned workouts you've said you'll skip
 
 app = Flask(__name__)
 app.config["DEMO"] = config.DEMO
@@ -264,10 +265,32 @@ def plan():
     if app.config["DEMO"]:
         return jsonify({"plan": None})
     try:
-        return jsonify({"plan": garmin_sync.load_plan()})
+        return jsonify({"plan": garmin_sync.load_plan(), "skipped": _skipped()})
     except Exception as e:
         log.exception("Fetching training plan failed")
         return jsonify({"plan": None, "error": str(e)})
+
+
+def _skipped() -> list[str]:
+    """Workouts marked as skipped, as "YYYY-MM-DD|workout name" (Coach may move or rename a workout,
+    and then it's a new workout and no longer skipped)."""
+    return json.loads(SKIP_FILE.read_text()) if SKIP_FILE.exists() else []
+
+
+@app.post("/api/plan/skip")
+def set_skip():
+    """Mark a planned workout as one you'll skip (skip: true) or will do after all (false)."""
+    body = request.get_json(silent=True) or {}
+    day, name, skip = body.get("date"), body.get("name"), body.get("skip")
+    if not (isinstance(day, str) and len(day) == 10 and isinstance(name, str) and isinstance(skip, bool)):
+        return jsonify({"error": "need date (YYYY-MM-DD), name and skip (true/false)"}), 400
+    key = f"{day}|{name}"
+    cutoff = (datetime.now() - timedelta(days=28)).date().isoformat()   # forget old weeks
+    keys = [k for k in _skipped() if k != key and k[:10] >= cutoff]
+    if skip:
+        keys.append(key)
+    SKIP_FILE.write_text(json.dumps(sorted(keys), indent=1) + "\n")
+    return jsonify({"skipped": sorted(keys)})
 
 
 @app.post("/api/sync")

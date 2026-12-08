@@ -254,6 +254,8 @@
   const PHASE_NAMES = { TRANSITION: "Start", BASE: "Base", BUILD: "Build", PEAK: "Peak", TAPER: "Taper", TARGET_EVENT_DAY: "Race" };
   const nice = (s) => s.replace(/(\d)x(\d)/g, "$1×$2").replace(/\s*@\s*/g, " @ ");
   const mins = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`; };
+  const skipKey = (w) => `${w.date}|${w.name}`;
+  const isSkipped = (w) => !w.rest && !!state.skipped?.has(skipKey(w));
   function renderPlan(all) {
     const plan = state.plan, box = $("#plan");
     $("#plan-empty").hidden = !state.planLoaded || !!plan;
@@ -279,19 +281,21 @@
     }).join("") + `<div class="today" style="left:calc(${Math.min(100, Math.max(0, ((d(today) - t0) / span) * 100))}% - 1px)" title="Today"></div>`;
 
     // this week's days; a day counts as done if Garmin says so or you ran that day
-    const ranOn = new Set(all.map((r) => dayKey(r.date)));
+    const ranOn = state.ranOn = new Set(all.map((r) => dayKey(r.date)));
     renderWeekTotal(plan, all, today, ranOn);
     $("#plan-week").innerHTML = (plan.workouts || []).map((w, i) => {
       const isToday = w.date === today, past = w.date < today;
       const done = !w.rest && (/^COMPLETE/.test(w.status || "") || ranOn.has(w.date));
+      const skipped = !done && isSkipped(w);
       const tags = [];
       if (done) tags.push('<span class="tag ok">✓ Done</span>');
+      else if (skipped) tags.push('<span class="tag skip">Skipping</span>');
       else if (past && !w.rest) tags.push('<span class="tag">Missed</span>');
       if (w.key) tags.push('<span class="tag">Key</span>');
       if (w.long) tags.push('<span class="tag">Long run</span>');
       const date = d(w.date);
-      const open = w.steps?.length ? ` role="button" tabindex="0" data-w="${i}" aria-label="Show steps for ${escapeHtml(w.name)}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
-      return `<div class="day${w.rest ? " rest" : ""}${isToday ? " today" : ""}${past ? " past" : ""}${done ? " done" : ""}${open ? " clickable" : ""}"${open}>
+      const open = !w.rest ? ` role="button" tabindex="0" data-w="${i}" aria-label="Show details for ${escapeHtml(w.name)}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
+      return `<div class="day${w.rest ? " rest" : ""}${isToday ? " today" : ""}${past ? " past" : ""}${done ? " done" : ""}${skipped ? " skipped" : ""}${open ? " clickable" : ""}"${open}>
         <div class="dow"><span>${dfmt(date, { weekday: "short", day: "numeric" })}</span>${isToday ? "<em>Today</em>" : ""}</div>
         <div class="wname">${w.rest ? "Rest day" : escapeHtml(w.name)}</div>
         ${w.description ? `<div class="wdesc">${escapeHtml(nice(w.description))}</div>` : ""}
@@ -309,10 +313,12 @@
     const doneRuns = all.filter((r) => { const k = dayKey(r.date); return k >= first && k <= last && k <= today; });
     const doneM = doneRuns.reduce((t, r) => t + r.distance_m, 0);
     const doneS = doneRuns.reduce((t, r) => t + (r.duration_s || 0), 0);
-    const ahead = ws.filter((w) => !w.rest && (w.date > today || (w.date === today && !ranOn.has(today))));
+    const upcoming = ws.filter((w) => !w.rest && (w.date > today || (w.date === today && !ranOn.has(today))));
+    const ahead = upcoming.filter((w) => !isSkipped(w));      // workouts you've said you'll skip count nothing
+    const skippedN = upcoming.length - ahead.length;
     const planM = ahead.reduce((t, w) => t + (w.est_m || 0), 0);
     const planS = ahead.reduce((t, w) => t + (w.est_s || w.duration_s || 0), 0);
-    const missed = ws.filter((w) => !w.rest && w.date < today && !ranOn.has(w.date)).length;
+    const missed = ws.filter((w) => !w.rest && w.date < today && !ranOn.has(w.date) && !isSkipped(w)).length;
     const total = doneM + planM;
     // last Mon–Sun, for context
     const lastStart = new Date(first + "T00:00"); lastStart.setDate(lastStart.getDate() - 7);
@@ -323,7 +329,8 @@
     const monday = new Date(first + "T00:00"), back3 = new Date(monday); back3.setDate(back3.getDate() - 21);
     const prev3 = all.filter((r) => r.date >= back3 && r.date < monday).reduce((t, r) => t + r.distance_m, 0);
     const chronic = (prev3 + total) / 4;
-    const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic } : null;
+    const endDay = dfmt(new Date(last + "T00:00"), { weekday: "long" });   // Coach weeks don't always end on Sunday
+    const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic, end: endDay } : null;
     const nowLoad = acwrSeries(all).at(-1);
     state.weekLoad = load;
     $("#plan-total").innerHTML = `
@@ -333,7 +340,7 @@
       </div>
       ${load ? `<div class="wt-load" id="wt-load" tabindex="0">
         <span class="wt-label">Training load</span>
-        <span class="load-chip ${acwrZone(load.v)[0]}">≈${load.v.toFixed(2)} by Sunday · ${acwrZone(load.v)[1]}</span>
+        <span class="load-chip ${acwrZone(load.v)[0]}">≈${load.v.toFixed(2)} by ${load.end} · ${acwrZone(load.v)[1]}</span>
         ${nowLoad ? `<span class="wt-time">now ${nowLoad.v.toFixed(2)} (last 7 days)</span>` : ""}
         ${loadMeter(load.v, nowLoad?.v)}
       </div>` : ""}
@@ -343,6 +350,7 @@
       <div class="wt-legend">
         <span><i class="wt-done"></i>${dist(doneM)} ${state.unit} done · ${n(doneRuns.length, "run")}</span>
         <span><i class="wt-plan"></i>≈${dist(planM)} ${state.unit} planned · ${n(ahead.length, "workout")}</span>
+        ${skippedN ? `<span>${n(skippedN, "workout")} skipped</span>` : ""}
         ${missed ? `<span>${n(missed, "missed workout")}</span>` : ""}
       </div>`;
   }
@@ -387,7 +395,8 @@
   }
   function openWorkout(w) {
     const date = new Date(w.date + "T00:00");
-    const flat = flatten(w.steps).filter((s) => s.est_s);
+    const steps = w.steps || [];
+    const flat = flatten(steps).filter((s) => s.est_s);
     const total = flat.reduce((t, s) => t + s.est_s, 0) || 1;
     const speeds = flat.map((s) => (s.fast ? (s.fast + s.slow) / 2 : 0)).filter(Boolean);
     const lo = Math.min(...speeds, Infinity), hi = Math.max(...speeds, 0);
@@ -396,8 +405,11 @@
       const h = hi > lo ? 30 + 70 * ((v - lo) / (hi - lo)) : 60;
       return `<div class="bar ${STEP_CLASS[s.kind] || "hard"}" style="flex:${s.est_s};height:${h}%" title="${escapeHtml(s.label)} · ${stepEnd(s)} · ${speedTxt(s, false)}"></div>`;
     }).join("");
-    const usedTypical = JSON.stringify(w.steps).includes('"estimated_from":"typical"');
-    const list = w.steps.map((s) => s.kind !== "repeat" ? stepRow(s) : `
+    const usedTypical = JSON.stringify(steps).includes('"estimated_from":"typical"');
+    const today = dayKey(new Date());
+    const done = /^COMPLETE/.test(w.status || "") || !!state.ranOn?.has(w.date);
+    const canSkip = !done && w.date >= today;
+    const list = steps.map((s) => s.kind !== "repeat" ? stepRow(s) : `
       <li class="repeat"><div class="r-h"><b>${s.label}</b><span class="est">${approx(s.est_m)}${s.est_s ? ` · ${mins(s.est_s)}` : ""}</span></div>
         <ol>${s.steps.map(stepRow).join("")}</ol>
         ${s.skip_last_rest ? '<div class="s-note">No recovery after the last rep</div>' : ""}</li>`).join("");
@@ -411,12 +423,31 @@
         <div><span>Distance</span><b>${w.est_m ? `≈${dist(w.est_m)} ${state.unit}` : "–"}</b></div>
         ${te ? `<div><span>Training effect</span><b>${te}</b></div>` : ""}
       </div>
-      <div class="profile" aria-hidden="true">${profile}</div>
-      <ol class="steps">${list}</ol>
-      <p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>`;
+      ${canSkip || isSkipped(w) ? `<div class="allout skipbox">
+        <label class="switch"><input type="checkbox" id="skip-w" ${isSkipped(w) ? "checked" : ""}><span class="knob" aria-hidden="true"></span>
+          <span><b>I'm skipping this one</b><small>Leaves it out of this week's distance estimate and training load. Garmin Coach isn't told.</small></span></label>
+      </div>` : ""}
+      ${flat.length ? `<div class="profile" aria-hidden="true">${profile}</div>` : ""}
+      ${list ? `<ol class="steps">${list}</ol>` : ""}
+      ${steps.length ? `<p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>` : ""}`;
     const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").focus();
     $("#wkt-close").onclick = closeWorkout;
+    if ($("#skip-w")) $("#skip-w").onchange = async (e) => {
+      const skip = e.target.checked;
+      $("#wkt-body").classList.add("busy");
+      try {
+        const res = await fetch("/api/plan/skip", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date: w.date, name: w.name, skip }) });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error || res.statusText);
+        state.skipped = new Set(body.skipped);
+        render();                       // week total, training load and tiles update straight away
+      } catch (err) {
+        e.target.checked = !skip;
+        alert(`Couldn't save: ${err.message}`);
+      } finally { $("#wkt-body").classList.remove("busy"); }
+    };
   }
   // ---------- run details (Runs page) ----------
   const tagLabel = (t) => state.data?.tag_labels?.[t] || t.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -495,7 +526,7 @@
     e.preventDefault(); state.lastTile = t; openWorkout(state.plan.workouts[+t.dataset.w]);
   };
   $("#plan-total").addEventListener("mousemove", (ev) => {
-    if (ev.target.closest("#wt-load") && state.weekLoad) showTip(`<b>Training load by Sunday</b>${acwrTip(state.weekLoad, true)}`, ev); else hideTip();
+    if (ev.target.closest("#wt-load") && state.weekLoad) showTip(`<b>Training load by ${state.weekLoad.end}</b>${acwrTip(state.weekLoad, true)}`, ev); else hideTip();
   });
   $("#plan-total").addEventListener("mouseleave", hideTip);
   $("#plan-week").addEventListener("click", tileOpen);
@@ -566,7 +597,7 @@
       [1.5, Infinity, "Over 1.5", "Sharp jump: injury risk rises noticeably"]];
     return `<span class="muted">How this week's running compares with what you're used to.</span>
       <div class="tip-calc">${projected
-        ? `This week (done + planned) <b>≈${dist(p.a)} ${state.unit}</b> ÷ average of this week and the 3 before <b>≈${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b> by Sunday`
+        ? `This week (done + planned) <b>≈${dist(p.a)} ${state.unit}</b> ÷ average of this week and the 3 before <b>≈${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b> by ${p.end}`
         : `Last 7 days <b>${dist(p.a)} ${state.unit}</b> ÷ average week over the last 28 days <b>${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b>`}</div>
       <table class="tip-zones">${zones.map(([lo, hi, r, d]) => `<tr class="${p.v >= lo && p.v < hi ? "on" : ""}"><td>${r}</td><td>${d}</td></tr>`).join("")}</table>
       <span class="muted">Based on distance only, so a week of hard intervals counts the same as easy running.</span>`;
@@ -884,7 +915,7 @@
   showPage();
   load("/api/runs");
   const loadPlan = () => fetch("/api/plan").then((r) => r.json())
-    .then((b) => { state.plan = b.plan; state.planLoaded = true; render(); })
+    .then((b) => { state.plan = b.plan; state.skipped = new Set(b.skipped || []); state.planLoaded = true; render(); })
     .catch(() => { state.planLoaded = true; render(); });
   loadPlan();
   const loadPred = () => fetch("/api/predictions").then((r) => r.json())
