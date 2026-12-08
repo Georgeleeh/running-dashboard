@@ -208,7 +208,13 @@ def predict(runs: list[dict], as_of: datetime | None = None, overrides: dict | N
 # ---------------- easy pace trend ----------------
 
 def is_easy(r: dict, hr_ceiling: float | None) -> bool:
-    """Easy = titled easy/base/recovery/long, or (untitled) heart rate below the ceiling."""
+    """Easy = tagged Easy run / Recovery / Long run, or titled easy/base/recovery/long,
+    or (neither) heart rate below the ceiling. Tagged Workout or Race = not easy."""
+    tags = set(r.get("tags") or [])
+    if tags & {"workout", "race"}:
+        return False
+    if tags & {"easy", "recovery", "long_run"}:
+        return True
     t = _title(r)
     if re.search(HARD_WORDS, t):
         return False

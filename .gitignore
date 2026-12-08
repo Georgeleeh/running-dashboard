@@ -29,3 +29,6 @@ activities.csv
 
 # Docker data folder (see docker-compose.yml)
 runlog-data/
+
+# Temporary files from atomic writes
+.*.tmp

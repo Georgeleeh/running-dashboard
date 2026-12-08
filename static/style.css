@@ -307,6 +307,7 @@ table.mini td.w { white-space: normal; }
 .pill { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
 .pill.t-race { color: var(--series-2); border-color: color-mix(in srgb, var(--series-2) 60%, transparent); }
 .pill.t-long_run { color: var(--series-1); border-color: color-mix(in srgb, var(--series-1) 60%, transparent); }
+.pill.t-easy { color: var(--text-primary); }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td, tr.clickable:focus-visible td { background: var(--surface-2); }
 tr.clickable:focus-visible { outline: none; }

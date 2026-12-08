@@ -11,7 +11,9 @@ default shoe (only for runs on or after the day it became the default, so old ru
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 from datetime import date
 
 import config
@@ -27,9 +29,24 @@ def _read(path, empty):
     return json.loads(path.read_text()) if path.exists() else empty
 
 
+_lock = threading.RLock()     # the app serves requests on several threads
+
+
+def _locked(fn):
+    """Run a read-change-write of the settings files one request at a time."""
+    def wrapper(*a, **kw):
+        with _lock:
+            return fn(*a, **kw)
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
+
+
 def _write(path, data) -> None:
+    """Write via a temporary file, so another request never reads a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
 
 
 def load_notes() -> dict:
@@ -44,6 +61,7 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "shoe"
 
 
+@_locked
 def save_note(run_id: str, changes: dict) -> dict:
     """Set fields for one run. A value of None removes your edit (back to Strava/Garmin)."""
     notes = load_notes()
@@ -139,6 +157,7 @@ def shoe_stats(runs: list[dict]) -> dict:
     return {"shoes": out, "default": data.get("default"), "default_since": data.get("default_since")}
 
 
+@_locked
 def add_shoe(name: str, brand: str = "", limit_km: float | None = None, start_km: float = 0,
              strava_name: str | None = None) -> dict:
     data = load_shoes()
@@ -157,6 +176,7 @@ def add_shoe(name: str, brand: str = "", limit_km: float | None = None, start_km
     return shoe
 
 
+@_locked
 def update_shoe(sid: str, changes: dict) -> dict | None:
     data = load_shoes()
     shoe = next((s for s in data["shoes"] if s["id"] == sid), None)
@@ -178,6 +198,7 @@ def update_shoe(sid: str, changes: dict) -> dict | None:
     return shoe
 
 
+@_locked
 def import_strava_shoes(rows: list[dict]) -> int:
     """Add shoes from a Strava export's shoes.csv (Shoe Name, Shoe Brand, Shoe Model). Returns how many were new."""
     data = load_shoes()
@@ -197,6 +218,7 @@ def import_strava_shoes(rows: list[dict]) -> int:
 
 
 # ---------- new runs to review (the "how did it go?" pop-up after a sync) ----------
+@_locked
 def load_new_runs() -> dict:
     """{"since": "YYYY-MM-DD", "pending": {run id: {"found": iso time, "workout": planned workout or None}}}"""
     data = _read(NEW_RUNS_FILE, None)
@@ -220,6 +242,7 @@ def _match_workout(run: dict, same_day: list[dict], taken: set) -> dict | None:
     return (named or free)[0] if named or len(free) == 1 else None
 
 
+@_locked
 def queue_new_runs(old_ids: set, runs: list[dict], plan_history: dict) -> list[str]:
     """After a sync: put runs that weren't there before (and are on or after `since`) in the review queue,
     each with the workout it was planned as. Returns the ids added."""
@@ -241,6 +264,7 @@ def queue_new_runs(old_ids: set, runs: list[dict], plan_history: dict) -> list[s
     return added
 
 
+@_locked
 def mark_reviewed(run_id: str) -> None:
     data = load_new_runs()
     if data["pending"].pop(str(run_id), None) is not None:

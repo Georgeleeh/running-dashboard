@@ -282,8 +282,9 @@ Short races that came out well below your fitness are assumed not all-out and le
 **Easy-pace outlook.** On Overview, switch the pace chart to **Easy runs**. It shows your easy runs, a
 robust trend line (Theil–Sen, which odd runs don't throw off) through the last 16 weeks, and a dashed projection with a
 shaded likely range (80%) up to race day, or 12 weeks ahead if there's no plan. Improvement slows over time, so the projection
-follows the trend for at most 12 weeks and then holds level. A run counts as easy if its title says easy, base, recovery,
-long run or jog, or, for untitled runs, if its average heart rate is at or below your zone 4 floor from Garmin.
+follows the trend for at most 12 weeks and then holds level. A run counts as easy if it's tagged Easy run, Recovery or
+Long run (and not if it's tagged Workout or Race); otherwise if its title says easy, base, recovery, long run or jog; otherwise
+if its average heart rate is at or below your zone 4 floor from Garmin.
 
 ## Files
 

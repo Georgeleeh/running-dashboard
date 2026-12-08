@@ -464,7 +464,7 @@
   const shoeById = (id) => shoes().find((s) => s.id === id);
   const shoeName = (id) => { const s = shoeById(id); return s ? s.name : ""; };
   const SHOE_SRC = { you: "set by you", strava: "from Strava", default: "your default shoe" };
-  const EDIT_TAGS = ["race", "long_run", "workout", "recovery"];
+  const EDIT_TAGS = ["race", "long_run", "workout", "easy", "recovery"];
   const kmIn = (u) => (u * perUnit()) / 1000;        // a distance typed in your units -> km
 
   // Title / description / tags / shoe fields, filled with `v` (the run's current values, or suggestions).
@@ -543,7 +543,7 @@
     const steps = (w.steps || []).map((s) => `• ${stepLine(s)}`);
     return [head, ...steps].join("\n");
   }
-  const TAG_RULES = [[/\brace\b|parkrun|\b(5|10)k\b race/i, "race"], [/long/i, "long_run"], [/recover/i, "recovery"],
+  const TAG_RULES = [[/\brace\b|parkrun|\b(5|10)k\b race/i, "race"], [/long/i, "long_run"], [/recover/i, "recovery"], [/\b(base|easy|aerobic|jog)\b/i, "easy"],
     [/tempo|threshold|interval|vo2|sprint|anaerobic|hill|speed|fartlek|progress|strides|repeats/i, "workout"]];
   function suggestTags(r, w) {
     if (w?.long) return ["long_run"];
@@ -952,7 +952,7 @@
       <p class="note">From ${tr.n} easy runs since ${dfmt(parseDate(tr.since + " 12:00:00"))}, you're ${trendTxt}. Single runs vary by about ±${Math.round(tr.spread_runs * conv)} s/${u}
       (hills, heat, tiredness), so the trend uses a robust straight-line fit (Theil–Sen) that isn't thrown off by odd runs.
       Gains slow down over time, so the projection follows the trend for 12 weeks at most and then holds level.
-      Easy = titled easy, base, recovery or long, or untitled with average heart rate at or below ${Math.round(state.pred.hr_ceiling || 0)} bpm (your zone 4 floor).</p>`;
+      Easy = tagged Easy run, Recovery or Long run, or titled easy, base, recovery or long, or neither with average heart rate at or below ${Math.round(state.pred.hr_ceiling || 0)} bpm (your zone 4 floor).</p>`;
   }
 
   function renderTrainingPaces() {
@@ -1029,7 +1029,7 @@
   // ---------- table ----------
   const TAG_FILTERS = [["all", "All", () => true], ["race", "Race", (r) => r.tags?.includes("race")],
     ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
-    ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
+    ["easy", "Easy run", (r) => r.tags?.includes("easy")], ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
     ["all_out", "All-out efforts", (r) => r.all_out]];
   function renderTable(runs) {
     const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0];

@@ -99,7 +99,8 @@ def _save_cache(cache: dict) -> None:
 
 # Strava's run type ("Run type" on the activity: Race, Long Run, Workout). The export lists them as tags.
 WORKOUT_TYPES = {1: "race", 2: "long_run", 3: "workout"}
-TAG_LABELS = {"race": "Race", "long_run": "Long run", "workout": "Workout", "recovery": "Recovery"}
+TAG_LABELS = {"race": "Race", "long_run": "Long run", "workout": "Workout", "easy": "Easy run", "recovery": "Recovery"}
+# "easy" isn't a Strava run type: it can only be set in the dashboard.
 
 
 def clean_tags(raw: str) -> list[str]:
