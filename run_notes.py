@@ -18,6 +18,7 @@ import config
 
 NOTES_FILE = config.SETTINGS_DIR / "run_notes.json"
 SHOES_FILE = config.SETTINGS_DIR / "shoes.json"
+NEW_RUNS_FILE = config.SETTINGS_DIR / "new_runs.json"   # runs a sync found that you haven't looked at yet
 FIELDS = ("title", "description", "tags", "shoe")
 DEFAULT_LIMIT_KM = 700
 
@@ -77,7 +78,7 @@ def apply(runs: list[dict]) -> None:
     notes, data = load_notes(), load_shoes()
     shoes = data["shoes"]
     ids = {s["id"] for s in shoes}
-    default, since = data.get("default"), data.get("default_since") or ""
+    defaults = _default_history(data)
     for r in runs:
         n = notes.get(str(r.get("id")), {})
         edited = []
@@ -92,12 +93,36 @@ def apply(runs: list[dict]) -> None:
             edited.append("shoe")
         elif (sid := _shoe_for_gear(shoes, r.get("strava_gear"))):
             r["shoe"], r["shoe_source"] = sid, "strava"
-        elif default in ids and (r.get("start") or "")[:10] >= since:
-            r["shoe"], r["shoe_source"] = default, "default"
+        elif (d := _default_on(defaults, (r.get("start") or "")[:10])) in ids:
+            r["shoe"], r["shoe_source"] = d, "default"
         else:
             r["shoe"], r["shoe_source"] = None, None
         if edited:
             r["edited"] = edited
+
+
+def _default_history(data: dict) -> list[dict]:
+    """[{"id", "since"}], oldest first: which pair was the default from when."""
+    hist = data.get("default_history")
+    if hist is None:
+        hist = [{"id": data["default"], "since": data.get("default_since") or ""}] if data.get("default") else []
+    return sorted(hist, key=lambda h: h["since"])
+
+
+def _default_on(hist: list[dict], day: str) -> str | None:
+    """The default pair on a given day (None before the first default, or after it was retired)."""
+    current = None
+    for h in hist:
+        if h["since"] <= day:
+            current = h["id"]
+    return current
+
+
+def _set_default(data: dict, sid: str | None) -> None:
+    today = date.today().isoformat()
+    hist = [h for h in _default_history(data) if h["since"] != today]   # same-day changes: last one wins
+    hist.append({"id": sid, "since": today})
+    data["default_history"], data["default"], data["default_since"] = hist, sid, today
 
 
 def shoe_stats(runs: list[dict]) -> dict:
@@ -127,7 +152,7 @@ def add_shoe(name: str, brand: str = "", limit_km: float | None = None, start_km
         shoe["strava_name"] = strava_name
     data["shoes"].append(shoe)
     if not data.get("default"):          # the first shoe becomes the default
-        data["default"], data["default_since"] = sid, date.today().isoformat()
+        _set_default(data, sid)
     _write(SHOES_FILE, data)
     return shoe
 
@@ -146,9 +171,9 @@ def update_shoe(sid: str, changes: dict) -> dict | None:
     if isinstance(changes.get("retired"), bool):
         shoe["retired"] = changes["retired"]
         if shoe["retired"] and data.get("default") == sid:
-            data["default"] = None
+            _set_default(data, None)
     if changes.get("default") is True and not shoe.get("retired"):
-        data["default"], data["default_since"] = sid, date.today().isoformat()
+        _set_default(data, sid)
     _write(SHOES_FILE, data)
     return shoe
 
@@ -169,3 +194,62 @@ def import_strava_shoes(rows: list[dict]) -> int:
         known.add(full.lower())
         new += 1
     return new
+
+
+# ---------- new runs to review (the "how did it go?" pop-up after a sync) ----------
+def load_new_runs() -> dict:
+    """{"since": "YYYY-MM-DD", "pending": {run id: {"found": iso time, "workout": planned workout or None}}}"""
+    data = _read(NEW_RUNS_FILE, None)
+    if data is None:     # first time: only runs from today on are "new", so old runs aren't all queued up
+        data = {"since": date.today().isoformat(), "pending": {}}
+        _write(NEW_RUNS_FILE, data)
+    return data
+
+
+WORKOUT_FIELDS = ("date", "name", "description", "key", "long", "steps", "est_m", "est_s")
+
+
+def _match_workout(run: dict, same_day: list[dict], taken: set) -> dict | None:
+    """The planned workout a run was for: same day, preferring one whose name is in the run's title
+    (Garmin names a run after the workout you ran, e.g. "Fareham - Base")."""
+    free = [w for w in same_day if id(w) not in taken]
+    if not free:
+        return None
+    title = (run.get("name") or "").lower()
+    named = [w for w in free if (w.get("name") or "").lower() in title]
+    return (named or free)[0] if named or len(free) == 1 else None
+
+
+def queue_new_runs(old_ids: set, runs: list[dict], plan_history: dict) -> list[str]:
+    """After a sync: put runs that weren't there before (and are on or after `since`) in the review queue,
+    each with the workout it was planned as. Returns the ids added."""
+    data = load_new_runs()
+    notes = load_notes()
+    new = [r for r in runs if str(r["id"]) not in old_ids and (r.get("start") or "")[:10] >= data["since"]
+           and str(r["id"]) not in data["pending"] and str(r["id"]) not in notes]
+    taken: set = set()
+    added = []
+    for r in sorted(new, key=lambda r: r.get("start") or ""):
+        w = _match_workout(r, plan_history.get((r.get("start") or "")[:10], []), taken)
+        if w:
+            taken.add(id(w))
+        data["pending"][str(r["id"])] = {"found": date.today().isoformat(),
+                                         "workout": {k: w.get(k) for k in WORKOUT_FIELDS} if w else None}
+        added.append(str(r["id"]))
+    if added:
+        _write(NEW_RUNS_FILE, data)
+    return added
+
+
+def mark_reviewed(run_id: str) -> None:
+    data = load_new_runs()
+    if data["pending"].pop(str(run_id), None) is not None:
+        _write(NEW_RUNS_FILE, data)
+
+
+def pending_runs(runs: list[dict]) -> list[dict]:
+    """Runs waiting for review, oldest first, with their planned workout."""
+    pending = load_new_runs()["pending"]
+    have = {str(r["id"]): r for r in runs}
+    return [{"id": rid, **pending[rid]} for rid in sorted(pending, key=lambda i: have[i].get("start") or "")
+            if rid in have]

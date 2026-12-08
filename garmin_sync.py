@@ -17,6 +17,7 @@ CACHE_FILE = DATA_DIR / "runs.json"
 PACE_EXCLUDE_FILE = config.SETTINGS_DIR / "pace_exclude.json"
 EFFORTS_FILE = DATA_DIR / "garmin_efforts.json"   # best efforts by Garmin activity id
 PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this week's workouts
+PLAN_HISTORY_FILE = DATA_DIR / "plan_history.json" # past weeks' workouts by date (Coach only shows this week)
 FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
 
 RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running",
@@ -265,7 +266,24 @@ def fetch_plan() -> dict | None:
         }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     PLAN_FILE.write_text(json.dumps({"fetched_at": datetime.now().isoformat(timespec="seconds"), "plan": plan}, indent=1))
+    _remember_workouts((plan or {}).get("workouts") or [])
     return plan
+
+
+def _remember_workouts(workouts: list[dict], keep_days: int = 120) -> None:
+    """Keep each day's planned workouts after Coach moves on to the next week, so a run synced
+    later can still be matched to the workout it was for."""
+    hist = load_plan_history()
+    for w in workouts:
+        if w.get("date") and not w.get("rest"):
+            day = [x for x in hist.get(w["date"], []) if x.get("name") != w.get("name")]
+            hist[w["date"]] = day + [w]
+    cutoff = (date.today() - timedelta(days=keep_days)).isoformat()
+    PLAN_HISTORY_FILE.write_text(json.dumps({d: v for d, v in sorted(hist.items()) if d >= cutoff}, indent=1))
+
+
+def load_plan_history() -> dict:
+    return json.loads(PLAN_HISTORY_FILE.read_text()) if PLAN_HISTORY_FILE.exists() else {}
 
 
 def load_plan(max_age_h: float = 3) -> dict | None:

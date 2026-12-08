@@ -12,7 +12,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
-| Runs | `#/runs` | Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, to edit its title, description, tags and shoe, and for the all-out switch |
+| Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, to edit its title, description, tags and shoe, and for the all-out switch |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere.
 
@@ -299,6 +299,7 @@ long run or jog, or, for untitled runs, if its average heart rate is at or below
 - `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
 - `skipped.json` (created by the app, not committed): planned workouts you've switched to **I'm skipping this one** on the Workout Schedule. They're left out of the week's distance estimate and training load. Entries are `date|workout name` and are forgotten after 4 weeks
 - `run_notes.json` (created by the app, not committed): titles, descriptions, tags and shoes you've set on a run's pop-up. They win over Strava and Garmin; **Undo my edits** removes them
+- `new_runs.json` (created by the app, not committed): runs a sync found that you haven't looked at yet, each with the planned workout it was for. They pop up one at a time (**How did it go?**) so you can set the title, description, tags and shoe; the description and tags are filled in from the workout. **Keep it as it is** or saving takes a run off the list; ✕ asks again next visit. Only runs from the day you first open this version onwards are queued
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync

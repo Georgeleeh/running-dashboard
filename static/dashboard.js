@@ -467,54 +467,132 @@
   const EDIT_TAGS = ["race", "long_run", "workout", "recovery"];
   const kmIn = (u) => (u * perUnit()) / 1000;        // a distance typed in your units -> km
 
+  // Title / description / tags / shoe fields, filled with `v` (the run's current values, or suggestions).
+  function runFields(v) {
+    const tags = new Set(v.tags || []);
+    const opts = shoes().filter((s) => !s.retired || s.id === v.shoe)
+      .map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === v.shoe ? "selected" : ""}>${escapeHtml(s.name)}${s.retired ? " (retired)" : ""}</option>`).join("");
+    return `<label>Title<input name="title" value="${escapeHtml(v.title || "")}" maxlength="200"></label>
+        <label>Description<textarea name="description" rows="${Math.min(8, Math.max(3, (v.description || "").split("\n").length + 1))}" maxlength="5000">${escapeHtml(v.description || "")}</textarea></label>
+        <div class="r-field"><span>Tags</span><div class="chips" id="r-tags">${EDIT_TAGS.map((t) =>
+          `<button type="button" data-t="${t}" class="${tags.has(t) ? "on" : ""}" aria-pressed="${tags.has(t)}">${escapeHtml(tagLabel(t))}</button>`).join("")}</div></div>
+        <label>Shoe<select name="shoe"><option value="" ${v.shoe ? "" : "selected"}>No shoe</option>${opts}</select></label>`;
+  }
+  // What the form changes compared with the run as it is now.
+  function formChanges(form, r) {
+    const f = new FormData(form), changes = {};
+    const title = f.get("title").trim(), desc = f.get("description").trim(), shoe = f.get("shoe");
+    const tags = [...form.querySelectorAll("#r-tags .on")].map((b) => b.dataset.t);
+    if (title !== (r.title || r.name || "")) changes.title = title;
+    if (desc !== (r.description || "").trim()) changes.description = desc;
+    if (tags.slice().sort().join() !== (r.tags || []).slice().sort().join()) changes.tags = tags;
+    if (shoe !== (r.shoe || "")) changes.shoe = shoe;
+    return changes;
+  }
+  function wireTagChips() {
+    $("#r-tags").onclick = (e) => {
+      const b = e.target.closest("button[data-t]"); if (!b) return;
+      b.classList.toggle("on"); b.setAttribute("aria-pressed", b.classList.contains("on"));
+    };
+  }
   function runEditForm(r) {
-    const tags = new Set(r.tags || []);
-    const opts = shoes().filter((s) => !s.retired || s.id === r.shoe)
-      .map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === r.shoe ? "selected" : ""}>${escapeHtml(s.name)}${s.retired ? " (retired)" : ""}</option>`).join("");
     const recent = Date.now() - r.date < 2 * 864e5;   // just-finished runs open ready to edit
     return `<details class="r-edit" ${recent ? "open" : ""}><summary>Edit title, description, tags and shoe</summary>
       <form id="r-edit">
-        <label>Title<input name="title" value="${escapeHtml(r.title || r.name || "")}" maxlength="200"></label>
-        <label>Description<textarea name="description" rows="3" maxlength="5000">${escapeHtml(r.description || "")}</textarea></label>
-        <div class="r-field"><span>Tags</span><div class="chips" id="r-tags">${EDIT_TAGS.map((t) =>
-          `<button type="button" data-t="${t}" class="${tags.has(t) ? "on" : ""}" aria-pressed="${tags.has(t)}">${escapeHtml(tagLabel(t))}</button>`).join("")}</div></div>
-        <label>Shoe<select name="shoe"><option value="" ${r.shoe ? "" : "selected"}>No shoe</option>${opts}</select></label>
+        ${runFields({ title: r.title || r.name, description: r.description, tags: r.tags, shoe: r.shoe })}
         <div class="r-actions"><button class="sync" type="submit">Save</button>
           ${r.edited?.length ? `<button type="button" class="linkish" id="r-reset">Undo my edits (back to ${r.strava_id ? "Strava" : "Garmin"})</button>` : ""}</div>
         ${shoes().length ? "" : `<p class="src">No shoes yet: add them in the Shoes card on the Runs page.</p>`}
       </form></details>`;
   }
-  async function saveRun(r, changes) {
+  async function saveRun(r, changes, reopen = true) {
     $("#wkt-body").classList.add("busy");
     try {
       const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/notes`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
       if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+      if (!reopen) closeWorkout(true);
       await Promise.all([load("/api/runs"), "tags" in changes ? loadPred() : null]);
-      openRun(r.id);
+      if (reopen) openRun(r.id);
     } catch (e) {
       alert(`Couldn't save: ${e.message}`);
     } finally { $("#wkt-body").classList.remove("busy"); }
   }
   function wireRunEdit(r) {
     const form = $("#r-edit"); if (!form) return;
-    $("#r-tags").onclick = (e) => {
-      const b = e.target.closest("button[data-t]"); if (!b) return;
-      b.classList.toggle("on"); b.setAttribute("aria-pressed", b.classList.contains("on"));
-    };
+    wireTagChips();
     form.onsubmit = (e) => {
       e.preventDefault();
-      const f = new FormData(form), changes = {};
-      const title = f.get("title").trim(), desc = f.get("description").trim(), shoe = f.get("shoe");
-      const tags = [...form.querySelectorAll("#r-tags .on")].map((b) => b.dataset.t);
-      if (title !== (r.title || r.name || "")) changes.title = title;
-      if (desc !== (r.description || "").trim()) changes.description = desc;
-      if (tags.slice().sort().join() !== (r.tags || []).slice().sort().join()) changes.tags = tags;
-      if (shoe !== (r.shoe || "")) changes.shoe = shoe;
+      const changes = formChanges(form, r);
       if (!Object.keys(changes).length) { form.closest("details").open = false; return; }
       saveRun(r, changes);
     };
     if ($("#r-reset")) $("#r-reset").onclick = () => saveRun(r, { title: null, description: null, tags: null, shoe: null });
+  }
+
+  // ---------- new-run pop-up (like Strava's "how did it go?" after an upload) ----------
+  const paceRange = (s) => s.fast ? (Math.abs(s.fast - s.slow) < 1e-3 ? fmtPace(perUnit() / s.fast)
+    : `${fmtPace(perUnit() / s.fast)}–${fmtPace(perUnit() / s.slow)}`) + ` /${state.unit}` : "";
+  function stepLine(s) {
+    if (s.kind === "repeat") return `${s.times}× (${s.steps.map(stepLine).join(" + ")})`;
+    return `${s.label} ${stepEnd(s)}${s.fast ? ` @ ${paceRange(s)}` : ""}`;
+  }
+  // Description from the planned workout: its summary, then one line per step.
+  function workoutDescription(w) {
+    const head = `Planned: ${w.name}${w.description ? ` – ${nice(w.description)}` : ""}`;
+    const steps = (w.steps || []).map((s) => `• ${stepLine(s)}`);
+    return [head, ...steps].join("\n");
+  }
+  const TAG_RULES = [[/\brace\b|parkrun|\b(5|10)k\b race/i, "race"], [/long/i, "long_run"], [/recover/i, "recovery"],
+    [/tempo|threshold|interval|vo2|sprint|anaerobic|hill|speed|fartlek|progress|strides|repeats/i, "workout"]];
+  function suggestTags(r, w) {
+    if (w?.long) return ["long_run"];
+    const text = `${w?.name || ""} ${r.name || ""}`;
+    const hit = TAG_RULES.find(([re]) => re.test(text));
+    return hit ? [hit[1]] : [];
+  }
+  function maybeShowNewRun() {
+    if (!$("#wkt").hidden) return;                    // don't interrupt another pop-up
+    state.newRunsLater ||= new Set();
+    const queue = (state.data?.new_runs || []).filter((n) => !state.newRunsLater.has(n.id) && allRuns().some((r) => String(r.id) === n.id));
+    if (queue.length) openNewRun(queue[0], queue.length);
+  }
+  function openNewRun(n, left) {
+    const r = allRuns().find((x) => String(x.id) === n.id), w = n.workout;
+    // Suggestions fill in only what the run doesn't already have.
+    const v = { title: r.title || r.name, description: r.description || (w ? workoutDescription(w) : ""),
+      tags: r.tags?.length ? r.tags : suggestTags(r, w), shoe: r.shoe || state.data?.shoes?.default || "" };
+    state.promptId = n.id;
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><div class="hint">New run${left > 1 ? ` · ${left - 1} more after this` : ""} · ${dfmt(r.date, { weekday: "long", day: "numeric", month: "long" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
+        <h3 id="wkt-title">How did it go?</h3></div>
+        <button class="close" id="wkt-close" aria-label="Ask me later">✕</button></div>
+      <div class="w-stats r-stats nr-stats">
+        <div><span>Distance</span><b>${dist(r.distance_m, 2)} ${state.unit}</b></div><div><span>Time</span><b>${fmtDur(r.duration_s)}</b></div>
+        <div><span>Pace</span><b>${noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`}</b></div>${r.avg_hr ? `<div><span>Avg HR</span><b>${Math.round(r.avg_hr)} bpm</b></div>` : ""}
+      </div>
+      <p class="nr-plan">${w ? `Planned workout: <b>${escapeHtml(w.name)}</b>${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}. Description and tags are filled in from it: change anything you like.`
+        : "No planned workout found for this day."}</p>
+      <form id="r-edit" class="r-edit-form">
+        ${runFields(v)}
+        <div class="r-actions"><button class="sync" type="submit">Save</button>
+          <button type="button" class="linkish" id="nr-skip">Keep it as it is</button></div>
+      </form>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = () => closeWorkout();
+    wireTagChips();
+    $("#r-edit [name=title]").focus();
+    $("#r-edit").onsubmit = (e) => {
+      e.preventDefault();
+      const changes = formChanges(e.target, r);
+      if (!("shoe" in changes) && v.shoe) changes.shoe = v.shoe;   // pin the shoe, so changing the default later doesn't move it
+      saveRun(r, changes, false);                                  // saving also takes it off the list
+    };
+    $("#nr-skip").onclick = async () => {
+      closeWorkout(true);
+      await fetch(`/api/runs/${encodeURIComponent(r.id)}/reviewed`, { method: "POST" });
+      await load("/api/runs");
+    };
   }
 
   function openShoe(s) {
@@ -642,9 +720,12 @@
   $("#runs tbody").addEventListener("click", rowOpen);
   $("#runs tbody").addEventListener("keydown", rowOpen);
 
-  function closeWorkout() {
+  function closeWorkout(handled = false) {
     $("#wkt").hidden = true; document.body.classList.remove("modal-open");
+    if (state.promptId && handled !== true) (state.newRunsLater ||= new Set()).add(state.promptId);   // ✕ = ask again next visit
+    state.promptId = null;
     state.lastTile?.focus();
+    if (handled !== true) maybeShowNewRun();          // next new run, if there is one
   }
   $("#wkt").addEventListener("click", (e) => { if (e.target.id === "wkt") closeWorkout(); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#wkt").hidden) closeWorkout(); });
@@ -1010,7 +1091,7 @@
     try {
       const res = await fetch(url, opts), body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
-      state.data = body; $("#error").hidden = true; render();
+      state.data = body; $("#error").hidden = true; render(); maybeShowNewRun();
     } catch (e) {
       $("#error").textContent = `Couldn't load runs: ${e.message}`; $("#error").hidden = false;
       if (!state.data) $("#meta").textContent = "No data yet";

@@ -152,6 +152,7 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
         r["all_out"], r["all_out_source"] = predictions.all_out_status(r, overrides)
     payload["tag_labels"] = strava_sync.TAG_LABELS
     payload["shoes"] = run_notes.shoe_stats(payload["runs"])
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     payload["strava"] = info
     return payload
 
@@ -177,7 +178,16 @@ def set_run_notes(run_id: str):
         changes["tags"] = sorted({t.strip() for t in tags if t.strip()}) if tags is not None else None
     if changes.get("title") == "":
         changes["title"] = None                # an empty title means "use the original"
-    return jsonify({"note": run_notes.save_note(run_id, changes)})
+    note = run_notes.save_note(run_id, changes)
+    run_notes.mark_reviewed(run_id)            # saving from the new-run pop-up (or anywhere) counts as reviewed
+    return jsonify({"note": note})
+
+
+@app.post("/api/runs/<run_id>/reviewed")
+def run_reviewed(run_id: str):
+    """Take a run out of the new-run pop-up without changing it."""
+    run_notes.mark_reviewed(run_id)
+    return jsonify({"ok": True})
 
 
 @app.post("/api/shoes")
@@ -347,6 +357,7 @@ def sync():
 
 def run_sync() -> dict:
     """Fetch runs, Strava data, best efforts, the training plan and fitness data. Call under _sync_lock."""
+    old_ids = {str(r["id"]) for r in (garmin_sync.load_cache() or {}).get("runs", [])}
     payload = garmin_sync.sync_from_garmin()
 
     note = None
@@ -372,6 +383,12 @@ def run_sync() -> dict:
         garmin_sync.fetch_fitness()
     except Exception:
         log.exception("Fetching Garmin race predictions failed")
+    # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
+    added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
+                                     garmin_sync.load_plan_history())
+    if added:
+        log.info("Sync found %d new run(s): %s", len(added), ", ".join(added))
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     return payload
 
 
