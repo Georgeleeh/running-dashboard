@@ -357,7 +357,14 @@
 
   // ---------- workout detail (steps, like Garmin Connect's workout page) ----------
   const STEP_CLASS = { warmup: "easy", cooldown: "easy", interval: "hard", recovery: "rec", rest: "rec" };
-  const speedTxt = (s) => s.fast ? `${fmtPace(perUnit() / s.fast)}–${fmtPace(perUnit() / s.slow)} /${state.unit}` : (s.hr || "No target");
+  // Pace range plus its average (the pace halfway between the two ends), e.g. "4:52–5:24 /km · avg 5:08 /km".
+  const speedTxt = (s, html = true) => {
+    if (!s.fast) return s.hr || "No target";
+    const a = perUnit() / s.fast, b = perUnit() / s.slow;
+    if (Math.abs(a - b) < 0.5) return `${fmtPace(a)} /${state.unit}`;
+    const avg = `avg ${fmtPace((a + b) / 2)} /${state.unit}`;
+    return `${fmtPace(a)}–${fmtPace(b)} /${state.unit} · ${html ? `<span class="avg">${avg}</span>` : avg}`;
+  };
   const approx = (m) => (m ? `≈${dist(m, 2)} ${state.unit}` : "");
   const stepEnd = (s) => s.end === "time" ? fmtDur(s.seconds) : s.end === "distance" ? `${dist(s.metres, 2)} ${state.unit}` : "Lap button";
   function flatten(steps) {   // expand repeats for the effort profile
@@ -387,7 +394,7 @@
     const profile = flat.map((s) => {
       const v = s.fast ? (s.fast + s.slow) / 2 : lo;
       const h = hi > lo ? 30 + 70 * ((v - lo) / (hi - lo)) : 60;
-      return `<div class="bar ${STEP_CLASS[s.kind] || "hard"}" style="flex:${s.est_s};height:${h}%" title="${escapeHtml(s.label)} · ${stepEnd(s)} · ${speedTxt(s)}"></div>`;
+      return `<div class="bar ${STEP_CLASS[s.kind] || "hard"}" style="flex:${s.est_s};height:${h}%" title="${escapeHtml(s.label)} · ${stepEnd(s)} · ${speedTxt(s, false)}"></div>`;
     }).join("");
     const usedTypical = JSON.stringify(w.steps).includes('"estimated_from":"typical"');
     const list = w.steps.map((s) => s.kind !== "repeat" ? stepRow(s) : `
@@ -406,7 +413,7 @@
       </div>
       <div class="profile" aria-hidden="true">${profile}</div>
       <ol class="steps">${list}</ol>
-      <p class="foot">Distances are estimates: each step's time at the middle of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>`;
+      <p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>`;
     const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").focus();
     $("#wkt-close").onclick = closeWorkout;

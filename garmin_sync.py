@@ -161,7 +161,8 @@ def _simplify_steps(steps: list[dict], typical: float) -> list[dict]:
         fast = slow = None
         if target in ("pace.zone", "speed.zone") and st.get("targetValueOne") and st.get("targetValueTwo"):
             fast, slow = sorted([st["targetValueOne"], st["targetValueTwo"]], reverse=True)   # m/s
-        speed = (fast + slow) / 2 if fast else typical
+        # Run at the average pace of the range (the speed at its middle pace, as shown on the dashboard).
+        speed = 2 / (1 / fast + 1 / slow) if fast else typical
         secs = metres = None
         if cond == "time" and val:
             secs, metres = float(val), float(val) * speed
