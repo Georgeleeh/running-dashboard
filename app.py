@@ -16,7 +16,7 @@ import hmac
 import threading
 import time
 
-from flask import Flask, jsonify, redirect, render_template, request, session
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -69,7 +69,7 @@ app.config.update(SESSION_COOKIE_NAME="runlog_session", SESSION_COOKIE_SAMESITE=
 if config.PASSWORD:
     app.secret_key = config.secret_key()
 
-OPEN_PATHS = {"/healthz", "/login", "/logout"}
+OPEN_PATHS = {"/healthz", "/login", "/logout", "/manifest.webmanifest"}
 
 
 def _password_tag() -> str:
@@ -214,6 +214,17 @@ def run_reviewed(run_id: str):
     """Take a run out of the new-run pop-up without changing it."""
     run_notes.mark_reviewed(run_id)
     return jsonify({"ok": True})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    """Web app manifest, so the dashboard can be added to a phone's home screen as an app."""
+    icon = lambda f, size: {"src": url_for("static", filename=f"icons/{f}"), "sizes": size, "type": "image/png"}
+    body = {"name": "Run Log", "short_name": "Run Log", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#111213", "theme_color": "#111213",
+            "icons": [icon("icon-192.png", "192x192"), icon("icon-512.png", "512x512"),
+                      {**icon("icon-512.png", "512x512"), "purpose": "maskable"}]}
+    return app.response_class(json.dumps(body), mimetype="application/manifest+json")
 
 
 @app.post("/api/hevy/import")

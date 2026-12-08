@@ -314,6 +314,22 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
+- `static/icons/`: the home-screen icon (`icon.svg` is the source; the PNGs are made from it)
+
+## On your phone (add to home screen)
+
+The dashboard works as a home-screen app: its own icon, full screen with no browser bars, and it opens where you left off.
+
+**iPhone:** open the dashboard's address in **Safari** (it has to be Safari), tap **Share** (the square with an arrow),
+scroll down and tap **Add to Home Screen**, then **Add**. Open it from the new **Run Log** icon and sign in once:
+the home-screen app keeps its own sign-in, separate from Safari's, for 90 days after you last open it.
+
+**Android:** in Chrome, open the menu (⋮) and tap **Add to Home screen** (or **Install app**).
+
+Add it from your HTTPS address if you have one. When you come back to the
+app after a few minutes, it reloads the latest data, so runs the background sync (`SYNC_EVERY_HOURS`) has picked up
+appear, along with **How did it go?** for any new ones. Tap **Sync** to fetch from Garmin straight away. On a phone the
+page tabs are one row you can swipe sideways, and the header scrolls away with the page.
 
 ## Strength workouts (Hevy)
 

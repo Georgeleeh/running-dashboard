@@ -517,3 +517,23 @@ label.s-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 
 .sets li.wu { color: var(--text-secondary); }
 @media (max-width: 560px) { .g-row { grid-template-columns: 100px 1fr 64px; } }
 .vh { position: absolute; opacity: 0; width: 1px; height: 1px; overflow: hidden; }
+
+/* ---------- phones and the home-screen app ---------- */
+/* Full screen on iPhone: keep content clear of the notch / Dynamic Island, the rounded corners and the home bar. */
+body { -webkit-tap-highlight-color: transparent; }
+.top { padding: calc(20px + env(safe-area-inset-top)) calc(28px + env(safe-area-inset-right)) 20px calc(28px + env(safe-area-inset-left)); }
+main { padding-bottom: calc(40px + env(safe-area-inset-bottom)); padding-left: calc(28px + env(safe-area-inset-left)); padding-right: calc(28px + env(safe-area-inset-right)); }
+.modal { padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+.sheet { max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom))); overscroll-behavior: contain; }
+.login { min-height: 100dvh; }
+@media (max-width: 700px) {
+  /* a tall header shouldn't stay pinned over half the screen: it scrolls away, and the page tabs become one swipeable row */
+  .top { position: static; gap: 10px; padding: calc(14px + env(safe-area-inset-top)) 16px 12px; }
+  main { padding-left: calc(14px + env(safe-area-inset-left)); padding-right: calc(14px + env(safe-area-inset-right)); padding-top: 14px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; width: calc(100% + 32px); margin: 0 -16px; padding: 2px 16px; scrollbar-width: none; scroll-snap-type: x proximity; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { white-space: nowrap; scroll-snap-align: start; }
+  .modal { padding-left: 10px; padding-right: 10px; }
+  /* iPhone zooms in on any text box under 16px when you tap it */
+  .r-edit input, .r-edit textarea, .r-edit select, .r-edit-form input, .login input[type=password], #s-ex { font-size: 16px; }
+}

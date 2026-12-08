@@ -1438,6 +1438,9 @@
     document.querySelectorAll(".tabs a").forEach((a) => {
       if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
+    // on a phone the tabs are one swipeable row: keep the current one in view
+    const cur = document.querySelector(".tabs a[aria-current]"), row = cur?.parentElement;
+    if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: cur.offsetLeft - row.offsetLeft - 16, behavior: "smooth" });
     $("#range").hidden = !RANGE_PAGES.has(page);
     document.title = `${PAGES[page]} · Run Log`;
     hideTip();
@@ -1509,4 +1512,12 @@
     .then((b) => { state.pred = b; render(); })
     .catch((e) => { state.pred = { error: `Couldn't work out predictions: ${e.message}` }; render(); });
   loadPred();
+
+  // Back to the app after a while (e.g. reopening it from the home screen after a run): pick up anything the
+  // background sync has fetched since, which also brings up "How did it go?" for new runs. Not while a pop-up is open.
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); }
+  });
 })();
