@@ -21,6 +21,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import json
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -147,6 +148,7 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
     garmin_sync.apply_efforts(payload["runs"])
     garmin_sync.apply_pace_exclusions(payload)
     run_notes.apply(payload["runs"])            # your titles, descriptions, tags and shoes
+    _attach_tracks(payload["runs"])
     overrides = _race_overrides()
     for r in payload["runs"]:
         r["all_out"], r["all_out_source"] = predictions.all_out_status(r, overrides)
@@ -155,6 +157,28 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
     payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     payload["strava"] = info
     return payload
+
+
+def _attach_tracks(runs: list[dict]) -> None:
+    """r["track"] = which saved route to draw: the Garmin one, else the one from your Strava export."""
+    have = {p.stem for p in garmin_sync.TRACKS_DIR.glob("*.json") if p.stat().st_size > 2}   # "[]" = no GPS
+    for r in runs:
+        for key in (str(r.get("id")), f"strava-{r.get('strava_id')}"):
+            if key in have:
+                r["track"] = key
+                break
+
+
+@app.get("/api/tracks/<key>")
+def track(key: str):
+    """A run's route: [[lat, lon, metres so far], ...]."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", key):
+        return jsonify({"error": "bad track id"}), 400
+    path = garmin_sync.TRACKS_DIR / f"{key}.json"
+    if not path.exists():
+        return jsonify({"error": "no route for this run"}), 404
+    return app.response_class(path.read_text(), mimetype="application/json",
+                              headers={"Cache-Control": "private, max-age=86400"})
 
 
 def _race_overrides() -> dict:

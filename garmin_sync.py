@@ -18,6 +18,7 @@ PACE_EXCLUDE_FILE = config.SETTINGS_DIR / "pace_exclude.json"
 EFFORTS_FILE = DATA_DIR / "garmin_efforts.json"   # best efforts by Garmin activity id
 PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this week's workouts
 PLAN_HISTORY_FILE = DATA_DIR / "plan_history.json" # past weeks' workouts by date (Coach only shows this week)
+TRACKS_DIR = DATA_DIR / "tracks"                    # one GPS route per run, for the map ([] = no GPS)
 FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
 
 RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running",
@@ -84,10 +85,19 @@ def load_efforts() -> dict:
     return json.loads(EFFORTS_FILE.read_text()) if EFFORTS_FILE.exists() else {}
 
 
-def fetch_efforts(runs: list[dict], limit: int = 40) -> int:
-    """Download the original file for runs with no best efforts yet and work them out.
+def save_track(key: str, points: list) -> None:
+    TRACKS_DIR.mkdir(parents=True, exist_ok=True)
+    (TRACKS_DIR / f"{key}.json").write_text(json.dumps(points, separators=(",", ":")))
 
-    Capped per sync to stay polite to Garmin; the rest are picked up on later syncs.
+
+def has_track_file(key: str) -> bool:
+    return (TRACKS_DIR / f"{key}.json").exists()
+
+
+def fetch_efforts(runs: list[dict], limit: int = 60) -> int:
+    """Download the original file for runs with no best efforts or route yet, and work them out.
+
+    Capped per sync to stay polite to Garmin; the rest are picked up on later syncs (newest first).
     Returns how many runs were processed.
     """
     import io
@@ -96,8 +106,8 @@ def fetch_efforts(runs: list[dict], limit: int = 40) -> int:
     import efforts
 
     cache = load_efforts()
-    todo = [r for r in runs if not r.get("efforts") and str(r["id"]) not in cache
-            and r.get("source") != "strava" and (r.get("distance_m") or 0) >= 1000][-limit:]
+    todo = [r for r in runs if r.get("source") != "strava" and (r.get("distance_m") or 0) >= 1000
+            and ((not r.get("efforts") and str(r["id"]) not in cache) or not has_track_file(str(r["id"])))][-limit:]
     if not todo:
         return 0
     client = Garmin()
@@ -107,9 +117,13 @@ def fetch_efforts(runs: list[dict], limit: int = 40) -> int:
             raw = client.download_activity(str(r["id"]), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
-                cache[str(r["id"])] = efforts.efforts_from_file(name, z.read(name), r.get("distance_m"))
+                data = z.read(name)
+                if not r.get("efforts") and str(r["id"]) not in cache:
+                    cache[str(r["id"])] = efforts.efforts_from_file(name, data, r.get("distance_m"))
+                save_track(str(r["id"]), efforts.track_from_file(name, data))
         except Exception:
-            cache[str(r["id"])] = {}   # don't retry a file that can't be read
+            cache.setdefault(str(r["id"]), {})   # don't retry a file that can't be read
+            save_track(str(r["id"]), [])
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     EFFORTS_FILE.write_text(json.dumps(cache))
     return len(todo)

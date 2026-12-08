@@ -175,3 +175,62 @@ def efforts_from_file(name: str, data: bytes, total_m: float | None = None) -> d
         return best_efforts(stream)
     except Exception:
         return {}
+
+
+# ---------- GPS track (for the route map) ----------
+def _positions(name: str, data: bytes) -> list[tuple[float, float, float]]:
+    """(time, lat, lon) for every GPS point in a FIT, GPX or TCX file (optionally gzipped)."""
+    name = name.lower()
+    if name.endswith(".gz"):
+        data, name = gzip.decompress(data), name[:-3]
+    pts: list[tuple[float, float, float]] = []
+    if name.endswith(".fit"):
+        import fitdecode
+        k = 180.0 / 2 ** 31  # semicircles -> degrees
+        with fitdecode.FitReader(io.BytesIO(data)) as fit:
+            for frame in fit:
+                if frame.frame_type != fitdecode.FIT_FRAME_DATA or frame.name != "record":
+                    continue
+                ts = frame.get_value("timestamp", fallback=None)
+                lat = frame.get_value("position_lat", fallback=None)
+                lon = frame.get_value("position_long", fallback=None)
+                if ts is not None and lat is not None and lon is not None:
+                    pts.append((ts.timestamp(), lat * k, lon * k))
+    elif name.endswith((".gpx", ".tcx")):
+        for el in ET.fromstring(data.strip()).iter():
+            tag = _local(el.tag)
+            if tag == "trkpt":
+                tm = next((c.text for c in el if _local(c.tag) == "time"), None)
+                pts.append((_parse_time(tm) if tm else len(pts), float(el.get("lat")), float(el.get("lon"))))
+            elif tag == "Trackpoint":
+                vals = {_local(c.tag): c for c in el}
+                if "Position" in vals and "Time" in vals:
+                    pos = {_local(c.tag): float(c.text) for c in vals["Position"]}
+                    pts.append((_parse_time(vals["Time"].text), pos["LatitudeDegrees"], pos["LongitudeDegrees"]))
+    return pts
+
+
+def track_from_file(name: str, data: bytes, step_m: float = 8.0, max_points: int = 2000) -> list[list[float]]:
+    """The route, slimmed down for drawing: [[lat, lon, metres so far], ...] with a point every
+    ~step_m metres (GPS glitches dropped). Empty for runs without GPS, e.g. on a treadmill."""
+    try:
+        pts = _positions(name, data)
+    except Exception:
+        return []
+    out, total, prev = [], 0.0, None
+    for t, lat, lon in pts:
+        if prev:
+            step = _haversine(prev[1], prev[2], lat, lon)
+            dt = t - prev[0]
+            if dt <= 0 or step / dt > MAX_SPEED:
+                continue
+            total += step
+        prev = (t, lat, lon)
+        if not out or total - out[-1][2] >= step_m:
+            out.append([round(lat, 5), round(lon, 5), round(total, 1)])
+    if prev and out and out[-1][2] != round(total, 1):
+        out.append([round(prev[1], 5), round(prev[2], 5), round(total, 1)])   # always keep the finish
+    if len(out) > max_points:
+        k = math.ceil(len(out) / max_points)
+        out = out[::k] + ([out[-1]] if (len(out) - 1) % k else [])
+    return out if len(out) > 1 else []

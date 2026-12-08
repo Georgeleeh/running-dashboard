@@ -459,6 +459,62 @@
     your_tags: "From the tags you set on this run (tag it Race to count it).",
     title: "Guessed from the title (this run isn't in your Strava data).",
   };
+  // ---------- route map (OpenStreetMap tiles + the route drawn on top; no map library) ----------
+  const TILE = 256;
+  const project = (lat, lon, z) => {            // Web Mercator: degrees -> world pixels at zoom z
+    const n = TILE * 2 ** z, s = Math.sin((lat * Math.PI) / 180);
+    return [((lon + 180) / 360) * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
+  };
+  async function drawRoute(host, key) {
+    let pts;
+    try {
+      const res = await fetch(`/api/tracks/${encodeURIComponent(key)}`);
+      if (!res.ok) throw new Error();
+      pts = await res.json();
+    } catch { host.remove(); return; }
+    if (!host.isConnected || pts.length < 2) { host.remove(); return; }
+    const W = host.clientWidth, H = host.clientHeight, pad = 24;
+    const lats = pts.map((p) => p[0]), lons = pts.map((p) => p[1]);
+    const [s0, n0, w0, e0] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+    let z = 17;                                    // the closest zoom that fits the whole route
+    for (; z > 3; z--) {
+      const [x1, y1] = project(n0, w0, z), [x2, y2] = project(s0, e0, z);
+      if (x2 - x1 <= W - 2 * pad && y2 - y1 <= H - 2 * pad) break;
+    }
+    const [cx1, cy1] = project(n0, w0, z), [cx2, cy2] = project(s0, e0, z);
+    const ox = (cx1 + cx2) / 2 - W / 2, oy = (cy1 + cy2) / 2 - H / 2;   // world pixel at the map's top-left
+    // Sharper tiles on high-density screens: fetch one zoom level up and show them at half size.
+    const tz = Math.min(19, z + (devicePixelRatio > 1 ? 1 : 0)), k = 2 ** (tz - z), size = TILE / k;
+    const n = 2 ** tz;
+    let tiles = "";
+    for (let ty = Math.floor(oy / size); ty * size < oy + H; ty++) {
+      for (let tx = Math.floor(ox / size); tx * size < ox + W; tx++) {
+        if (ty < 0 || ty >= n) continue;
+        tiles += `<img src="https://tile.openstreetmap.org/${tz}/${((tx % n) + n) % n}/${ty}.png" alt="" loading="lazy"
+          style="left:${tx * size - ox}px;top:${ty * size - oy}px;width:${size}px;height:${size}px">`;
+      }
+    }
+    const xy = pts.map((p) => { const [x, y] = project(p[0], p[1], z); return [x - ox, y - oy]; });
+    const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    // a marker at each whole km/mile, in your units
+    const marks = [];
+    for (let i = 1, next = perUnit(); i < pts.length; i++) {
+      if (pts[i][2] >= next) { marks.push([xy[i], Math.round(next / perUnit())]); next += perUnit(); }
+    }
+    const every = Math.max(1, Math.ceil(marks.length / 12));   // don't crowd long runs
+    const [sx, sy] = xy[0], [fx, fy] = xy.at(-1);
+    const latC = (s0 + n0) / 2, lonC = (w0 + e0) / 2;
+    host.innerHTML = `<div class="tiles">${tiles}</div>
+      <svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+        <polyline points="${line}" class="route-halo"/><polyline points="${line}" class="route"/>
+        ${marks.filter((_, i) => (i + 1) % every === 0).map(([[x, y], km]) => `<g class="km"><circle cx="${x}" cy="${y}" r="8"/><text x="${x}" y="${y + 3.5}">${km}</text></g>`).join("")}
+        <circle cx="${fx}" cy="${fy}" r="6" class="finish"/><circle cx="${sx}" cy="${sy}" r="6" class="start"/>
+      </svg>
+      <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${z}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
+        © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>`;
+    host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish in red`);
+  }
+
   // ---------- shoes ----------
   const shoes = () => state.data?.shoes?.shoes || [];
   const shoeById = (id) => shoes().find((s) => s.id === id);
@@ -682,6 +738,7 @@
         ${stat("Cadence", r.cadence && `${Math.round(r.cadence)} spm`)}${stat("Calories", r.calories && Math.round(r.calories))}
         ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
       </div>
+      ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
       ${runEditForm(r)}
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
       <div class="allout">
@@ -708,6 +765,7 @@
       } finally { $("#wkt-body").classList.remove("busy"); }
     };
     wireRunEdit(r);
+    if (r.track) drawRoute($("#r-map"), r.track);
     $("#allout").onchange = (e) => save(e.target.checked);
     if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
     if ($("#allout-force")) $("#allout-force").onclick = () => save(true);

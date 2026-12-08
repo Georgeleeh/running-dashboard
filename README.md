@@ -12,7 +12,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
-| Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, to edit its title, description, tags and shoe, and for the all-out switch |
+| Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere.
 
@@ -302,8 +302,18 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `run_notes.json` (created by the app, not committed): titles, descriptions, tags and shoes you've set on a run's pop-up. They win over Strava and Garmin; **Undo my edits** removes them
 - `new_runs.json` (created by the app, not committed): runs a sync found that you haven't looked at yet, each with the planned workout it was for. They pop up one at a time (**How did it go?**) so you can set the title, description, tags and shoe; the description and tags are filled in from the workout. **Keep it as it is** or saving takes a run off the list; ✕ asks again next visit. Only runs from the day you first open this version onwards are queued
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
-- `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances
+- `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
+
+## Route maps
+
+A run's pop-up shows its route on an OpenStreetMap map, with the start (green), finish (red) and a marker at each km or
+mile. Routes come from the same original watch files that best efforts are read from: Sync downloads them from Garmin
+(up to 60 runs per sync, newest first, so a fresh install fills in over a couple of syncs), and `strava_import.py`
+saves the ones in your Strava export. They're kept slimmed down (a point every ~8 m, a few KB each) in
+`data/tracks/` (or `runlog-data/tracks/` in Docker). Treadmill runs have no GPS, so they have no map. The map
+tiles load from openstreetmap.org in your browser; nothing about your runs is sent to it beyond which tiles to show.
+

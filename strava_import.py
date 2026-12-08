@@ -136,6 +136,8 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
             got = read_file(row[i_file].strip())
             if got:
                 acts[row[i_id]]["efforts"] = efforts.efforts_from_file(got[0], got[1], metres)
+                import garmin_sync   # routes for the map, kept as tracks/strava-<id>.json
+                garmin_sync.save_track(f"strava-{row[i_id]}", efforts.track_from_file(got[0], got[1]))
                 print(f"\r  best efforts: {len(acts)} runs", end="", flush=True)
     return acts, bad_dates
 

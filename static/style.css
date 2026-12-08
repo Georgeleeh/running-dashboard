@@ -442,3 +442,19 @@ tr.clickable:focus-visible { outline: none; }
   border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; resize: vertical; }
 .r-edit-form textarea:focus-visible, .r-edit-form select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .r-edit-form .r-field > span { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+
+/* Route map */
+.map { position: relative; height: 260px; margin-top: 14px; border-radius: 11px; overflow: hidden; border: 1px solid var(--border); background: var(--surface-2); }
+.map .tiles img { position: absolute; max-width: none; user-select: none; pointer-events: none; }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map .route { fill: none; stroke: #fc4c02; stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; }
+.map .route-halo { fill: none; stroke: #fff; stroke-width: 6.5; stroke-linejoin: round; stroke-linecap: round; opacity: .85; }
+.map .start { fill: #1f9d55; stroke: #fff; stroke-width: 2.5; }
+.map .finish { fill: #dc3c3d; stroke: #fff; stroke-width: 2.5; }
+.map .km circle { fill: #fff; stroke: #fc4c02; stroke-width: 1.5; }
+.map .km text { font-size: 9px; font-weight: 700; text-anchor: middle; fill: #191919; font-variant-numeric: tabular-nums; }
+.map-credit { position: absolute; right: 0; bottom: 0; padding: 2px 6px; font-size: 10.5px; background: color-mix(in srgb, var(--surface-1) 80%, transparent); color: var(--text-secondary); border-top-left-radius: 6px; }
+.map-credit a { color: inherit; }
+@media (prefers-color-scheme: dark) {
+  .map .tiles img { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9); }
+}
