@@ -44,6 +44,30 @@ def _slim(a: dict) -> dict:
     }
 
 
+STRENGTH_TYPES = {"strength_training", "fitness_equipment"}   # fitness_equipment = what Hevy itself posts to Garmin
+
+
+def _slim_strength(a: dict) -> dict:
+    """A gym session as Garmin saw it: time, heart rate and effort (no sets unless logged on the watch)."""
+    return {
+        "id": a.get("activityId"),
+        "name": a.get("activityName") or "Strength",
+        "type": (a.get("activityType") or {}).get("typeKey"),
+        "start": a.get("startTimeLocal"),
+        "duration_s": a.get("elapsedDuration") or a.get("duration") or 0.0,
+        "moving_s": a.get("movingDuration") or a.get("duration") or 0.0,
+        "avg_hr": a.get("averageHR"),
+        "max_hr": a.get("maxHR"),
+        "calories": a.get("calories"),
+        "te_aerobic": a.get("aerobicTrainingEffect"),
+        "te_anaerobic": a.get("anaerobicTrainingEffect"),
+        "zones_s": [a.get(f"hrTimeInZone_{i}") or 0 for i in range(1, 6)] if a.get("averageHR") else None,
+        "intensity_min": (a.get("moderateIntensityMinutes") or 0) + 2 * (a.get("vigorousIntensityMinutes") or 0),
+        "sets": a.get("activeSets") or a.get("totalSets"),
+        "manual": bool(a.get("manualActivity")),
+    }
+
+
 def sync_from_garmin(days: int = 365) -> dict:
     """Pull the last `days` of runs using saved tokens; write and return the cache."""
     from garminconnect import Garmin  # imported lazily so demo mode needs no login
@@ -59,12 +83,16 @@ def sync_from_garmin(days: int = 365) -> dict:
     runs = [_slim(a) for a in activities
             if (a.get("activityType") or {}).get("typeKey") in RUN_TYPES]
     runs.sort(key=lambda r: r["start"] or "")
+    strength = sorted((_slim_strength(a) for a in activities
+                       if (a.get("activityType") or {}).get("typeKey") in STRENGTH_TYPES),
+                      key=lambda a: a["start"] or "")
 
     payload = {
         "athlete": client.get_full_name(),
         "synced_at": datetime.now().isoformat(timespec="seconds"),
         "source": "garmin",
         "runs": runs,
+        "strength": strength,
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_FILE.write_text(json.dumps(payload, indent=1))

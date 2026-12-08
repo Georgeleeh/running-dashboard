@@ -13,8 +13,12 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
 | Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
+| Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
-The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere.
+The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere; weights follow them (kg with km, lb with mi).
+Strength sessions also show on the Overview (a purple dot per session above the weekly distance bars, a ring on the
+consistency calendar) and the Workout Schedule (a **Strength** tag on the day, and the week's sessions in the total).
+Training load and the run stats stay distance-based, so gym sessions don't change them.
 
 ## Quick start
 
@@ -294,6 +298,9 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
   as `{"ids": [12345678901]}`. They still count toward distance and time. Reload the page after editing it.
 - `strava_import.py`: imports titles, descriptions, tags and shoes (gear) from a Strava export zip or `activities.csv`
 - `run_notes.py`: your own run titles, descriptions, tags and shoes, edited on the dashboard
+- `strength.py`: reads Hevy's workout export, matches each workout to your watch's Strength activity, and builds the Strength page's sessions
+- `hevy_import.py`: imports a Hevy export from the command line (the Strength page's upload button does the same)
+- `data/hevy.json` (created by the app, not committed): your last Hevy import. Each import replaces it
 - `strava_login.py`: one-time Strava connection (OAuth in your browser)
 - `strava_sync.py`: Strava token refresh, title and description sync, and matching Strava runs to Garmin runs
 - `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
@@ -307,6 +314,30 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
+
+## Strength workouts (Hevy)
+
+Log your sets in Hevy as usual, and start a **Strength** activity on your watch at the same time for heart rate. Hevy's
+API needs Hevy Pro, so the sets come from its free export instead:
+
+1. In Hevy: **Profile → Settings → Export & Import Data → Export Data → Export Workouts**. Save `workout_data.csv`.
+2. On the dashboard's **Strength** page, click **Upload Hevy export** and pick the file. Or from a terminal:
+   ```bash
+   python hevy_import.py ~/Downloads/workout_data.csv
+   ```
+   In Docker: `docker compose run --rm -v ~/workout_data.csv:/import/w.csv:ro runlog python hevy_import.py /import/w.csv`
+
+Hevy exports your whole history every time, so each upload replaces the last. Garmin's strength activities come in with
+the normal Sync. A Hevy workout is matched to a watch activity when their times overlap (or start within 20 minutes),
+the same way Strava runs are matched to Garmin runs. A matched session gets the watch's heart rate, zones, training
+effect and calories; one that isn't still shows, marked **Hevy only** or **Watch only**. If Hevy is connected to
+Garmin Connect it also posts its own copy of each workout there (no heart rate); those copies are recognised and
+folded into the same session rather than counted twice.
+
+Volume is weight × reps over working sets (warm-ups and gym cardio like the elliptical don't count; dumbbell moves
+count one dumbbell, as Hevy logs them). The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
+Muscle groups come from each exercise's name. Body-weight moves track your best reps, and holds like planks your
+longest hold.
 
 ## Route maps
 

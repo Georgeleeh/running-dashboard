@@ -99,18 +99,21 @@
     const host = $("#weekly"); host.innerHTML = "";
     const weeks = new Map();
     const start = rangeStart();
-    for (let d = new Date(start); d <= new Date(); d.setDate(d.getDate() + 7)) weeks.set(dayKey(d), { start: new Date(d), m: 0, n: 0, s: 0 });
+    for (let d = new Date(start); d <= new Date(); d.setDate(d.getDate() + 7)) weeks.set(dayKey(d), { start: new Date(d), m: 0, n: 0, s: 0, st: [] });
     for (const r of runs) {
       const w = weeks.get(dayKey(mondayOf(r.date)));
       if (w) { w.m += r.distance_m; w.n++; w.s += r.duration_s; }
     }
+    const gym = allSessions().filter((x) => x.date >= start);
+    for (const x of gym) weeks.get(dayKey(mondayOf(x.date)))?.st.push(x);
+    $("#weekly-legend").hidden = !gym.length;
     const data = [...weeks.values()];
     const firstIdx = data.findIndex((w) => w.n > 0);
     const active = firstIdx < 0 ? [] : data.slice(firstIdx);
     const avg = active.length ? active.reduce((t, w) => t + w.m, 0) / active.length / perUnit() : 0;
-    $("#weekly-hint").textContent = `avg ${avg.toFixed(1)} ${state.unit}/week`;
+    $("#weekly-hint").textContent = `avg ${avg.toFixed(1)} ${state.unit}/week${gym.length ? ` · ${plural(gym.length, "strength session")}` : ""}`;
 
-    const W = host.clientWidth || 900, H = 230, P = { l: 36, r: 8, t: 10, b: 24 };
+    const W = host.clientWidth || 900, H = 230, P = { l: 36, r: 8, t: gym.length ? 22 : 10, b: 24 };
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Weekly distance bar chart" }, host);
     const max = niceMax(Math.max(...data.map((w) => w.m / perUnit()), 1));
     const y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
@@ -129,9 +132,12 @@
         el("path", { class: "bar", d: `M${x},${base}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${base}Z` }, svg);
       }
       if (i % labelEvery === 0) el("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }, svg).textContent = dfmt(w.start);
-      const hit = el("rect", { class: "hit", x: P.l + i * slot, y: P.t, width: slot, height: H - P.t - P.b }, svg);
+      // strength sessions: one dot each along the top, so they never hide the distance bars
+      const nd = w.st.length, rr = Math.min(3.5, Math.max(1.5, bw / (nd * 2.6 || 1)));
+      w.st.forEach((_, j) => el("circle", { class: "st-mark", cx: x + bw / 2 + (j - (nd - 1) / 2) * rr * 2.6, cy: 9, r: rr }, svg));
+      const hit = el("rect", { class: "hit", x: P.l + i * slot, y: 0, width: slot, height: H - P.b }, svg);
       hit.addEventListener("mousemove", (ev) => showTip(
-        `<b>Week of ${dfmt(w.start, { day: "numeric", month: "short", year: "numeric" })}</b>${v.toFixed(1)} ${state.unit} · ${w.n} run${w.n === 1 ? "" : "s"}<br><span class="muted">${fmtDur(w.s)} moving</span>`, ev));
+        `<b>Week of ${dfmt(w.start, { day: "numeric", month: "short", year: "numeric" })}</b>${v.toFixed(1)} ${state.unit} · ${w.n} run${w.n === 1 ? "" : "s"}<br><span class="muted">${fmtDur(w.s)} moving</span>${nd ? `<br>${plural(nd, "strength session")} · ${mins(w.st.reduce((t, x) => t + x.duration_s, 0))}` : ""}`, ev));
       hit.addEventListener("mouseleave", hideTip);
     });
   }
@@ -282,6 +288,7 @@
 
     // this week's days; a day counts as done if Garmin says so or you ran that day
     const ranOn = state.ranOn = new Set(all.map((r) => dayKey(r.date)));
+    const gymOn = new Set(allSessions().map((x) => dayKey(x.date)));
     renderWeekTotal(plan, all, today, ranOn);
     $("#plan-week").innerHTML = (plan.workouts || []).map((w, i) => {
       const isToday = w.date === today, past = w.date < today;
@@ -293,6 +300,7 @@
       else if (past && !w.rest) tags.push('<span class="tag">Missed</span>');
       if (w.key) tags.push('<span class="tag">Key</span>');
       if (w.long) tags.push('<span class="tag">Long run</span>');
+      if (gymOn.has(w.date)) tags.push('<span class="tag st">Strength</span>');
       const date = d(w.date);
       const open = !w.rest ? ` role="button" tabindex="0" data-w="${i}" aria-label="Show details for ${escapeHtml(w.name)}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
       return `<div class="day${w.rest ? " rest" : ""}${isToday ? " today" : ""}${past ? " past" : ""}${done ? " done" : ""}${skipped ? " skipped" : ""}${open ? " clickable" : ""}"${open}>
@@ -320,6 +328,7 @@
     const planS = ahead.reduce((t, w) => t + (w.est_s || w.duration_s || 0), 0);
     const missed = ws.filter((w) => !w.rest && w.date < today && !ranOn.has(w.date) && !isSkipped(w)).length;
     const total = doneM + planM;
+    const gymWeek = allSessions().filter((x) => { const k = dayKey(x.date); return k >= first && k <= last; });
     // last Mon–Sun, for context
     const lastStart = new Date(first + "T00:00"); lastStart.setDate(lastStart.getDate() - 7);
     const prevM = all.filter((r) => r.date >= lastStart && dayKey(r.date) < first).reduce((t, r) => t + r.distance_m, 0);
@@ -352,6 +361,7 @@
         <span><i class="wt-plan"></i>≈${dist(planM)} ${state.unit} planned · ${n(ahead.length, "workout")}</span>
         ${skippedN ? `<span>${n(skippedN, "workout")} skipped</span>` : ""}
         ${missed ? `<span>${n(missed, "missed workout")}</span>` : ""}
+        ${gymWeek.length ? `<span><i class="st"></i>${n(gymWeek.length, "strength session")} · ${mins(gymWeek.reduce((t, x) => t + x.duration_s, 0))}</span>` : ""}
       </div>`;
   }
 
@@ -1061,6 +1071,9 @@
     const host = $("#heat"); host.innerHTML = "";
     const byDay = {};
     all.forEach((r) => { const k = dayKey(r.date); (byDay[k] ||= { m: 0, names: [] }).m += r.distance_m; byDay[k].names.push(r.label); });
+    const gymDay = {};
+    allSessions().forEach((x) => (gymDay[dayKey(x.date)] ||= []).push(x.label));
+    $(".st-key").hidden = !Object.keys(gymDay).length;
     const end = new Date(); end.setHours(0, 0, 0, 0);
     const start = mondayOf(new Date(end - 364 * 864e5));
     const cell = 13, g = 3, L = 28, T = 18;
@@ -1076,9 +1089,11 @@
         el("text", { x: L + w * (cell + g), y: 11 }, svg).textContent = d.toLocaleDateString(undefined, { month: "short" });
       }
       const lvl = v === 0 ? 0 : 1 + thresholds.filter((t) => v >= t).length;
-      const rect = el("rect", { x: L + w * (cell + g), y: T + dow * (cell + g), width: cell, height: cell, fill: `var(--seq-${lvl})` }, svg);
+      const gx = gymDay[k];
+      const rect = el("rect", { x: L + w * (cell + g), y: T + dow * (cell + g), width: cell, height: cell, fill: `var(--seq-${lvl})`, ...(gx ? { class: "st-day" } : {}) }, svg);
       const day = new Date(d);
-      rect.addEventListener("mousemove", (ev) => showTip(`<b>${dfmt(day, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</b>${v ? `${dist(v)} ${state.unit}<br><span class="muted">${byDay[k].names.join(", ")}</span>` : '<span class="muted">Rest day</span>'}`, ev));
+      const gymTxt = gx ? `<br><span class="st-txt">Strength: ${gx.join(", ")}</span>` : "";
+      rect.addEventListener("mousemove", (ev) => showTip(`<b>${dfmt(day, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</b>${v ? `${dist(v)} ${state.unit}<br><span class="muted">${byDay[k].names.join(", ")}</span>` : `<span class="muted">${gx ? "No run" : "Rest day"}</span>`}${gymTxt}`, ev));
       rect.addEventListener("mouseleave", hideTip);
     }
     host.scrollLeft = host.scrollWidth;
@@ -1108,10 +1123,314 @@
   }
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  // ---------- strength (Hevy + Garmin) ----------
+  const LB = 2.20462;
+  const wUnit = () => (state.unit === "km" ? "kg" : "lb");
+  const wt = (kg) => (state.unit === "km" ? kg : kg * LB);
+  const wtTxt = (kg, dp = 1) => `${+wt(kg).toFixed(dp)} ${wUnit()}`;
+  const volTxt = (kg) => `${Math.round(wt(kg)).toLocaleString()} ${wUnit()}`;
+  const e1rm = (s) => (s.kg > 0 && s.reps > 0 && s.reps <= 12 ? s.kg * (1 + s.reps / 30) : 0);   // Epley; high reps say little about a max
+  const working = (s) => s.type !== "warmup";
+  const isCardio = (e) => e.group === "Cardio";
+  const plural = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  const garminLink = (id, txt) => `<a href="https://connect.garmin.com/modern/activity/${encodeURIComponent(id)}" target="_blank" rel="noopener">${txt}</a>`;
+  const allSessions = () => (state.data?.strength?.sessions || []).filter((s) => s.start)
+    .map((s) => ({ ...s, date: parseDate(s.start), label: escapeHtml(s.title || "Strength") }));
+  const sessionKind = (s) => (s.hevy && s.garmin_id ? ["both", "Hevy + watch"] : s.hevy ? ["hevy", "Hevy only"]
+    : s.garmin_id ? ["watch", "Watch only"] : ["echo", "Hevy's copy in Garmin"]);
+
+  // Every exercise's history across all sessions: [{date, session, sets}], oldest first.
+  function exerciseHistory(sessions) {
+    const map = new Map();
+    for (const s of sessions) for (const e of s.exercises || []) {
+      if (isCardio(e)) continue;
+      const sets = (e.sets || []).filter(working);
+      if (!sets.length) continue;
+      const h = map.get(e.name) || { name: e.name, group: e.group, log: [] };
+      const best = Math.max(0, ...sets.map(e1rm));
+      const top = sets.reduce((a, b) => ((b.kg || 0) > (a.kg || 0) || ((b.kg || 0) === (a.kg || 0) && (b.reps || 0) > (a.reps || 0)) ? b : a), sets[0]);
+      h.log.push({ date: s.date, id: s.id, sets, best, top, reps: Math.max(0, ...sets.map((x) => x.reps || 0)), hold: Math.max(0, ...sets.map((x) => (x.reps ? 0 : x.s || 0))) });
+      map.set(e.name, h);
+    }
+    for (const h of map.values()) {
+      h.weighted = h.log.some((l) => l.top.kg > 0);
+      h.timed = !h.weighted && !h.log.some((l) => l.reps) && h.log.some((l) => l.hold);   // planks and other holds
+    }
+    return [...map.values()].sort((a, b) => b.log.length - a.log.length || a.name.localeCompare(b.name));
+  }
+
+  function renderStrengthKpis(cur, prev, weeks) {
+    const sum = (a, k) => a.reduce((t, s) => t + (s[k] || 0), 0);
+    const pct = (a, b) => {
+      if (!b) return prev.length ? "" : "no earlier data to compare";
+      const p = Math.round(((a - b) / b) * 100);
+      return `${p >= 0 ? "▲" : "▼"} ${Math.abs(p)}% vs previous`;
+    };
+    const hr = cur.filter((s) => s.avg_hr);
+    const avgHr = hr.length ? Math.round(hr.reduce((t, s) => t + s.avg_hr * s.duration_s, 0) / sum(hr, "duration_s")) : null;
+    const vol = sum(cur, "volume_kg");
+    const tiles = [
+      ["Sessions", cur.length, "", pct(cur.length, prev.length)],
+      ["Per week", weeks ? (cur.length / weeks).toFixed(1) : "–", "", `over ${plural(weeks, "week")}`],
+      ["Time", hours(sum(cur, "duration_s")), "h", pct(sum(cur, "duration_s"), sum(prev, "duration_s"))],
+      ["Volume", (wt(vol) / 1000).toFixed(1), state.unit === "km" ? "t" : "k lb", pct(vol, sum(prev, "volume_kg"))],
+      ["Working sets", sum(cur, "sets"), "", pct(sum(cur, "sets"), sum(prev, "sets"))],
+      ["Avg heart rate", avgHr ?? "–", avgHr ? "bpm" : "", hr.length ? `${hr.length} of ${cur.length} with the watch` : "no watch sessions in range"],
+    ];
+    $("#s-kpis").innerHTML = tiles.map(([l, v, u, d]) =>
+      `<div class="kpi"><div class="label">${l}</div><div class="value">${v}<small>${u}</small></div><div class="delta">${d || "&nbsp;"}</div></div>`).join("");
+  }
+
+  // Minutes in the gym per week, split into sessions with heart rate (watch) and Hevy-only ones.
+  function renderStrengthWeekly(cur) {
+    const host = $("#s-weekly"); host.innerHTML = "";
+    const weeks = new Map();
+    // start at your first session if that's later than the range, so a year view isn't mostly empty
+    const from = cur.length ? new Date(Math.max(rangeStart(), mondayOf(cur[0].date) - 7 * 864e5)) : rangeStart();
+    for (let d = mondayOf(from); d <= new Date(); d.setDate(d.getDate() + 7)) weeks.set(dayKey(d), { start: new Date(d), hr: 0, plain: 0, n: 0, vol: 0, sets: 0, names: [] });
+    for (const s of cur) {
+      const w = weeks.get(dayKey(mondayOf(s.date))); if (!w) continue;
+      w[s.garmin_id ? "hr" : "plain"] += s.duration_s / 60; w.n++; w.vol += s.volume_kg || 0; w.sets += s.sets || 0; w.names.push(s.label);
+    }
+    const data = [...weeks.values()];
+    const active = data.filter((w) => w.n).length;
+    $("#s-weekly-hint").textContent = cur.length ? `${plural(cur.length, "session")} in ${plural(active, "week")} · avg ${Math.round(cur.reduce((t, x) => t + x.duration_s, 0) / 60 / weeksIn(cur))} min/week since your first` : "";
+    if (!cur.length) { host.innerHTML = `<div class="empty">No strength sessions in this range.</div>`; return; }
+    const W = host.clientWidth || 900, H = 200, P = { l: 36, r: 8, t: 10, b: 24 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Strength minutes per week" }, host);
+    const peak = Math.max(...data.map((w) => w.hr + w.plain), 1);
+    const step = [15, 30, 60, 90, 120].find((m) => peak / m <= 4) || 180, max = Math.ceil(peak / step) * step;   // minutes, on whole steps
+    const y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
+    for (let v = 0; v <= max; v += step) {
+      el("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gridline" }, svg);
+      el("text", { x: P.l - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = v >= 60 && v % 60 === 0 ? `${v / 60}h` : `${v}m`;
+    }
+    const slot = (W - P.l - P.r) / data.length, gap = Math.max(2, slot * 0.22), bw = slot - gap;
+    const labelEvery = Math.ceil(data.length / Math.floor((W - P.l) / 60));
+    data.forEach((w, i) => {
+      const x = P.l + i * slot + gap / 2, base = y(0), mid = y(w.hr), top = y(w.hr + w.plain);
+      if (w.hr) el("rect", { class: "st-bar", x, y: mid, width: bw, height: base - mid }, svg);
+      if (w.plain) el("rect", { class: "st-bar plain", x, y: top, width: bw, height: mid - top - (w.hr ? 1 : 0) }, svg);
+      if (i % labelEvery === 0) el("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }, svg).textContent = dfmt(w.start);
+      const hit = el("rect", { class: "hit", x: P.l + i * slot, y: P.t, width: slot, height: H - P.t - P.b }, svg);
+      hit.addEventListener("mousemove", (ev) => showTip(`<b>Week of ${dfmt(w.start, { day: "numeric", month: "short", year: "numeric" })}</b>${w.n
+        ? `${plural(w.n, "session")} · ${Math.round(w.hr + w.plain)} min<br>${w.sets} sets · ${volTxt(w.vol)}<br><span class="muted">${w.names.join(", ")}</span>` : '<span class="muted">No strength sessions</span>'}`, ev));
+      hit.addEventListener("mouseleave", hideTip);
+    });
+  }
+
+  // One exercise over time: estimated 1-rep max and heaviest set (or best reps for bodyweight moves).
+  function renderProgress(hist) {
+    const sel = $("#s-ex"), host = $("#s-prog"); host.innerHTML = "";
+    if (!hist.length) { sel.hidden = true; $("#s-prog-legend").innerHTML = ""; host.innerHTML = `<div class="empty">Import your Hevy workouts to chart your lifts.</div>`; return; }
+    sel.hidden = false;
+    if (!hist.some((h) => h.name === state.exercise)) state.exercise = (hist.find((h) => h.weighted && h.log.length > 1) || hist[0]).name;
+    sel.innerHTML = hist.map((h) => `<option value="${escapeHtml(h.name)}"${h.name === state.exercise ? " selected" : ""}>${escapeHtml(h.name)} (${h.log.length})</option>`).join("");
+    const h = hist.find((x) => x.name === state.exercise);
+    const weighted = h.weighted;
+    const lines = weighted
+      ? [["e1", "Estimated 1-rep max", (l) => (l.best ? wt(l.best) : null)], ["top", "Heaviest set", (l) => wt(l.top.kg || 0)]]
+      : h.timed ? [["e1", "Longest hold", (l) => l.hold]] : [["e1", "Most reps in a set", (l) => l.reps]];
+    $("#s-prog-legend").innerHTML = lines.map(([k, name]) => `<span><i class="line ${k === "e1" ? "st" : "s1"}"></i>${name}</span>`).join("")
+      + `<span class="muted">${weighted ? wUnit() : h.timed ? "seconds" : "reps"} · all time</span>`;
+    const W = host.clientWidth || 440, H = 220, P = { l: 40, r: 12, t: 12, b: 24 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${h.name} progress` }, host);
+    const vals = h.log.flatMap((l) => lines.map(([, , f]) => f(l))).filter((v) => v != null && v > 0);
+    const hi = niceMax(Math.max(...vals, 1)), lo0 = Math.min(...vals, hi);
+    const lo = Math.max(0, Math.floor((lo0 - (hi - lo0) * 0.25) / (hi / 10)) * (hi / 10));
+    const t0 = h.log[0].date.getTime(), t1 = Math.max(h.log.at(-1).date.getTime(), t0 + 864e5 * 7);
+    const x = (d) => (h.log.length === 1 ? (P.l + W - P.r) / 2 : P.l + (W - P.l - P.r) * ((d.getTime() - t0) / (t1 - t0)));
+    const y = (v) => P.t + (H - P.t - P.b) * (1 - (v - lo) / (hi - lo || 1));
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + ((hi - lo) / 4) * i;
+      el("line", { x1: P.l, x2: W - P.r, y1: y(v), y2: y(v), class: "gridline" }, svg);
+      el("text", { x: P.l - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = +v.toFixed(v < 10 ? 1 : 0);
+    }
+    const ticks = Math.min(h.log.length, Math.max(2, Math.floor((W - P.l) / 80)));
+    for (let i = 0; i < ticks; i++) {
+      const d = new Date(t0 + ((t1 - t0) * i) / Math.max(1, ticks - 1));
+      el("text", { x: x(d), y: H - 6, "text-anchor": i === 0 ? "start" : i === ticks - 1 ? "end" : "middle" }, svg).textContent = dfmt(d);
+    }
+    lines.slice().reverse().forEach(([k, , f]) => {
+      const pts = h.log.map((l) => [l, f(l)]).filter(([, v]) => v > 0);
+      if (pts.length > 1) el("path", { class: `st-line ${k}`, d: pts.map(([l, v], i) => `${i ? "L" : "M"}${x(l.date).toFixed(1)},${y(v).toFixed(1)}`).join("") }, svg);
+      pts.forEach(([l, v]) => el("circle", { class: `st-dot ${k}`, cx: x(l.date), cy: y(v), r: 3.5 }, svg));
+    });
+    h.log.forEach((l, i) => {
+      const prevX = i ? x(h.log[i - 1].date) : P.l, nextX = i < h.log.length - 1 ? x(h.log[i + 1].date) : W - P.r, cx = x(l.date);
+      const hit = el("rect", { class: "hit", x: (prevX + cx) / 2, y: P.t, width: Math.max(4, (nextX - prevX) / 2), height: H - P.t - P.b }, svg);
+      const setsTxt = l.sets.map((s) => (s.kg ? `${+wt(s.kg).toFixed(1)}×${s.reps ?? "–"}` : s.reps ? `${s.reps} reps` : s.s ? fmtDur(s.s) : "–")).join(", ");
+      hit.addEventListener("mousemove", (ev) => showTip(`<b>${dfmt(l.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</b>${weighted && l.best ? `≈${wtTxt(l.best)} 1-rep max<br>` : ""}<span class="muted">${setsTxt}${weighted ? ` ${wUnit()}` : ""}</span>`, ev));
+      hit.addEventListener("mouseleave", hideTip);
+      hit.addEventListener("click", () => openSession(l.id));
+    });
+  }
+
+  function renderGroups(cur) {
+    const sets = {}; let cardio = 0;
+    for (const s of cur) for (const e of s.exercises || []) {
+      if (isCardio(e)) { cardio += (e.sets || []).reduce((t, x) => t + (x.s || 0), 0); continue; }
+      sets[e.group] = (sets[e.group] || 0) + (e.sets || []).filter(working).length;
+    }
+    const rows = Object.entries(sets).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    const hevyN = cur.filter((s) => s.hevy).length;
+    $("#s-groups").innerHTML = rows.length ? `<div class="groups">${rows.map(([g, n]) => `
+      <div class="g-row"><span class="g-name">${escapeHtml(g)}</span><span class="g-bar"><i style="width:${(n / max) * 100}%"></i></span>
+        <span class="g-n">${n}<small>${hevyN ? ` · ${(n / Math.max(1, cur.length ? weeksIn(cur) : 1)).toFixed(1)}/wk` : ""}</small></span></div>`).join("")}</div>
+      ${cardio ? `<p class="foot">Plus ${mins(cardio)} of gym cardio (elliptical, bike and the like).</p>` : ""}
+      <p class="foot">Groups come from each exercise's name, so a compound lift counts once, for its main muscle.</p>`
+      : `<div class="empty">${cur.length ? "None of the sessions in range have Hevy sets." : "No strength sessions in this range."}</div>`;
+  }
+  // weeks from the first session in range to now, at least 1
+  const weeksIn = (cur) => Math.max(1, Math.ceil((tomorrow() - mondayOf(cur[0].date)) / (7 * 864e5)));
+
+  function renderPrs(hist) {
+    $("#s-prs").innerHTML = hist.length ? `<tr><th>Exercise</th><th>Best set</th><th>Est. 1-rep max</th><th>When</th><th class="n">Sessions</th></tr>` + hist.map((h) => {
+      const withBest = h.log.filter((l) => l.best);
+      const pr = h.weighted && withBest.length ? withBest.reduce((a, b) => (b.best > a.best ? b : a)) : null;
+      const rep = !h.weighted ? h.log.reduce((a, b) => (h.timed ? b.hold > a.hold : b.reps > a.reps) ? b : a) : null;
+      const heavy = h.weighted ? h.log.reduce((a, b) => ((b.top.kg || 0) > (a.top.kg || 0) ? b : a)) : null;
+      const when = pr || rep || heavy;
+      const best = h.weighted ? `${wtTxt(heavy.top.kg)} × ${heavy.top.reps ?? "–"}` : h.timed ? `${fmtDur(rep.hold)} hold` : `${rep.reps} reps`;
+      return `<tr data-ex="${escapeHtml(h.name)}" tabindex="0" class="clickable${h.name === state.exercise ? " on" : ""}">
+        <td>${escapeHtml(h.name)} <span class="pill">${escapeHtml(h.group)}</span></td><td class="n">${best}</td>
+        <td class="n">${pr ? `≈${wtTxt(pr.best)}` : "–"}</td><td class="w">${dfmt(when.date, { day: "numeric", month: "short", year: "numeric" })}</td>
+        <td class="n">${h.log.length}</td></tr>`;
+    }).join("") : `<tr><td class="empty">No lifts yet: upload your Hevy export below.</td></tr>`;
+  }
+
+  function renderSessionsTable(cur) {
+    const rows = cur.slice().reverse();
+    $("#s-table-hint").textContent = rows.length ? `${plural(rows.length, "session")} in range, newest first · click one for sets and heart rate` : "";
+    $("#s-table tbody").innerHTML = rows.map((s) => {
+      const [k, kTxt] = sessionKind(s);
+      return `<tr data-sid="${escapeHtml(s.id)}" tabindex="0" class="clickable">
+        <td>${dfmt(s.date, { weekday: "short", day: "numeric", month: "short" })}</td>
+        <td class="name">${s.label} <span class="pills inline"><span class="pill k-${k}">${kTxt}</span></span>
+          ${s.exercises?.length ? `<small>${escapeHtml([...new Set(s.exercises.map((e) => e.group))].filter((g) => g !== "Cardio").join(" · "))}</small>` : ""}</td>
+        <td class="n">${mins(s.duration_s)}</td>
+        <td class="n">${s.exercises?.length || "–"}</td>
+        <td class="n">${s.sets || "–"}</td>
+        <td class="n">${s.volume_kg ? volTxt(s.volume_kg) : "–"}</td>
+        <td class="n">${s.avg_hr ? Math.round(s.avg_hr) + " bpm" : "–"}</td></tr>`;
+    }).join("") || `<tr><td colspan="7" class="empty">No strength sessions in this range.</td></tr>`;
+  }
+
+  function renderImportCard() {
+    const h = state.data?.strength?.hevy || {}, demo = state.data?.source === "demo";
+    const ss = allSessions();
+    $("#s-import-hint").textContent = h.imported_at
+      ? `${plural(h.workouts, "workout")} from ${h.file || "your export"}, imported ${dfmt(parseDate(h.imported_at), { day: "numeric", month: "short", year: "numeric" })} · ${h.matched} matched to a watch activity`
+      : "not imported yet";
+    const last = h.imported_at && ss.filter((s) => s.hevy).at(-1);
+    const unmatched = ss.filter((s) => !s.hevy && s.date > (last?.date || 0)).length;
+    $("#s-import").classList.toggle("nudge", !!unmatched);
+    $("#s-import-hint").textContent += unmatched ? ` · ${plural(unmatched, "Garmin session")} with no Hevy sets yet` : "";
+    $(".s-upload").hidden = demo;
+  }
+
+  function renderStrength() {
+    const all = allSessions();
+    const start = rangeStart(), end = tomorrow();
+    const cur = all.filter((s) => s.date >= start && s.date < end);
+    const prevStart = new Date(start); prevStart.setDate(prevStart.getDate() - Math.round((end - start) / 864e5));
+    const prev = all.length && all[0].date <= new Date(prevStart.getTime() + 7 * 864e5) ? all.filter((s) => s.date >= prevStart && s.date < start) : [];
+    const weeks = cur.length ? weeksIn(cur) : 0;
+    const hist = exerciseHistory(all);
+    renderStrengthKpis(cur, prev, weeks); renderStrengthWeekly(cur); renderProgress(hist); renderGroups(cur); renderPrs(hist);
+    renderSessionsTable(cur); renderImportCard();
+  }
+
+  function openSession(id) {
+    const all = allSessions(), s = all.find((x) => String(x.id) === String(id));
+    if (!s) return;
+    const [k, kTxt] = sessionKind(s);
+    // all-time best estimated 1-rep max per exercise before this session, to flag new records
+    const before = {};
+    for (const o of all) if (o.date < s.date) for (const e of o.exercises || []) for (const x of e.sets || []) if (working(x)) before[e.name] = Math.max(before[e.name] || 0, e1rm(x));
+    const stat = (n, v) => (v ? `<div><span>${n}</span><b>${v}</b></div>` : "");
+    const te = [s.te_aerobic && `Aerobic ${s.te_aerobic.toFixed(1)}`, s.te_anaerobic && `Anaerobic ${s.te_anaerobic.toFixed(1)}`].filter(Boolean).join(" · ");
+    const zones = s.zones_s?.some(Boolean) ? (() => {
+      const tot = s.zones_s.reduce((a, b) => a + b, 0);
+      return `<h4 class="r-h4">Heart rate zones</h4><div class="zones" role="img" aria-label="Time in heart rate zones">${s.zones_s.map((v, i) => v ? `<i class="z${i + 1}" style="flex:${v}" title="Zone ${i + 1}: ${mins(v)}"></i>` : "").join("")}</div>
+        <div class="z-legend">${s.zones_s.map((v, i) => `<span><i class="z${i + 1}"></i>Z${i + 1} ${v ? mins(v) : "–"}</span>`).join("")}</div>`;
+    })() : "";
+    const exHtml = (s.exercises || []).map((e) => {
+      const ws = e.sets.filter(working), best = Math.max(0, ...ws.map(e1rm));
+      const pr = best && before[e.name] != null && best > before[e.name] + 0.01;
+      const first = best && before[e.name] == null;
+      const supTag = e.superset != null ? `<span class="pill">Superset ${String.fromCharCode(65 + (+e.superset % 26))}</span>` : "";
+      let shown = false;            // the estimated max goes on the set it came from
+      const rows = e.sets.map((x, i) => {
+        const what = isCardio(e) ? [x.km && `${state.unit === "km" ? x.km.toFixed(2) + " km" : (x.km / 1.609344).toFixed(2) + " mi"}`, x.s && fmtDur(x.s)].filter(Boolean).join(" · ")
+          : x.kg ? `${+wt(x.kg).toFixed(1)} ${wUnit()} × ${x.reps ?? "–"}` : x.reps ? `${x.reps} reps` : x.s ? fmtDur(x.s) : "–";
+        return `<li class="${working(x) ? "" : "wu"}"><span class="sn">${working(x) ? i + 1 : "W"}</span><span>${what}</span>${best && e1rm(x) === best && !shown && (shown = true) ? `<small>≈${wtTxt(best)} 1-rep max</small>` : ""}${x.rpe ? `<small>RPE ${x.rpe}</small>` : ""}</li>`;
+      }).join("");
+      return `<li class="ex"><div class="ex-h"><b>${escapeHtml(e.name)}</b><span class="pill">${escapeHtml(e.group)}</span>${supTag}
+          ${pr ? '<span class="pill t-race">New best</span>' : first ? '<span class="pill">First time</span>' : ""}</div>
+        ${e.notes ? `<p class="r-desc">${escapeHtml(e.notes)}</p>` : ""}<ol class="sets">${rows}</ol></li>`;
+    }).join("");
+    const prompts = [];
+    if (!s.hevy && s.garmin_id) prompts.push(`No Hevy workout matches this watch session. If you logged it in Hevy, export again and upload it on the Strength page to see the sets here.`);
+    else if (!s.hevy) prompts.push(`This is the copy Hevy posted to Garmin Connect: it has the time but no sets or heart rate. Upload a newer Hevy export on the Strength page to see the sets.`);
+    else if (!s.garmin_id) prompts.push(`No heart rate for this one: start a <b>Strength</b> activity on your watch alongside Hevy next time and it'll be matched automatically.`);
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><div class="hint">${dfmt(s.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${s.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
+        <h3 id="wkt-title">${s.label}</h3><div class="pills"><span class="pill k-${k}">${kTxt}</span></div></div>
+        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      ${s.description ? `<p class="r-desc">${escapeHtml(s.description)}</p>` : ""}
+      <div class="w-stats r-stats">
+        ${stat("Time", mins(s.duration_s))}${stat("Exercises", s.exercises?.length)}${stat("Sets", s.sets)}${stat("Volume", s.volume_kg && volTxt(s.volume_kg))}
+        ${stat("Avg HR", s.avg_hr && `${Math.round(s.avg_hr)} bpm`)}${stat("Max HR", s.max_hr && `${Math.round(s.max_hr)} bpm`)}
+        ${stat("Calories", s.calories && Math.round(s.calories))}${stat("Training effect", te)}
+      </div>
+      ${prompts.map((p) => `<div class="allout s-prompt">${p}</div>`).join("")}
+      ${zones}
+      ${exHtml ? `<h4 class="r-h4">Exercises</h4><ol class="exs">${exHtml}</ol>` : ""}
+      <p class="foot">${[s.hevy && "Sets from Hevy", s.garmin_id && `heart rate from your watch (${garminLink(s.garmin_id, "open in Garmin Connect ↗")})`,
+        s.hevy_garmin_id && `Hevy's own copy in Garmin is ${garminLink(s.hevy_garmin_id, "here ↗")} (it has no heart rate)`].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase())}${
+        s.volume_kg ? ". Volume is weight × reps over working sets; dumbbell moves count one dumbbell, as Hevy logs them" : ""}.${
+        Object.keys(before).length || (s.exercises || []).some((e) => e.sets.some(e1rm)) ? " ≈ is an estimated 1-rep max (Epley, sets of 12 reps or fewer)." : ""}</p>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+  }
+
+  const sessionOpen = (e) => {
+    const tr = e.target.closest("tr[data-sid]"); if (!tr || e.target.closest("a")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = tr; openSession(tr.dataset.sid);
+  };
+  $("#s-table tbody").addEventListener("click", sessionOpen);
+  $("#s-table tbody").addEventListener("keydown", sessionOpen);
+  $("#s-ex").addEventListener("change", (e) => { state.exercise = e.target.value; renderStrength(); });
+  const prPick = (e) => {
+    const tr = e.target.closest("tr[data-ex]"); if (!tr) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.exercise = tr.dataset.ex; renderStrength();
+    $("#s-prog").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  $("#s-prs").addEventListener("click", prPick);
+  $("#s-prs").addEventListener("keydown", prPick);
+  $("#s-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const lbl = $(".s-upload"); lbl.classList.add("busy");
+    try {
+      const fd = new FormData(); fd.append("file", f);
+      const res = await fetch("/api/hevy/import", { method: "POST", body: fd });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || res.statusText);
+      await load("/api/runs");
+      alert(`Imported ${plural(body.workouts, "Hevy workout")}${body.from ? ` (${dfmt(parseDate(body.from), { day: "numeric", month: "short", year: "numeric" })} to ${dfmt(parseDate(body.to), { day: "numeric", month: "short", year: "numeric" })})` : ""}.${body.skipped ? ` Skipped ${body.skipped} row${body.skipped === 1 ? "" : "s"} it couldn't read.` : ""}`);
+    } catch (err) {
+      alert(`Couldn't import that file: ${err.message}`);
+    } finally { lbl.classList.remove("busy"); e.target.value = ""; }
+  });
+
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs" };
-  const RANGE_PAGES = new Set(["overview", "runs"]);
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", strength: "Strength" };
+  const RANGE_PAGES = new Set(["overview", "runs", "strength"]);
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : "overview"; };
   function showPage() {
     const page = currentPage();
@@ -1141,6 +1460,7 @@
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
     renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
+    if (currentPage() === "strength") renderStrength();
     if (currentPage() === "predictions") renderPredictions();
   }
 

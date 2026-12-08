@@ -29,6 +29,7 @@ import config
 import garmin_sync
 import predictions
 import run_notes
+import strength
 import strava_sync
 
 RACES_FILE = config.SETTINGS_DIR / "races.json"
@@ -155,6 +156,7 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
     payload["tag_labels"] = strava_sync.TAG_LABELS
     payload["shoes"] = run_notes.shoe_stats(payload["runs"])
     payload["new_runs"] = run_notes.pending_runs(payload["runs"])
+    payload["strength"] = strength.payload(payload.get("strength") if isinstance(payload.get("strength"), list) else [])
     payload["strava"] = info
     return payload
 
@@ -214,6 +216,21 @@ def run_reviewed(run_id: str):
     return jsonify({"ok": True})
 
 
+@app.post("/api/hevy/import")
+def hevy_import():
+    """Upload Hevy's workout export (workout_data.csv). Replaces the previous import."""
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "choose your Hevy workout_data.csv file"}), 400
+    raw = f.read(20 * 1024 * 1024 + 1)
+    if len(raw) > 20 * 1024 * 1024:
+        return jsonify({"error": "that file is too big for a Hevy export"}), 400
+    try:
+        return jsonify(strength.import_text(raw.decode("utf-8-sig"), f.filename or "upload"))
+    except (ValueError, UnicodeDecodeError) as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.post("/api/shoes")
 def add_shoe():
     body = request.get_json(silent=True) or {}
@@ -249,7 +266,7 @@ def set_all_out(run_id: str):
 @app.get("/api/runs")
 def runs():
     if app.config["DEMO"]:
-        return jsonify(garmin_sync.demo_data())
+        return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
     cached = garmin_sync.load_cache()
     if cached:
         return jsonify(_with_extras(cached))
@@ -370,7 +387,7 @@ def set_skip():
 @app.post("/api/sync")
 def sync():
     if app.config["DEMO"]:
-        return jsonify(garmin_sync.demo_data())
+        return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
     with _sync_lock:
         try:
             return jsonify(run_sync())

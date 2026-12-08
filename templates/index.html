@@ -23,6 +23,7 @@
     <a href="#/pbs" data-page="pbs">All-time PBs</a>
     <a href="#/predictions" data-page="predictions">Predictions</a>
     <a href="#/runs" data-page="runs">Runs</a>
+    <a href="#/strength" data-page="strength">Strength</a>
   </nav>
   <div class="controls">
     <div class="seg" role="group" aria-label="Date range" id="range">
@@ -65,6 +66,7 @@
 
     <article class="card wide">
       <div class="card-h"><h2>Weekly distance</h2><span class="hint" id="weekly-hint"></span></div>
+      <div class="legend" id="weekly-legend" hidden><span><i class="dot st"></i>Strength session (one dot each)</span></div>
       <div class="chart" id="weekly"></div>
     </article>
 
@@ -88,7 +90,7 @@
     <article class="card wide">
       <div class="card-h">
         <h2>Consistency</h2>
-        <div class="scale" aria-hidden="true"><span>Less</span><i class="s0"></i><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="s4"></i><span>More</span></div>
+        <div class="scale" aria-hidden="true"><span>Less</span><i class="s0"></i><i class="s1"></i><i class="s2"></i><i class="s3"></i><i class="s4"></i><span>More</span><span class="st-key"><i class="st-ring"></i>Strength</span></div>
       </div>
       <div class="heat" id="heat"></div>
     </article>
@@ -159,6 +161,43 @@
         </table>
       </div>
     </article>
+  </section>
+  <section class="page" data-page="strength" aria-label="Strength" hidden>
+    <section class="kpis" id="s-kpis"></section>
+    <div class="grid">
+      <article class="card wide">
+        <div class="card-h"><h2>Gym time per week</h2><span class="hint" id="s-weekly-hint"></span></div>
+        <div class="legend"><span><i class="sw hr"></i>With heart rate (watch)</span><span><i class="sw"></i>Hevy only</span></div>
+        <div class="chart" id="s-weekly"></div>
+      </article>
+      <article class="card">
+        <div class="card-h"><h2>Exercise progress</h2><select id="s-ex" aria-label="Exercise"></select></div>
+        <div class="legend" id="s-prog-legend"></div>
+        <div class="chart" id="s-prog"></div>
+      </article>
+      <article class="card">
+        <div class="card-h"><h2>Muscle groups</h2><span class="hint">working sets in range</span></div>
+        <div id="s-groups"></div>
+      </article>
+      <article class="card wide">
+        <div class="card-h"><h2>Personal records</h2><span class="hint">best set ever · estimated 1-rep max (Epley) · click an exercise to chart it</span></div>
+        <div class="table-wrap"><table class="mini" id="s-prs"></table></div>
+      </article>
+      <article class="card wide">
+        <div class="card-h"><h2>Sessions</h2><span class="hint" id="s-table-hint"></span></div>
+        <div class="table-wrap">
+          <table id="s-table">
+            <thead><tr><th>Date</th><th>Session</th><th class="n">Time</th><th class="n">Exercises</th><th class="n">Sets</th><th class="n">Volume</th><th class="n">Avg HR</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="card wide" id="s-import">
+        <div class="card-h"><h2>Hevy</h2><span class="hint" id="s-import-hint"></span></div>
+        <p class="s-how">Hevy has no free API, so bring your sets in with its export: in the Hevy app go to <b>Profile → Settings → Export &amp; Import Data → Export Data → Export Workouts</b>, then upload <code>workout_data.csv</code> here. Each upload replaces the last (Hevy exports your whole history). Start a <b>Strength</b> activity on your watch alongside Hevy and each session gets your heart rate too.</p>
+        <label class="sync s-upload"><input type="file" id="s-file" accept=".csv,text/csv" class="vh">Upload Hevy export</label>
+      </article>
+    </div>
   </section>
 </main>
 <div class="tip" id="tip" role="tooltip" hidden></div>
