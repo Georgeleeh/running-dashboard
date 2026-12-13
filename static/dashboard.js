@@ -726,22 +726,32 @@
       () => { state.hereOff = true; done(null); },
       { timeout: 10e3, maximumAge: 5 * 60e3, enableHighAccuracy: false }));
   }
+  // asks for route ideas; while the server is still fetching OpenStreetMap's streets ("pending", which can take a couple
+  // of minutes), asks again every few seconds, telling onWait so the page can say so
+  async function askIdeas(body, onWait) {
+    for (let tries = 0; ; tries++) {
+      const r = await fetch("/api/routes/suggest", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+      if (!r.ok) throw new Error();
+      const b = await r.json();
+      if (!b.pending) return b;
+      if (tries >= 12) return { routes: [], error: "OpenStreetMap is busy, so there are no streets for route ideas here yet. Try again in a few minutes." };
+      onWait?.();
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
+  const OSM_WAIT = "Fetching footpaths and streets near you from OpenStreetMap (you haven't run here). This can take a minute or two…";
   // route ideas of about m metres from near where you are (the server picks the starts: see app.py)
-  async function fetchIdeas(m, seed = 0) {
+  async function fetchIdeas(m, seed = 0, onWait) {
     const at = await whereAmI();
-    const r = await fetch("/api/routes/suggest", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ m, seed, at }) });
-    if (!r.ok) throw new Error();
-    return r.json();
+    return askIdeas({ m, seed, at }, onWait);
   }
   // where you haven't run enough for three ideas, more from OpenStreetMap's streets, from the same starts. Slower (the
   // streets may take a minute to fetch), so asked for after the first ideas are showing; res gains them, or an error
   async function topUpIdeas(res, m) {
     try {
-      const r = await fetch("/api/routes/suggest", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ m, top_up: { starts: res.starts, n: 3 - res.routes.length,
-          avoid: res.routes.map((x) => x.pts.filter((_, i) => i % Math.ceil(x.pts.length / 300) === 0)) } }) });
-      const b = r.ok ? await r.json() : {};
+      const b = await askIdeas({ m, top_up: { starts: res.starts, n: 3 - res.routes.length,
+        avoid: res.routes.map((x) => x.pts.filter((_, i) => i % Math.ceil(x.pts.length / 300) === 0)) } });
       res.routes.push(...(b.routes || []));
       res.topped_up = !!b.routes?.length;
     } catch {}
@@ -771,7 +781,7 @@
   async function workoutIdeas(w) {
     const box = $("#w-ideas"); if (!box) return;
     let res;
-    try { res = await fetchIdeas(Math.round(w.est_m / 100) * 100); }
+    try { res = await fetchIdeas(Math.round(w.est_m / 100) * 100, 0, () => { if (box.isConnected) box.querySelector(".hint").textContent = OSM_WAIT; }); }
     catch { if (box.isConnected) box.querySelector(".hint").textContent = "Route ideas need a connection to the server."; return; }
     if (!box.isConnected) return;
     const ideas = res.routes || [];
@@ -885,8 +895,8 @@
     const m = Math.round(state.ideaDist * (state.ideaUnit === "mi" ? 1609.344 : 1000)), seed = state.ideaSeed || 0;
     const key = `${m}:${seed}`;
     if (state.ideasKey === key) return;
-    state.ideasKey = key; state.ideas = null; state.ideaSel = 0; state.ideasErr = false;
-    fetchIdeas(m, seed)
+    state.ideasKey = key; state.ideas = null; state.ideaSel = 0; state.ideasErr = false; state.ideasWaiting = false;
+    fetchIdeas(m, seed, () => { if (state.ideasKey === key && !state.ideasWaiting) { state.ideasWaiting = true; render(); } })
       .then((b) => {
         if (state.ideasKey !== key) return;
         state.ideas = b; render();
@@ -906,7 +916,7 @@
     const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
     const ideas = state.ideas?.routes || [];
     $("#ideas-hint").textContent = state.ideasErr ? "Route ideas need a connection to the server"
-      : !state.ideas ? "Planning routes… (somewhere new, fetching the streets can take up to a minute)"
+      : !state.ideas ? (state.ideasWaiting ? OSM_WAIT : "Planning routes…")
       : ideas.length ? `${ideas.length === 1 ? "A route" : `${ideas.length} different routes`} of about ${isHalf(state.ideaDist) ? "a half marathon" : `${state.ideaDist} ${state.unit}`} · ${ideasFrom(state.ideas)}`
       : state.ideas.error || "No routes of that distance near you yet. Try a shorter one.";
     $("#ideas").innerHTML = ideas.map((x, i) => ideaCard(x, i, state.ideaSel, byTrack)).join("");

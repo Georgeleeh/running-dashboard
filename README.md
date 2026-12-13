@@ -405,8 +405,10 @@ location** asks again after you've moved). Your runs' starts are grouped into pl
 - Elsewhere you've run plenty (3 km or more of your paths within 1.5 km), they start from where you are, on your roads.
 - Somewhere you haven't run, they start from where you are, on footpaths and streets from OpenStreetMap (`osm.py`),
   preferring footpaths, parks and quiet streets to busy roads. The streets are fetched from OpenStreetMap's public
-  Overpass service: only your position rounded to ~100 m and a radius are sent. This can take up to a minute the first
-  time for an area (it's then kept for 6 hours), and fails now and then when the service is busy.
+  Overpass service: only a box around your position rounded to ~100 m is sent. This often takes a minute or two the
+  first time for an area (it's then kept for 6 hours, and a bigger area also answers for shorter runs there), longer
+  than a proxy in front of the dashboard will usually wait, so the server fetches in the background and the page asks
+  again every few seconds, saying it's fetching. It still fails now and then when the service is busy; try again later.
 - Where you've run a little but not enough for three ideas, yours show straight away and OpenStreetMap fills in the rest.
 - If your browser won't say where you are, ideas start where you usually start (the place most of your runs begin).
 

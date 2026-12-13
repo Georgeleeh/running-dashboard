@@ -237,12 +237,14 @@ def suggest_routes():
         if where == "osm" and got:
             break
         if use is None:
-            try:
-                use = osm.network(at, min(0.4 * target, 6_000) + 300)   # far enough for an out-and-back's turn
+            try:   # far enough for an out-and-back's turn; the proxy gives up at a minute, so wait at most 30 s
+                use = osm.network(at, min(0.4 * target, 6_000) + 300, wait_s=30)
             except (OSError, ValueError) as e:
                 app.logger.warning("OpenStreetMap: %s", e)
                 osm_err = "Couldn't get the streets near you from OpenStreetMap."
                 continue
+            if use is None:   # still fetching: the page asks again in a few seconds
+                return jsonify({"pending": True, "routes": []})
             if not use["segments"]:
                 continue
         res = planner.suggest(use, start_at, target, seed=seed, n=want - len(got) + (2 if top else 0))
