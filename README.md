@@ -421,7 +421,11 @@ is on roads you run often, and whether you've run it before (runs sharing at lea
 on the map; **Show other ideas** gives three more that avoid the roads of those you've seen.
 
 The same ideas appear when you open a workout on the **Workout Schedule** that's still to do: three routes of about
-the workout's estimated distance (rounded to 100 m), with a map of the one you pick.
+the workout's estimated distance (rounded to 100 m), with a map of the one you pick. The route on that map is coloured
+by the workout's steps: effort in blue, warm-up and cool-down in light blue, recovery in grey, with each step's
+estimated distance stretched to fit the route, so you can see roughly where each rep falls. Each direction is drawn on
+its own side of the road, so on an out-and-back the way back doesn't hide the way out. A run with one kind of step all
+the way (an easy run) keeps a plain line.
 
 Your paths and ideas on them are worked out on the server from your saved routes. Your location goes only to your
 own server, and on to OpenStreetMap (rounded) only when you're somewhere you haven't run enough.

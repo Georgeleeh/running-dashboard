@@ -490,7 +490,8 @@
       ${steps.length ? `<p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>` : ""}
       ${wantIdeas ? `<section class="w-ideas" id="w-ideas"><h4>Route ideas for ≈${dist(Math.round(w.est_m / 100) * 100)} ${state.unit}</h4>
         <p class="hint">Planning routes…</p><div class="ideas"></div>
-        <div class="map" role="img" aria-label="Map of the chosen route" hidden></div></section>` : ""}`;
+        <div class="map" role="img" aria-label="Map of the chosen route, coloured by workout step" hidden></div>
+        <div class="step-key" hidden></div></section>` : ""}`;
     if (wantIdeas) workoutIdeas(w);
     const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").focus();
@@ -778,11 +779,15 @@
     const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
     let sel = 0;
     box.querySelector(".hint").textContent = `${ideasFrom(res)} · pick one to see it on the map`;
-    const list = box.querySelector(".ideas"), host = box.querySelector(".map");
+    const list = box.querySelector(".ideas"), host = box.querySelector(".map"), stretches = workoutStretches(w);
+    const key = box.querySelector(".step-key");
+    if (stretches) key.innerHTML = [...new Set(stretches.map((s) => s.cls))]
+      .map((c) => `<span><i style="background:${stepColour(c)}"></i>${STEP_KEY[c]}</span>`).join("")
+      + `<span class="muted">steps stretched to fit the route; green dot is the start</span>`;
     const show = () => {
       list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
-      host.hidden = false;
-      drawIdeaMap(host, ideas[sel], ROUTE_COLOURS[sel]);
+      host.hidden = false; key.hidden = !stretches;
+      drawIdeaMap(host, ideas[sel], ROUTE_COLOURS[sel], stretches);
     };
     list.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) { sel = +b.dataset.i; show(); } };
     if (!state.paths && !state.pathsLoading) { state.pathsLoading = true; loadPaths(); }   // your paths, faint behind the route
@@ -794,16 +799,54 @@
       list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
     }
   }
-  // a small map of one route idea, over your paths in grey; re-used as you pick another
-  async function drawIdeaMap(host, x, colour) {
-    host._want = { x, colour };
+  // the colours of a workout's steps on a route: effort in the dashboard's blue, warm-up and cool-down a lighter blue,
+  // recovery grey, like the workout's profile above its steps
+  const stepColour = (cls) => cls === "easy" ? "#8cc0f5" : cls === "rec" ? "#b4bac2"
+    : getComputedStyle($(".viz-root") || document.body).getPropertyValue("--series-1").trim() || "#257de0";
+  const STEP_KEY = { easy: "Warm up / cool down", hard: "Effort", rec: "Recovery" };
+  function workoutStretches(w) {
+    const steps = flatten(w.steps || []).map((s) => ({ m: s.end === "distance" ? s.metres : s.est_m, cls: STEP_CLASS[s.kind] || "hard" }))
+      .filter((s) => s.m > 0);
+    return new Set(steps.map((s) => s.cls)).size > 1 ? steps : null;   // one kind of step all the way: nothing to show
+  }
+  // the route cut into lines coloured by the step you'd be on there, the steps stretched to fit the route's length
+  function stepLines(pts, stretches) {
+    const along = [0];
+    for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + kmBetween(pts[i - 1], pts[i]) * 1000);
+    const total = along.at(-1), scale = total / stretches.reduce((t, s) => t + s.m, 0);
+    const at = (m) => {                              // the point m metres along the route
+      let j = 0;
+      while (j < pts.length - 2 && along[j + 1] < m) j++;
+      const f = Math.min(1, Math.max(0, (m - along[j]) / Math.max(1e-9, along[j + 1] - along[j])));
+      return [pts[j][0] + (pts[j + 1][0] - pts[j][0]) * f, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * f];
+    };
+    const out = [];
+    let from = 0;
+    stretches.forEach((s, k) => {
+      const to = k === stretches.length - 1 ? total : Math.min(total, from + s.m * scale);
+      const line = [at(from), ...pts.filter((_, i) => along[i] > from && along[i] < to), at(to)];
+      out.push({ type: "Feature", properties: { c: stepColour(s.cls) },
+        geometry: { type: "LineString", coordinates: line.map(([a, b]) => [b, a]) } });
+      from = to;
+    });
+    return out;
+  }
+  // a small map of one route idea, over your paths in grey; re-used as you pick another. With stretches (a workout's
+  // steps), the line is coloured by step
+  async function drawIdeaMap(host, x, colour, stretches) {
+    host._want = { x, colour, stretches };
     const lats = x.pts.map((p) => p[0]), lons = x.pts.map((p) => p[1]);
     const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
     const apply = (map) => {
-      const { x, colour } = host._want;
-      map.getSource("idea").setData({ type: "Feature", geometry: { type: "LineString", coordinates: x.pts.map(([a, b]) => [b, a]) } });
+      const { x, colour, stretches } = host._want;
+      map.getSource("idea").setData(stretches ? { type: "FeatureCollection", features: stepLines(x.pts, stretches) }
+        : { type: "Feature", geometry: { type: "LineString", coordinates: x.pts.map(([a, b]) => [b, a]) } });
       map.getSource("idea-start").setData({ type: "Feature", geometry: { type: "Point", coordinates: [x.pts[0][1], x.pts[0][0]] } });
-      map.setPaintProperty("idea", "line-color", colour);
+      map.setPaintProperty("idea", "line-color", ["coalesce", ["get", "c"], colour]);
+      // coloured by step: each way drawn on its own side of the road, so the way back doesn't hide the way out
+      map.setPaintProperty("idea", "line-offset", stretches ? 2.6 : 0);
+      map.setPaintProperty("idea", "line-width", stretches ? 3.4 : 4);
+      map.setPaintProperty("idea-casing", "line-width", stretches ? 10.5 : 7.5);
       const ls = x.pts.map((p) => p[0]), os = x.pts.map((p) => p[1]);
       map.fitBounds([[Math.min(...os), Math.min(...ls)], [Math.max(...os), Math.max(...ls)]], { padding: 28, duration: 300 });
     };

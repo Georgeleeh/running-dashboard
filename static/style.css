@@ -607,6 +607,8 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .w-ideas .hint { margin: 0 0 10px; }
 .w-ideas .ideas { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 0; }
 .w-ideas .map { height: 300px; margin-top: 10px; }
+.step-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--text-secondary); align-items: center; }
+.step-key i { display: inline-block; width: 18px; height: 5px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
 /* ---------- your paths ---------- */
 .paths-map { position: relative; height: 440px; border-radius: 11px; overflow: hidden; background: var(--surface-2); }
 .paths-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--text-secondary); align-items: center; }
