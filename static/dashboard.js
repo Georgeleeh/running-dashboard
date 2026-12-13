@@ -466,6 +466,7 @@
     const today = dayKey(new Date());
     const done = /^COMPLETE/.test(w.status || "") || !!state.ranOn?.has(w.date);
     const canSkip = !done && w.date >= today;
+    const wantIdeas = !done && w.date >= today && w.est_m >= 1000 && !state.data?.demo;   // routes for runs still to do
     const list = steps.map((s) => s.kind !== "repeat" ? stepRow(s) : `
       <li class="repeat"><div class="r-h"><b>${s.label}</b><span class="est">${approx(s.est_m)}${s.est_s ? ` · ${mins(s.est_s)}` : ""}</span></div>
         <ol>${s.steps.map(stepRow).join("")}</ol>
@@ -486,7 +487,11 @@
       </div>` : ""}
       ${flat.length ? `<div class="profile" aria-hidden="true">${profile}</div>` : ""}
       ${list ? `<ol class="steps">${list}</ol>` : ""}
-      ${steps.length ? `<p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>` : ""}`;
+      ${steps.length ? `<p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>` : ""}
+      ${wantIdeas ? `<section class="w-ideas" id="w-ideas"><h4>Route ideas for ≈${dist(Math.round(w.est_m / 100) * 100)} ${state.unit}</h4>
+        <p class="hint">Planning routes…</p><div class="ideas"></div>
+        <div class="map" role="img" aria-label="Map of the chosen route" hidden></div></section>` : ""}`;
+    if (wantIdeas) workoutIdeas(w);
     const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").focus();
     $("#wkt-close").onclick = closeWorkout;
@@ -628,6 +633,223 @@
       <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${zoom}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
         ${skin.vector ? `<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` : ""}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>`);
     host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish chequered`);
+  }
+
+  // ---------- routes: ideas for a run of a given distance (planned on the server, planner.py) ----------
+  const ROUTE_COLOURS = ["#fc5200", "#3b8eea", "#1fa45a"];
+  const kmBetween = (a, b) => Math.hypot((b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180), b[0] - a[0]) * 111.32;
+  function headingOf(pts) {
+    const s = pts[0], f = pts.reduce((m, p) => (kmBetween(s, p) > kmBetween(s, m) ? p : m), s);
+    const deg = (Math.atan2((f[1] - s[1]) * Math.cos((s[0] * Math.PI) / 180), f[0] - s[0]) * 180) / Math.PI;
+    return ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round(((deg + 360) % 360) / 45) % 8];
+  }
+  function routeThumb(shape, w = 132, h = 88) {
+    const c = Math.cos((shape[0][0] * Math.PI) / 180), xs = shape.map((p) => p[1] * c), ys = shape.map((p) => -p[0]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const pad = 8, k = Math.min((w - 2 * pad) / Math.max(1e-9, x1 - x0), (h - 2 * pad) / Math.max(1e-9, y1 - y0));
+    const ox = (w - (x1 - x0) * k) / 2, oy = (h - (y1 - y0) * k) / 2;
+    const pts = xs.map((x, i) => [ox + (x - x0) * k, oy + (ys[i] - y0) * k]);
+    return `<svg class="r-thumb" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <polyline points="${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>
+      <circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="3.5"/></svg>`;
+  }
+  // ---------- your paths: the network of roads you run (built on the server, paths.py) ----------
+  async function renderPaths() {
+    const host = $("#paths-map"), net = state.paths;
+    if (!host || !net) return;
+    const segs = net.segments || [];
+    const km = segs.reduce((t, s) => t + s.length_m, 0), often = segs.filter((s) => s.runs >= 3);
+    $("#paths-hint").textContent = segs.length
+      ? `${dist(km)} ${state.unit} of paths from your runs · ${dist(often.reduce((t, s) => t + s.length_m, 0))} ${state.unit} you've run 3+ times`
+      : "";
+    $("#paths-legend").hidden = !segs.length;
+    if (!segs.length) { host.hidden = true; return; }
+    host.hidden = false;
+    const dark = darkUI();
+    if (host._net === net && host._dark === dark && host._map) {   // already drawn: just update the chosen idea
+      if (host._shown !== `${state.ideasKey}|${state.ideaSel}|${!!state.ideas}`) showIdea(true);
+      return;
+    }
+    host._map?.remove(); host._map = null; host._net = net; host._dark = dark;
+    try { await loadMapLibre(); } catch { host.textContent = "The map couldn't load."; return; }
+    const geo = { type: "FeatureCollection", features: segs.map((s) => ({ type: "Feature",
+      properties: { id: s.id, runs: s.runs, length: s.length_m, last: s.last },
+      geometry: { type: "LineString", coordinates: s.pts.map(([la, lo]) => [lo, la]) } })) };
+    // open on the paths you use most (5+ runs), not one-off trips elsewhere
+    const most = segs.filter((s) => s.runs >= 5);
+    const box = (most.length ? most : often.length ? often : segs).flatMap((s) => s.pts);
+    const lats = box.map((p) => p[0]), lons = box.map((p) => p[1]);
+    const map = host._map = new maplibregl.Map({ container: host, style: dark ? OFM("dark") : OFM("positron"),
+      bounds: [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], fitBoundsOptions: { padding: 30 },
+      attributionControl: false, cooperativeGestures: matchMedia("(pointer: coarse)").matches,
+      dragRotate: false, pitchWithRotate: false });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    map.on("load", () => {
+      tuneStyle(map, host, dark);
+      map.addSource("paths", { type: "geojson", data: geo });
+      const w = ["interpolate", ["linear"], ["get", "runs"], 1, 2, 3, 3, 10, 5.5];
+      map.addLayer({ id: "paths-casing", type: "line", source: "paths", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#111" : "#fff", "line-width": ["+", w, 2.5], "line-opacity": ["interpolate", ["linear"], ["get", "runs"], 1, 0.3, 3, 0.7, 10, 0.9] } });
+      map.addLayer({ id: "paths", type: "line", source: "paths", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#fc5200", "line-width": w, "line-opacity": ["interpolate", ["linear"], ["get", "runs"], 1, 0.35, 3, 0.7, 10, 1] } });
+      map.addLayer({ id: "paths-hit", type: "line", source: "paths", paint: { "line-width": 16, "line-opacity": 0 } });
+      map.addSource("idea", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addSource("idea-start", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({ id: "idea-casing", type: "line", source: "idea", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#111" : "#fff", "line-width": 8 } });
+      map.addLayer({ id: "idea", type: "line", source: "idea", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#fc5200", "line-width": 4.5 } });
+      map.addLayer({ id: "idea-start", type: "circle", source: "idea-start",
+        paint: { "circle-radius": 6, "circle-color": "#1fa45a", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+      map._ready = true;
+      showIdea(true);
+      map.on("mouseenter", "paths-hit", () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", "paths-hit", () => { map.getCanvas().style.cursor = ""; });
+      map.on("click", "paths-hit", (e) => {
+        const f = e.features[0].properties;
+        new maplibregl.Popup({ closeButton: false, className: "path-pop" }).setLngLat(e.lngLat)
+          .setHTML(`<b>${dist(f.length, 2)} ${state.unit}</b> · ${f.runs >= 10 ? "10+" : f.runs} run${f.runs == 1 ? "" : "s"}<br>last ${dfmt(new Date(f.last + "T00:00"), { day: "numeric", month: "short", year: "numeric" })}`)
+          .addTo(map);
+      });
+    });
+  }
+  const loadPaths = () => fetch("/api/paths").then((r) => r.json()).then((b) => { state.paths = b; render(); }).catch(() => {});
+
+  function ideaCard(x, i, sel, byTrack) {
+    const done = x.runs.map((k) => byTrack.get(k)).filter(Boolean).sort((a, b) => b.date - a.date);
+    return `<button type="button" class="idea${i === sel ? " on" : ""}" data-i="${i}" style="--c:${ROUTE_COLOURS[i]}">
+      ${routeThumb(x.pts, 96, 64)}
+      <div class="r-info"><b class="r-name">${dist(x.distance_m)} ${state.unit} ${x.kind}</b>
+        <span class="r-meta">heading ${headingOf(x.pts)} · ${Math.round(x.known * 100)}% on roads you run often</span>
+        <span class="r-meta">${done.length ? `you've run this ${done.length === 1 ? "once" : `${done.length} times`} · last ${dfmt(done[0].date, { day: "numeric", month: "short" })}`
+          : "a new mix of your roads"}</span></div></button>`;
+  }
+  // route ideas inside a workout's pop-up: three routes of about the workout's distance, and a map of the one picked
+  async function workoutIdeas(w) {
+    const box = $("#w-ideas"); if (!box) return;
+    let res;
+    try {
+      const r = await fetch(`/api/routes/suggest?m=${Math.round(w.est_m / 100) * 100}`);
+      if (!r.ok) throw new Error();
+      res = await r.json();
+    } catch { box.querySelector(".hint").textContent = "Route ideas need a connection to the server."; return; }
+    if (!box.isConnected) return;
+    const ideas = res.routes || [];
+    if (!ideas.length) { box.querySelector(".hint").textContent = "No routes of this distance on the roads you've run yet."; return; }
+    const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
+    let sel = 0;
+    box.querySelector(".hint").textContent = `From where you usually start, on roads you've run · pick one to see it on the map`;
+    const list = box.querySelector(".ideas"), host = box.querySelector(".map");
+    const show = () => {
+      list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
+      host.hidden = false;
+      drawIdeaMap(host, ideas[sel], ROUTE_COLOURS[sel]);
+    };
+    list.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) { sel = +b.dataset.i; show(); } };
+    if (!state.paths && !state.pathsLoading) { state.pathsLoading = true; loadPaths(); }   // your paths, faint behind the route
+    show();
+  }
+  // a small map of one route idea, over your paths in grey; re-used as you pick another
+  async function drawIdeaMap(host, x, colour) {
+    host._want = { x, colour };
+    const lats = x.pts.map((p) => p[0]), lons = x.pts.map((p) => p[1]);
+    const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
+    const apply = (map) => {
+      const { x, colour } = host._want;
+      map.getSource("idea").setData({ type: "Feature", geometry: { type: "LineString", coordinates: x.pts.map(([a, b]) => [b, a]) } });
+      map.getSource("idea-start").setData({ type: "Feature", geometry: { type: "Point", coordinates: [x.pts[0][1], x.pts[0][0]] } });
+      map.setPaintProperty("idea", "line-color", colour);
+      const ls = x.pts.map((p) => p[0]), os = x.pts.map((p) => p[1]);
+      map.fitBounds([[Math.min(...os), Math.min(...ls)], [Math.max(...os), Math.max(...ls)]], { padding: 28, duration: 300 });
+    };
+    if (host._map) { if (host._map._ready) apply(host._map); return; }
+    try { await loadMapLibre(); } catch { host.hidden = true; return; }
+    if (!host.isConnected || host._map) return;
+    const dark = darkUI();
+    const map = host._map = new maplibregl.Map({ container: host, style: dark ? OFM("dark") : OFM("positron"), bounds,
+      fitBoundsOptions: { padding: 28 }, attributionControl: { compact: true }, cooperativeGestures: matchMedia("(pointer: coarse)").matches,
+      dragRotate: false, pitchWithRotate: false, fadeDuration: 0 });
+    map.touchZoomRotate.disableRotation();
+    map.on("load", () => {
+      tuneStyle(map, host, dark);
+      host.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      const segs = state.paths?.segments || [];
+      map.addSource("paths", { type: "geojson", data: { type: "FeatureCollection", features: segs.map((s) => ({ type: "Feature",
+        properties: { runs: s.runs }, geometry: { type: "LineString", coordinates: s.pts.map(([a, b]) => [b, a]) } })) } });
+      map.addLayer({ id: "paths", type: "line", source: "paths", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#8a9099" : "#7d848c", "line-width": ["interpolate", ["linear"], ["get", "runs"], 1, 1.5, 10, 3.5], "line-opacity": 0.3 } });
+      map.addSource("idea", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addSource("idea-start", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({ id: "idea-casing", type: "line", source: "idea", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#111" : "#fff", "line-width": 7.5 } });
+      map.addLayer({ id: "idea", type: "line", source: "idea", layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#fc5200", "line-width": 4 } });
+      map.addLayer({ id: "idea-start", type: "circle", source: "idea-start",
+        paint: { "circle-radius": 6, "circle-color": "#1fa45a", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+      map._ready = true;
+      apply(map);
+    });
+  }
+  const ROUTE_CHIPS = { km: [5, 8, 10, 15, 21.1], mi: [3, 5, 6.2, 10, 13.1] };
+  const isHalf = (d) => d === 21.1 || d === 13.1;
+  function loadIdeas() {
+    const m = Math.round(state.ideaDist * (state.ideaUnit === "mi" ? 1609.344 : 1000)), seed = state.ideaSeed || 0;
+    const key = `${m}:${seed}`;
+    if (state.ideasKey === key) return;
+    state.ideasKey = key; state.ideas = null; state.ideaSel = 0; state.ideasErr = false;
+    fetch(`/api/routes/suggest?m=${m}&seed=${seed}`).then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((b) => { if (state.ideasKey === key) { state.ideas = b; render(); } })
+      .catch(() => { if (state.ideasKey === key) { state.ideasErr = true; state.ideasKey = null; render(); } });
+  }
+  function renderRoutes() {
+    if (!state.paths && !state.pathsLoading) { state.pathsLoading = true; loadPaths(); }
+    if (state.ideaUnit !== state.unit) {   // units changed: start again from a 10 km (6.2 mi) run
+      state.ideaUnit = state.unit; state.ideaDist = state.unit === "mi" ? 6.2 : 10; state.ideaSeed = 0;
+    }
+    loadIdeas();
+    $("#idea-dist").innerHTML = ROUTE_CHIPS[state.unit].map((d) =>
+      `<button type="button" data-d="${d}" class="${d === state.ideaDist ? "on" : ""}">${isHalf(d) ? "Half" : `${d} ${state.unit}`}</button>`).join("");
+    const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
+    const ideas = state.ideas?.routes || [];
+    $("#ideas-hint").textContent = state.ideasErr ? "Route ideas need a connection to the server"
+      : !state.ideas ? "Planning routes…"
+      : ideas.length ? `${ideas.length === 1 ? "A route" : `${ideas.length} different routes`} of about ${isHalf(state.ideaDist) ? "a half marathon" : `${state.ideaDist} ${state.unit}`} from where you usually start, on roads you've run`
+      : "No routes of that distance on the roads you've run yet. Try a shorter one.";
+    $("#ideas").innerHTML = ideas.map((x, i) => ideaCard(x, i, state.ideaSel, byTrack)).join("");
+    $("#ideas-more").hidden = !ideas.length || (!state.ideas.more && !state.ideaSeed);
+    $("#ideas-more").textContent = state.ideas?.more ? "Show other ideas" : "Back to the first ideas";
+    renderPaths();
+  }
+  $("#idea-dist").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-d]"); if (!b) return;
+    state.ideaDist = +b.dataset.d; state.ideaSeed = 0; render();
+  });
+  $("#ideas-more").addEventListener("click", () => { state.ideaSeed = state.ideas?.more ? (state.ideaSeed || 0) + 1 : 0; render(); });
+  $("#ideas").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-i]"); if (!b) return;
+    state.ideaSel = +b.dataset.i;
+    document.querySelectorAll("#ideas .idea").forEach((x) => x.classList.toggle("on", x === b));
+    showIdea(true);
+    if (matchMedia("(max-width: 900px)").matches) $("#paths-map").scrollIntoView({ behavior: "smooth", block: "center" });   // the map is below the cards here
+  });
+  // draw the chosen idea over your paths, which fade back while it's shown
+  function showIdea(fit) {
+    const host = $("#paths-map"), map = host?._map;
+    if (!map?._ready) return;
+    host._shown = `${state.ideasKey}|${state.ideaSel}|${!!state.ideas}`;
+    const x = state.ideas?.routes?.[state.ideaSel], c = ROUTE_COLOURS[state.ideaSel] || ROUTE_COLOURS[0];
+    const line = x ? [{ type: "Feature", geometry: { type: "LineString", coordinates: x.pts.map(([a, b]) => [b, a]) } }] : [];
+    const start = x ? [{ type: "Feature", geometry: { type: "Point", coordinates: [x.pts[0][1], x.pts[0][0]] } }] : [];
+    map.getSource("idea").setData({ type: "FeatureCollection", features: line });
+    map.getSource("idea-start").setData({ type: "FeatureCollection", features: start });
+    map.setPaintProperty("idea", "line-color", c);
+    map.setPaintProperty("paths", "line-color", x ? (darkUI() ? "#8a9099" : "#7d848c") : "#fc5200");
+    map.setPaintProperty("paths", "line-opacity", ["interpolate", ["linear"], ["get", "runs"], 1, x ? 0.15 : 0.35, 3, x ? 0.25 : 0.7, 10, x ? 0.35 : 1]);
+    if (x && fit) {
+      const lats = x.pts.map((p) => p[0]), lons = x.pts.map((p) => p[1]);
+      map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 40, duration: 400 });
+    }
   }
 
   // ---------- shoes ----------
@@ -902,6 +1124,7 @@
   function closeWorkout(handled = false) {
     $("#wkt").hidden = true; document.body.classList.remove("modal-open");
     $("#r-map")?._map?.remove();                  // free the map's WebGL context
+    $("#w-ideas .map")?._map?.remove();
     if (state.promptId && handled !== true) (state.newRunsLater ||= new Set()).add(state.promptId);   // ✕ = ask again next visit
     if (state.conflictId && handled !== true) (state.conflictsLater ||= new Set()).add(state.conflictId);
     state.promptId = state.conflictId = null;
@@ -1677,7 +1900,7 @@
       saveOutbox();
     }
     await load("/api/runs");
-    loadPlan(); loadPred();
+    loadPlan(); loadPred(); loadPathsAgain();
     if (failed.length) alert(`Some changes made offline couldn't be saved: ${failed.join("; ")}`);
   }
 
@@ -1771,13 +1994,13 @@
     box.innerHTML = bits.join(" · ");
     box.hidden = !bits.length;
     if ($("#off-sync")) $("#off-sync").onclick = () => flush();
-    if ($("#off-retry")) $("#off-retry").onclick = () => { load("/api/runs"); loadPlan(); loadPred(); };
+    if ($("#off-retry")) $("#off-retry").onclick = () => { load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); };
     if ($("#off-fix")) $("#off-fix").onclick = () => { state.conflictsLater = new Set(); maybeShowConflict(); };
     if ($("#demo-off")) $("#demo-off").checked = !!state.pretendOffline;
   }
   // the phone can be online while the Pi isn't: keep checking every 30 s while the page is open
   setInterval(() => { if (state.offline && !state.pretendOffline && !document.hidden && $("#wkt").hidden) load("/api/runs"); }, 30000);
-  addEventListener("online", () => { state.offline = null; load("/api/runs"); loadPlan(); loadPred(); });
+  addEventListener("online", () => { state.offline = null; load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); });
   addEventListener("offline", () => { state.offline ||= true; renderOffline(); });
   // Sign out also forgets this device's saved copy (after a warning if edits haven't synced).
   document.querySelector("form[action='/logout']")?.addEventListener("submit", (e) => {
@@ -1832,7 +2055,7 @@
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", strength: "Strength" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength"]);
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : "overview"; };
   function showPage() {
@@ -1868,6 +2091,7 @@
     renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (currentPage() === "strength") renderStrength();
     if (currentPage() === "predictions") renderPredictions();
+    if (currentPage() === "routes") renderRoutes();
   }
 
   async function load(url, opts) {
@@ -1908,12 +2132,14 @@
   $("#pace-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === state.paceMode));
   seg("#units", "u", (v) => { state.unit = v; localStorage.setItem("unit", v); });
   $("#units").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.u === state.unit));
-  $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); }));
+  $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); loadPathsAgain(); }));
   addEventListener("scroll", hideTip, { passive: true });
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 120); });
 
   showPage();
   load("/api/runs");
+  // after a sync: your paths and route ideas are worked out again when the Routes page next shows
+  const loadPathsAgain = () => { state.paths = null; state.pathsLoading = false; state.ideasKey = null; if (currentPage() === "routes") render(); };
   const loadPlan = () => fetch("/api/plan").then((r) => r.json())
     .then((b) => { state.plan = b.plan; state.earlier = b.earlier || []; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); })
     .catch(() => { state.planLoaded = true; render(); });
@@ -1928,6 +2154,6 @@
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); }
+    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); }
   });
 })();

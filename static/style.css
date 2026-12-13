@@ -587,3 +587,32 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   .pb-top .r { display: none; }
   .pb-top .d { white-space: nowrap; }
 }
+
+/* ---------- route ideas ---------- */
+.idea-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.ideas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.idea { min-width: 0; display: flex; gap: 12px; align-items: center; text-align: left; padding: 8px; border-radius: 11px;
+  background: var(--surface-2); border: 1.5px solid transparent; color: inherit; font: inherit; cursor: pointer; }
+.idea:hover { border-color: var(--border); }
+.idea.on { border-color: var(--c); }
+.r-thumb { flex: none; width: 96px; height: 64px; border-radius: 8px; background: var(--surface-1); }
+.r-thumb polyline { fill: none; stroke: var(--c, #fc5200); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.r-thumb circle { fill: #1fa45a; }
+.r-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.r-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r-meta { font-size: 12px; color: var(--text-secondary); }
+@media (max-width: 900px) { .ideas { grid-template-columns: minmax(0, 1fr); } }
+.w-ideas { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
+.w-ideas h4 { margin: 0 0 2px; font-size: 14px; }
+.w-ideas .hint { margin: 0 0 10px; }
+.w-ideas .ideas { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 0; }
+.w-ideas .map { height: 300px; margin-top: 10px; }
+/* ---------- your paths ---------- */
+.paths-map { position: relative; height: 440px; border-radius: 11px; overflow: hidden; background: var(--surface-2); }
+.paths-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--text-secondary); align-items: center; }
+.paths-legend i { display: inline-block; width: 22px; height: var(--w); border-radius: 3px; background: #fc5200; opacity: var(--o); margin-right: 6px; vertical-align: middle; }
+.path-pop .maplibregl-popup-content { background: var(--surface-1); color: var(--text-primary); font: 12.5px/1.4 inherit; padding: 7px 10px; border-radius: 8px; box-shadow: 0 2px 10px rgb(0 0 0 / .3); }
+.path-pop .maplibregl-popup-tip { border-top-color: var(--surface-1); border-bottom-color: var(--surface-1); }
+@media (max-width: 560px) { .paths-map { height: 360px; } }
+.paths-credit { margin-left: auto; font-size: 11px; }
+.paths-credit a { color: inherit; }

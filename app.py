@@ -27,6 +27,8 @@ from pathlib import Path
 
 import config
 import garmin_sync
+import paths
+import planner
 import predictions
 import run_notes
 import strength
@@ -181,6 +183,49 @@ def track(key: str):
         return jsonify({"error": "no route for this run"}), 404
     return app.response_class(path.read_text(), mimetype="application/json",
                               headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/api/routes/suggest")
+def suggest_routes():
+    """Routes of about ?m= metres from where you usually start, built from the paths you run (see planner.py).
+    ?seed= gives other ideas. Each comes with the runs you've done that took mostly the same roads."""
+    try:
+        target = float(request.args.get("m", 10_000))
+        seed = int(request.args.get("seed", 0))
+    except ValueError:
+        return jsonify({"error": "m and seed must be numbers"}), 400
+    if not 1_000 <= target <= 60_000 or not 0 <= seed <= 50:
+        return jsonify({"error": "distance must be 1–60 km"}), 400
+    cached = None if app.config["DEMO"] else garmin_sync.load_cache()
+    runs = [r for r in _with_extras(cached)["runs"] if r.get("track")] if cached else []
+    if not runs:
+        return jsonify({"start": None, "routes": []})
+    net = _path_network(runs)
+    start = planner.home(tuple(r["track"] for r in runs), garmin_sync.TRACKS_DIR)
+    if not start or not net["segments"]:
+        return jsonify({"start": None, "routes": []})
+    res = planner.suggest(net, start, target, seed=seed)
+    out = []
+    for s in res["routes"]:
+        done = [k for k, c in net["runs"].items() if planner.similarity(s["cover"], c) >= 0.7]
+        out.append({k: v for k, v in s.items() if k != "cover"} | {"runs": done})
+    return jsonify({"start": res["start"], "routes": out, "more": res["more"]})
+
+
+@app.get("/api/paths")
+def path_network():
+    """The network of paths you run (see paths.py): segments between junctions, with how often you've run each."""
+    if app.config["DEMO"]:
+        return jsonify({"segments": [], "junctions": []})
+    cached = garmin_sync.load_cache()
+    if not cached:
+        return jsonify({"segments": [], "junctions": []})
+    net = _path_network(_with_extras(cached)["runs"])
+    return jsonify({"segments": net["segments"], "junctions": net["junctions"]})
+
+
+def _path_network(runs: list[dict]) -> dict:
+    return paths.build([(r["track"], (r.get("start") or "")[:10]) for r in runs if r.get("track")], garmin_sync.TRACKS_DIR)
 
 
 def _race_overrides() -> dict:

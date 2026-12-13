@@ -13,6 +13,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
 | Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
+| Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere; weights follow them (kg with km, lb with mi).
@@ -317,6 +318,8 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `new_runs.json` (created by the app, not committed): runs a sync found that you haven't looked at yet, each with the planned workout it was for. They pop up one at a time (**How did it go?**) so you can set the title, description, tags and shoe; the description and tags are filled in from the workout. **Keep it as it is** or saving takes a run off the list; ✕ asks again next visit. Only runs from the day you first open this version onwards are queued
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
+- `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
+- `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
@@ -383,6 +386,30 @@ Volume is weight × reps over working sets (warm-ups and gym cardio like the ell
 count one dumbbell, as Hevy logs them). The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
 Muscle groups come from each exercise's name. Body-weight moves track your best reps, and holds like planks your
 longest hold.
+
+## Routes
+
+The **Routes** page suggests routes for a run of the distance you pick (5, 8, 10 or 15 km or a half marathon; or
+3, 5, 6.2 or 10 miles), built only from roads you've already run.
+
+**Your paths** (`paths.py`): all your runs' GPS is merged into one network of the paths you run, so the same road, run on
+either side or in either direction, becomes a single line, split into segments at the junctions where your paths branch.
+The map shows it under the suggestions: the thicker and brighter a line, the more runs have used it; tap one for its
+length, how often you've run it and when you last did.
+
+**Route ideas** (`planner.py`): routes start where you usually start (the spot most of your runs begin). Thousands of
+candidates are tried by walking out along your paths, picking roads you run often more readily, and either turning back
+the same way at half the distance (an out-and-back, only if the way out is fairly direct) or coming home the most familiar
+way (a loop; a "lollipop" if much of it is the same road out and back). They're scored on how much is on roads you run
+often and how close they are to the distance, and the best three that share no more than half their roads with each
+other are shown, with at least one loop and one out-and-back where there are any. Each says which way it heads, how much
+is on roads you run often, and whether you've run it before (runs sharing at least 70% of its roads). Pick one to see it
+on the map; **Show other ideas** gives three more that avoid the roads of those you've seen.
+
+The same ideas appear when you open a workout on the **Workout Schedule** that's still to do: three routes of about
+the workout's estimated distance (rounded to 100 m), with a map of the one you pick.
+
+All of this is worked out on the server from your saved routes; nothing about where you run is sent anywhere.
 
 ## Route maps
 
