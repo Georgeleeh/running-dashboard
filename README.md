@@ -320,6 +320,7 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
+- `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
@@ -390,15 +391,28 @@ longest hold.
 ## Routes
 
 The **Routes** page suggests routes for a run of the distance you pick (5, 8, 10 or 15 km or a half marathon; or
-3, 5, 6.2 or 10 miles), built only from roads you've already run.
+3, 5, 6.2 or 10 miles), from roads you've already run where you can, and near where you are.
 
 **Your paths** (`paths.py`): all your runs' GPS is merged into one network of the paths you run, so the same road, run on
 either side or in either direction, becomes a single line, split into segments at the junctions where your paths branch.
 The map shows it under the suggestions: the thicker and brighter a line, the more runs have used it; tap one for its
 length, how often you've run it and when you last did.
 
-**Route ideas** (`planner.py`): routes start where you usually start (the spot most of your runs begin). Thousands of
-candidates are tried by walking out along your paths, picking roads you run often more readily, and either turning back
+**Where they start.** The page asks your browser where you are (it asks your permission the first time; **Update my
+location** asks again after you've moved). Your runs' starts are grouped into places (starts within 200 m of each other):
+- Near places you've started from (within 1.2 km), ideas start from up to three of them, nearest first: so at the top
+  or the bottom of a hill you usually start from, either can be used.
+- Elsewhere you've run plenty (3 km or more of your paths within 1.5 km), they start from where you are, on your roads.
+- Somewhere you haven't run, they start from where you are, on footpaths and streets from OpenStreetMap (`osm.py`),
+  preferring footpaths, parks and quiet streets to busy roads. The streets are fetched from OpenStreetMap's public
+  Overpass service: only your position rounded to ~100 m and a radius are sent. This can take up to a minute the first
+  time for an area (it's then kept for 6 hours), and fails now and then when the service is busy.
+- Where you've run a little but not enough for three ideas, yours show straight away and OpenStreetMap fills in the rest.
+- If your browser won't say where you are, ideas start where you usually start (the place most of your runs begin).
+
+**Route ideas** (`planner.py`): thousands of
+candidates are tried by walking out along your paths, picking roads you run often more readily and tending to keep
+going the same way, and either turning back
 the same way at half the distance (an out-and-back, only if the way out is fairly direct) or coming home the most familiar
 way (a loop; a "lollipop" if much of it is the same road out and back). They're scored on how much is on roads you run
 often and how close they are to the distance, and the best three that share no more than half their roads with each
@@ -409,7 +423,8 @@ on the map; **Show other ideas** gives three more that avoid the roads of those 
 The same ideas appear when you open a workout on the **Workout Schedule** that's still to do: three routes of about
 the workout's estimated distance (rounded to 100 m), with a map of the one you pick.
 
-All of this is worked out on the server from your saved routes; nothing about where you run is sent anywhere.
+Your paths and ideas on them are worked out on the server from your saved routes. Your location goes only to your
+own server, and on to OpenStreetMap (rounded) only when you're somewhere you haven't run enough.
 
 ## Route maps
 

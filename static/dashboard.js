@@ -716,30 +716,68 @@
   }
   const loadPaths = () => fetch("/api/paths").then((r) => r.json()).then((b) => { state.paths = b; render(); }).catch(() => {});
 
+  // where you are, if the browser will say (it asks you the first time); kept for 5 minutes. null if not.
+  function whereAmI() {
+    if (state.here && Date.now() - state.here.t < 5 * 60e3) return Promise.resolve(state.here.at);
+    if (!navigator.geolocation) return Promise.resolve(null);
+    return new Promise((done) => navigator.geolocation.getCurrentPosition(
+      (p) => { state.here = { at: [p.coords.latitude, p.coords.longitude], t: Date.now() }; state.hereOff = false; done(state.here.at); },
+      () => { state.hereOff = true; done(null); },
+      { timeout: 10e3, maximumAge: 5 * 60e3, enableHighAccuracy: false }));
+  }
+  // route ideas of about m metres from near where you are (the server picks the starts: see app.py)
+  async function fetchIdeas(m, seed = 0) {
+    const at = await whereAmI();
+    const r = await fetch("/api/routes/suggest", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ m, seed, at }) });
+    if (!r.ok) throw new Error();
+    return r.json();
+  }
+  // where you haven't run enough for three ideas, more from OpenStreetMap's streets, from the same starts. Slower (the
+  // streets may take a minute to fetch), so asked for after the first ideas are showing; res gains them, or an error
+  async function topUpIdeas(res, m) {
+    try {
+      const r = await fetch("/api/routes/suggest", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ m, top_up: { starts: res.starts, n: 3 - res.routes.length,
+          avoid: res.routes.map((x) => x.pts.filter((_, i) => i % Math.ceil(x.pts.length / 300) === 0)) } }) });
+      const b = r.ok ? await r.json() : {};
+      res.routes.push(...(b.routes || []));
+      res.topped_up = !!b.routes?.length;
+    } catch {}
+    res.top_up = false;
+    return res;
+  }
+  // where a set of ideas starts, in words
+  function ideasFrom(res) {
+    const n = res.starts?.length || 0;
+    const from = { near: n > 1 ? `From ${n} places you often start near you` : "From where you often start near you",
+      here: "From where you are, on roads you've run",
+      osm: "From where you are, on footpaths and streets from OpenStreetMap (you haven't run here)",
+      usual: `From where you usually start${state.hereOff ? " (location is off, so not from where you are)" : ""}` }[res.where] || "";
+    return from + (res.top_up ? " · finding more on OpenStreetMap…" : res.topped_up ? " · and some from OpenStreetMap, as you haven't run much here" : "");
+  }
   function ideaCard(x, i, sel, byTrack) {
     const done = x.runs.map((k) => byTrack.get(k)).filter(Boolean).sort((a, b) => b.date - a.date);
     return `<button type="button" class="idea${i === sel ? " on" : ""}" data-i="${i}" style="--c:${ROUTE_COLOURS[i]}">
       ${routeThumb(x.pts, 96, 64)}
       <div class="r-info"><b class="r-name">${dist(x.distance_m)} ${state.unit} ${x.kind}</b>
-        <span class="r-meta">heading ${headingOf(x.pts)} · ${Math.round(x.known * 100)}% on roads you run often</span>
-        <span class="r-meta">${done.length ? `you've run this ${done.length === 1 ? "once" : `${done.length} times`} · last ${dfmt(done[0].date, { day: "numeric", month: "short" })}`
+        <span class="r-meta">heading ${headingOf(x.pts)} · ${Math.round(x.known * 100)}% on ${x.osm ? "footpaths and quiet streets" : "roads you run often"}</span>
+        <span class="r-meta">${x.osm ? "new to you · from OpenStreetMap"
+          : done.length ? `you've run this ${done.length === 1 ? "once" : `${done.length} times`} · last ${dfmt(done[0].date, { day: "numeric", month: "short" })}`
           : "a new mix of your roads"}</span></div></button>`;
   }
   // route ideas inside a workout's pop-up: three routes of about the workout's distance, and a map of the one picked
   async function workoutIdeas(w) {
     const box = $("#w-ideas"); if (!box) return;
     let res;
-    try {
-      const r = await fetch(`/api/routes/suggest?m=${Math.round(w.est_m / 100) * 100}`);
-      if (!r.ok) throw new Error();
-      res = await r.json();
-    } catch { box.querySelector(".hint").textContent = "Route ideas need a connection to the server."; return; }
+    try { res = await fetchIdeas(Math.round(w.est_m / 100) * 100); }
+    catch { if (box.isConnected) box.querySelector(".hint").textContent = "Route ideas need a connection to the server."; return; }
     if (!box.isConnected) return;
     const ideas = res.routes || [];
-    if (!ideas.length) { box.querySelector(".hint").textContent = "No routes of this distance on the roads you've run yet."; return; }
+    if (!ideas.length) { box.querySelector(".hint").textContent = res.error || "No routes of this distance near you yet."; return; }
     const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
     let sel = 0;
-    box.querySelector(".hint").textContent = `From where you usually start, on roads you've run · pick one to see it on the map`;
+    box.querySelector(".hint").textContent = `${ideasFrom(res)} · pick one to see it on the map`;
     const list = box.querySelector(".ideas"), host = box.querySelector(".map");
     const show = () => {
       list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
@@ -749,6 +787,12 @@
     list.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) { sel = +b.dataset.i; show(); } };
     if (!state.paths && !state.pathsLoading) { state.pathsLoading = true; loadPaths(); }   // your paths, faint behind the route
     show();
+    if (res.top_up) {
+      await topUpIdeas(res, Math.round(w.est_m / 100) * 100);
+      if (!box.isConnected) return;
+      box.querySelector(".hint").textContent = `${ideasFrom(res)} · pick one to see it on the map`;
+      list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
+    }
   }
   // a small map of one route idea, over your paths in grey; re-used as you pick another
   async function drawIdeaMap(host, x, colour) {
@@ -793,13 +837,18 @@
   }
   const ROUTE_CHIPS = { km: [5, 8, 10, 15, 21.1], mi: [3, 5, 6.2, 10, 13.1] };
   const isHalf = (d) => d === 21.1 || d === 13.1;
+  const host_reset = () => { const h = $("#paths-map"); if (h) h._shown = null; };   // redraw the chosen idea
   function loadIdeas() {
     const m = Math.round(state.ideaDist * (state.ideaUnit === "mi" ? 1609.344 : 1000)), seed = state.ideaSeed || 0;
     const key = `${m}:${seed}`;
     if (state.ideasKey === key) return;
     state.ideasKey = key; state.ideas = null; state.ideaSel = 0; state.ideasErr = false;
-    fetch(`/api/routes/suggest?m=${m}&seed=${seed}`).then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((b) => { if (state.ideasKey === key) { state.ideas = b; render(); } })
+    fetchIdeas(m, seed)
+      .then((b) => {
+        if (state.ideasKey !== key) return;
+        state.ideas = b; render();
+        if (b.top_up) topUpIdeas(b, m).then(() => { if (state.ideasKey === key) { host_reset(); render(); } });
+      })
       .catch(() => { if (state.ideasKey === key) { state.ideasErr = true; state.ideasKey = null; render(); } });
   }
   function renderRoutes() {
@@ -808,14 +857,15 @@
       state.ideaUnit = state.unit; state.ideaDist = state.unit === "mi" ? 6.2 : 10; state.ideaSeed = 0;
     }
     loadIdeas();
+    if (state.here && Date.now() - state.here.t > 5 * 60e3) state.ideasKey = null;   // you may have moved: ask again
     $("#idea-dist").innerHTML = ROUTE_CHIPS[state.unit].map((d) =>
       `<button type="button" data-d="${d}" class="${d === state.ideaDist ? "on" : ""}">${isHalf(d) ? "Half" : `${d} ${state.unit}`}</button>`).join("");
     const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
     const ideas = state.ideas?.routes || [];
     $("#ideas-hint").textContent = state.ideasErr ? "Route ideas need a connection to the server"
-      : !state.ideas ? "Planning routes…"
-      : ideas.length ? `${ideas.length === 1 ? "A route" : `${ideas.length} different routes`} of about ${isHalf(state.ideaDist) ? "a half marathon" : `${state.ideaDist} ${state.unit}`} from where you usually start, on roads you've run`
-      : "No routes of that distance on the roads you've run yet. Try a shorter one.";
+      : !state.ideas ? "Planning routes… (somewhere new, fetching the streets can take up to a minute)"
+      : ideas.length ? `${ideas.length === 1 ? "A route" : `${ideas.length} different routes`} of about ${isHalf(state.ideaDist) ? "a half marathon" : `${state.ideaDist} ${state.unit}`} · ${ideasFrom(state.ideas)}`
+      : state.ideas.error || "No routes of that distance near you yet. Try a shorter one.";
     $("#ideas").innerHTML = ideas.map((x, i) => ideaCard(x, i, state.ideaSel, byTrack)).join("");
     $("#ideas-more").hidden = !ideas.length || (!state.ideas.more && !state.ideaSeed);
     $("#ideas-more").textContent = state.ideas?.more ? "Show other ideas" : "Back to the first ideas";
@@ -825,6 +875,7 @@
     const b = e.target.closest("[data-d]"); if (!b) return;
     state.ideaDist = +b.dataset.d; state.ideaSeed = 0; render();
   });
+  $("#ideas-here").addEventListener("click", () => { state.here = null; state.ideasKey = null; render(); });   // after you've moved
   $("#ideas-more").addEventListener("click", () => { state.ideaSeed = state.ideas?.more ? (state.ideaSeed || 0) + 1 : 0; render(); });
   $("#ideas").addEventListener("click", (e) => {
     const b = e.target.closest("[data-i]"); if (!b) return;

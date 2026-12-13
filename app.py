@@ -27,6 +27,7 @@ from pathlib import Path
 
 import config
 import garmin_sync
+import osm
 import paths
 import planner
 import predictions
@@ -185,31 +186,89 @@ def track(key: str):
                               headers={"Cache-Control": "private, max-age=86400"})
 
 
-@app.get("/api/routes/suggest")
+NEAR_START_M = 1200        # places you've started from within this of you are where route ideas start
+NEAR_PATHS_M = 1500        # ... else, if you've run this much nearby, they start where you are, on your roads
+KNOWN_HERE_M = 3000
+
+
+@app.post("/api/routes/suggest")
 def suggest_routes():
-    """Routes of about ?m= metres from where you usually start, built from the paths you run (see planner.py).
-    ?seed= gives other ideas. Each comes with the runs you've done that took mostly the same roads."""
+    """Route ideas of about "m" metres (see planner.py). Body: {"m", "seed"?, "at"?: [lat, lon]}; "seed" gives other ideas.
+    With "top_up": {"starts": [[lat, lon], ...], "n"}, only OpenStreetMap ideas from those starts (see below).
+
+    Where they start: with "at" (where you are), from up to three places you've often started near there, else from
+    where you are on roads you've run if you've run plenty nearby, else from where you are on OpenStreetMap's footpaths
+    and streets (osm.py: only a rounded point is sent). Without "at", from where you usually start. Each idea comes
+    with the runs you've done that took mostly the same roads."""
+    body = request.get_json(silent=True) or {}
     try:
-        target = float(request.args.get("m", 10_000))
-        seed = int(request.args.get("seed", 0))
-    except ValueError:
-        return jsonify({"error": "m and seed must be numbers"}), 400
-    if not 1_000 <= target <= 60_000 or not 0 <= seed <= 50:
+        target, seed = float(body.get("m", 10_000)), int(body.get("seed", 0))
+        at = body.get("at")
+        at = [float(at[0]), float(at[1])] if at else None
+        top = body.get("top_up")
+        top = {"starts": [[float(p[0]), float(p[1])] for p in top["starts"][:3]], "n": max(1, min(3, int(top["n"]))),
+               "avoid": [[[float(a), float(b)] for a, b in line[:300]] for line in (top.get("avoid") or [])[:3]]} if top else None
+    except (TypeError, ValueError, IndexError, KeyError):
+        return jsonify({"error": "m, seed and at must be numbers"}), 400
+    if not 1_000 <= target <= 60_000 or not 0 <= seed <= 50 or (at and not (-90 <= at[0] <= 90 and -180 <= at[1] <= 180)):
         return jsonify({"error": "distance must be 1–60 km"}), 400
     cached = None if app.config["DEMO"] else garmin_sync.load_cache()
     runs = [r for r in _with_extras(cached)["runs"] if r.get("track")] if cached else []
-    if not runs:
-        return jsonify({"start": None, "routes": []})
-    net = _path_network(runs)
-    start = planner.home(tuple(r["track"] for r in runs), garmin_sync.TRACKS_DIR)
-    if not start or not net["segments"]:
-        return jsonify({"start": None, "routes": []})
-    res = planner.suggest(net, start, target, seed=seed)
-    out = []
-    for s in res["routes"]:
-        done = [k for k, c in net["runs"].items() if planner.similarity(s["cover"], c) >= 0.7]
-        out.append({k: v for k, v in s.items() if k != "cover"} | {"runs": done})
-    return jsonify({"start": res["start"], "routes": out, "more": res["more"]})
+    net = _path_network(runs) if runs else {"segments": [], "runs": {}}
+    places = planner.starts(tuple(r["track"] for r in runs), garmin_sync.TRACKS_DIR) if runs else []
+    plans = []                                    # (where, network, starts), tried in turn till one gives ideas
+    if top and top["starts"]:
+        at = top["starts"][0]
+        plans.append(("osm", None, top["starts"]))
+    elif at:
+        near = sorted((s for s in places if planner._metres(at, s["at"]) <= NEAR_START_M), key=lambda s: planner._metres(at, s["at"]))
+        if near and net["segments"]:
+            plans.append(("near", net, [s["at"] for s in near[:3]]))
+        elif net["segments"] and planner.near_paths_m(net, at, NEAR_PATHS_M) >= KNOWN_HERE_M:
+            plans.append(("here", net, [at]))
+        plans.append(("osm", None, [at]))
+    elif places and net["segments"]:
+        plans.append(("usual", net, [places[0]["at"]]))
+    # tried in turn; on your own roads with fewer than three ideas (few runs there yet), OpenStreetMap tops them up
+    # ... but fetching OpenStreetMap can take a minute, so the page asks for those separately ("top_up") afterwards
+    got, used_where, starts_out, more, osm_err = [], None, [], False, None
+    want = top["n"] if top else 3
+    for where, use, start_at in plans:
+        if where == "osm" and got:
+            break
+        if use is None:
+            try:
+                use = osm.network(at, min(0.4 * target, 6_000) + 300)   # far enough for an out-and-back's turn
+            except (OSError, ValueError) as e:
+                app.logger.warning("OpenStreetMap: %s", e)
+                osm_err = "Couldn't get the streets near you from OpenStreetMap."
+                continue
+            if not use["segments"]:
+                continue
+        res = planner.suggest(use, start_at, target, seed=seed, n=want - len(got) + (2 if top else 0))
+        if top:   # leave out any that mostly follow the ideas you already have
+            res["routes"] = [x for x in res["routes"] if not any(_mostly_along(x["pts"], line) for line in top["avoid"])][:want]
+        if not res["routes"]:
+            continue
+        for s_ in res["routes"]:
+            done = [k for k, c in net["runs"].items() if planner.similarity(s_["cover"], c) >= 0.7] if where != "osm" else []
+            got.append({k: v for k, v in s_.items() if k != "cover"} | {"runs": done, "osm": where == "osm"})
+        used_where = used_where or where
+        starts_out = starts_out or start_at
+        more = more or res["more"]
+    if got:
+        return jsonify({"where": used_where, "starts": starts_out, "routes": got, "more": more,
+                        "top_up": bool(at) and used_where != "osm" and len(got) < 3})
+    return jsonify({"where": plans[-1][0] if plans else "usual", "routes": [], "error": osm_err})
+
+
+def _mostly_along(pts: list, line: list, within_m: float = 40) -> bool:
+    """Whether most (60%+) of a route's points are within within_m of a line's points."""
+    if not line:
+        return False
+    sample = pts[:: max(1, len(pts) // 150)]
+    near = sum(any(planner._metres(p, q) <= within_m for q in line) for p in sample)
+    return near >= 0.6 * len(sample)
 
 
 @app.get("/api/paths")

@@ -1,13 +1,14 @@
-"""Suggest routes of a given distance from the network of paths you run (paths.py).
+"""Suggest routes of a given distance from a network of paths: the paths you run (paths.py), or, somewhere you haven't
+run, the footpaths and streets from OpenStreetMap (osm.py).
 
-Routes start and finish where you usually start. Thousands of candidates are tried: walks out along your paths, picking
-roads you run often more readily, that either turn back the way they came at the right distance (an out-and-back,
-turning part way along a stretch if need be) or come home along the most familiar way back (a loop). Each candidate is
-scored on how much of it is on roads you know well and how close it is to the distance, with loops that repeat a lot
-of road marked down. The best few that share no more than MAX_SHARED of their roads with each other are suggested, so
-you never get three versions of the same road.
-
-Nothing leaves the server, and only roads you've already run are used.
+Routes start and finish at the starts given (see app.py: places you often start near where you are, else where you
+are, else where you usually start). Thousands of candidates are tried from each: walks out along the paths, picking
+roads you run often (or footpaths and quiet streets) more readily and tending to keep going the same way, that either
+turn back the way they came at the right distance (an out-and-back, turning part way along a stretch if need be) or
+come back along the most familiar way (a loop). Each candidate is scored on how much of it is on roads you know well
+(or paths and quiet streets) and how close it is to the distance, with loops that repeat a lot of road marked down.
+The best few that share no more than MAX_SHARED of their roads with each other are suggested, so you never get three
+versions of the same road.
 """
 from __future__ import annotations
 
@@ -15,13 +16,13 @@ import heapq
 import json
 import math
 import random
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
-TRIES = 3000         # candidate walks per request
+TRIES = 3000         # candidate walks per request, shared between the starts
 FIT = 0.06           # a suggestion is within 6% of the distance asked for
 MAX_SHARED = 0.5     # suggestions share at most this much of their roads with each other
-START_M = 250        # runs starting within this of each other start from the same place
+START_M = 200        # runs starting within this of each other start from the same place
 _cache: dict = {}
 
 
@@ -29,36 +30,51 @@ def _metres(a, b) -> float:
     return math.hypot((b[1] - a[1]) * math.cos(math.radians(a[0])), b[0] - a[0]) * 111_320
 
 
-def home(runs: tuple[str, ...], tracks_dir: Path) -> list[float] | None:
-    """Where you usually start: the middle of the busiest ~250 m square of run starts."""
-    if _cache.get("home_key") == runs:
-        return _cache["home"]
-    _cache["home_key"], _cache["home"] = runs, _home(runs, tracks_dir)
-    return _cache["home"]
+def _bearing(a, b) -> float:
+    return math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians(a[0])), b[0] - a[0])) % 360
 
 
-def _home(runs, tracks_dir: Path) -> list[float] | None:
-    starts = []
+def starts(runs: tuple[str, ...], tracks_dir: Path) -> list[dict]:
+    """The places you start runs: [{"at": [lat, lon], "runs": n}], busiest first. Starts within 200 m are one place."""
+    if _cache.get("starts_key") == runs:
+        return _cache["starts"]
+    pts = []
     for k in runs:
         try:
             t = json.loads((tracks_dir / f"{k}.json").read_text())
         except (OSError, ValueError):
             continue
         if t:
-            starts.append(t[0][:2])
-    if not starts:
-        return None
-    cell = lambda p: (round(p[0] * 111_320 / START_M), round(p[1] * 111_320 * math.cos(math.radians(p[0])) / START_M))
-    top = Counter(map(cell, starts)).most_common(1)[0][0]
-    near = [p for p in starts if max(abs(a - b) for a, b in zip(cell(p), top)) <= 1]
-    return [sum(p[0] for p in near) / len(near), sum(p[1] for p in near) / len(near)]
+            pts.append(t[0][:2])
+    # the start with most others within START_M, with those others, is a place; then the next from what's left. So the
+    # top and bottom of a hill, a few hundred metres apart, stay two places
+    left, out = list(pts), []
+    while left:
+        seed = max(left, key=lambda p: sum(_metres(p, q) <= START_M for q in left))
+        group = [q for q in left if _metres(seed, q) <= START_M]
+        left = [q for q in left if _metres(seed, q) > START_M]
+        out.append({"at": [sum(p[0] for p in group) / len(group), sum(p[1] for p in group) / len(group)], "runs": len(group)})
+    out.sort(key=lambda s: -s["runs"])
+    _cache["starts_key"], _cache["starts"] = runs, out
+    return out
+
+
+def home(runs: tuple[str, ...], tracks_dir: Path) -> list[float] | None:
+    """Where you usually start: the busiest of your starts."""
+    s = starts(runs, tracks_dir)
+    return s[0]["at"] if s else None
+
+
+def near_paths_m(net: dict, at: list[float], radius_m: float) -> float:
+    """Metres of the network within radius_m of a point (roughly: segments with a point in range count in full)."""
+    return sum(s["length_m"] for s in net["segments"] if any(_metres(at, p) <= radius_m for p in s["pts"][::4] + [s["pts"][-1]]))
 
 
 class _Graph:
     """The path network as a graph: junctions joined by segments, with the start spliced into its nearest segment."""
 
     def __init__(self, net: dict, start: list[float]):
-        self.segs = []                    # [{"pts", "len", "runs", "id"}]
+        self.segs = []                    # [{"pts", "len", "runs", "id", "ends"}]
         self.adj = defaultdict(list)      # node -> [(seg index, other node)]
         best = (float("inf"), None, None)
         for s in net["segments"]:
@@ -71,8 +87,8 @@ class _Graph:
         for s in net["segments"]:
             a, b = s["ends"]
             if s is cut and 0 < at < len(s["pts"]) - 1:      # split the segment at the start
-                self._add(s["pts"][: at + 1], a, "S", s["runs"], s["id"] + "a")
-                self._add(s["pts"][at:], "S", b, s["runs"], s["id"] + "b")
+                self._add(s["pts"][: at + 1], a, "S", s["runs"], f"{s['id']}a")
+                self._add(s["pts"][at:], "S", b, s["runs"], f"{s['id']}b")
             else:
                 self._add(s["pts"], a, b, s["runs"], s["id"])
         self.start = "S" if "S" in self.adj else (cut["ends"][0] if at == 0 else cut["ends"][1])
@@ -83,18 +99,29 @@ class _Graph:
         if length < 1:
             return
         i = len(self.segs)
-        self.segs.append({"pts": pts, "len": length, "runs": runs, "id": sid, "ends": (a, b)})
+        k = min(len(pts) - 1, 3)          # direction of travel ~ the first and last few points
+        self.segs.append({"pts": pts, "len": length, "runs": runs, "id": sid, "ends": (a, b),
+                          "out": (_bearing(pts[0], pts[k]), _bearing(pts[-1], pts[-1 - k])),     # leaving a, leaving b
+                          "arrive": (_bearing(pts[-1 - k], pts[-1]), _bearing(pts[k], pts[0]))})  # reaching b, reaching a
         self.adj[a].append((i, b))
         if a != b:
             self.adj[b].append((i, a))
 
+    def leave(self, i: int, frm) -> float:
+        s = self.segs[i]
+        return s["out"][0] if s["ends"][0] == frm else s["out"][1]
+
+    def arrive(self, i: int, frm) -> float:
+        s = self.segs[i]
+        return s["arrive"][0] if s["ends"][0] == frm else s["arrive"][1]
+
     def cost(self, i: int) -> float:
-        """Metres, made dearer on roads you rarely run, so the way home prefers ones you know."""
+        """Metres, made dearer on roads you rarely run (or busy roads), so the way back prefers better ones."""
         r = self.segs[i]["runs"]
         return self.segs[i]["len"] * (1.0 if r >= 3 else 1.4 if r == 2 else 2.0)
 
     def way_home(self):
-        """Dijkstra from the start: for each node, the next segment towards home and the metres left."""
+        """Dijkstra from the start: for each node, the next segment towards the start and the metres left."""
         dist, nxt, metres = {self.start: 0.0}, {}, {self.start: 0.0}
         q = [(0.0, 0, self.start)]
         n = 0
@@ -129,11 +156,11 @@ def _piece_pts(g: _Graph, i: int, frm, frac: float = 1.0) -> list:
     return out
 
 
-def _candidates(g: _Graph, target: float, rng: random.Random):
+def _candidates(g: _Graph, target: float, rng: random.Random, tries: int):
     nxt, home_m = g.way_home()
     lo, hi = target * (1 - FIT), target * (1 + FIT)
-    for _ in range(TRIES):
-        node, walked, steps, used = g.start, 0.0, [], set()
+    for _ in range(tries):
+        node, walked, steps, used, head = g.start, 0.0, [], set(), None
         while True:
             opts = [(i, v) for i, v in g.adj[node] if i not in used and v in home_m]
             # an out-and-back: turn somewhere along one of the next stretches, at half the distance
@@ -144,7 +171,7 @@ def _candidates(g: _Graph, target: float, rng: random.Random):
                     frac = (target / 2 - walked) / g.segs[i]["len"]
                     yield "out and back", steps + [(i, node, frac)]
                     break
-            # a loop: come home the most familiar way from here, if that makes the distance
+            # a loop: come back the most familiar way from here, if that makes the distance
             if steps and node != g.start and lo <= walked + home_m[node] <= hi:
                 back, n = [], node
                 while n != g.start:
@@ -156,9 +183,17 @@ def _candidates(g: _Graph, target: float, rng: random.Random):
             opts = [(i, v) for i, v in opts if walked + g.segs[i]["len"] + home_m[v] <= hi]
             if not opts:
                 break
-            w = [math.log(2 + g.segs[i]["runs"]) ** 2 * rng.random() for i, _ in opts]
-            i, v = opts[max(range(len(opts)), key=w.__getitem__)]
-            used.add(i); steps.append((i, node, 1.0)); walked += g.segs[i]["len"]; node = v
+            # better roads more readily, and keeping on the way you're going rather than turning back on yourself
+            def weight(i):
+                w = math.log(2 + g.segs[i]["runs"]) ** 2
+                if head is not None:
+                    turn = math.radians(abs((g.leave(i, node) - head + 180) % 360 - 180))
+                    w *= 0.15 + (1 + math.cos(turn)) / 2
+                return w * rng.random()
+            ws = [weight(i) for i, _ in opts]
+            i, v = opts[max(range(len(opts)), key=ws.__getitem__)]
+            used.add(i); steps.append((i, node, 1.0)); walked += g.segs[i]["len"]
+            head = g.arrive(i, node); node = v
 
 
 def _score(g: _Graph, kind: str, steps: list, target: float) -> dict:
@@ -194,25 +229,26 @@ def _base_id(s: str) -> str:
     return s[:-1] if s.endswith(("a", "b")) and s[:-1].count("-") == 2 else s
 
 
-def suggest(net: dict, start: list[float], target_m: float, n: int = 3, seed: int = 0) -> dict:
-    """Up to n routes of about target_m metres from start: {"start", "routes": [{"kind", "distance_m", "pts", "known",
-    "cover"}]}, most recommended first."""
-    key = (id(net), tuple(start), round(target_m))
+def suggest(net: dict, start_at: list[list[float]], target_m: float, n: int = 3, seed: int = 0) -> dict:
+    """Up to n routes of about target_m metres, each from one of the starts: {"routes": [{"kind", "distance_m", "pts",
+    "known", "cover", "start"}], "more"}, most recommended first."""
+    key = (id(net), tuple(map(tuple, start_at)), round(target_m))
     if _cache.get("key") != key:
-        g = _Graph(net, start)
+        graphs = [_Graph(net, s) for s in start_at]
         rng = random.Random(round(target_m))
         seen, cands = set(), []
-        for kind, steps in _candidates(g, target_m, rng):
-            sig = (kind, tuple(sorted({i for i, _, _ in steps})))
-            if sig in seen:
-                continue
-            seen.add(sig)
-            c = _score(g, kind, steps, target_m)
-            c["steps"] = steps
-            cands.append(c)
+        for gi, g in enumerate(graphs):
+            for kind, steps in _candidates(g, target_m, rng, TRIES // len(graphs)):
+                sig = (gi, kind, tuple(sorted({i for i, _, _ in steps})))
+                if sig in seen:
+                    continue
+                seen.add(sig)
+                c = _score(g, kind, steps, target_m)
+                c["steps"], c["g"] = steps, gi
+                cands.append(c)
         cands.sort(key=lambda c: -c["score"])
-        _cache.update(key=key, g=g, cands=cands, rounds=[])
-    g, cands, rounds = _cache["g"], _cache["cands"], _cache["rounds"]
+        _cache.update(key=key, graphs=graphs, cands=cands, rounds=[])
+    graphs, cands, rounds = _cache["graphs"], _cache["cands"], _cache["rounds"]
     # "other ideas" (seed 1, 2, ...): each set avoids the roads of the sets before it, till there are no more to show
     while len(rounds) <= seed + 1:   # one ahead, to know whether there are more
         before = [c for rd in rounds for c in rd]
@@ -223,16 +259,15 @@ def suggest(net: dict, start: list[float], target_m: float, n: int = 3, seed: in
     picked = rounds[seed % len(rounds)] if rounds else []
     out = []
     for c in picked:
-        pts = []
+        g, pts = graphs[c["g"]], []
         for i, frm, frac in c["steps"]:
             pts += _piece_pts(g, i, frm, frac)[(1 if pts else 0):]
         if c["kind"] == "out and back":
             pts += pts[-2::-1]
         out.append({"kind": c["kind"], "distance_m": round(c["distance_m"]), "known": round(c["known"], 2),
-                    "pts": [[round(p[0], 6), round(p[1], 6)] for p in pts],
+                    "pts": [[round(p[0], 6), round(p[1], 6)] for p in pts], "start": c["g"],
                     "cover": {_base_id(s): round(m) for s, m in c["cover"].items()}})
-    return {"start": [round(start[0], 6), round(start[1], 6)], "routes": out, "start_gap_m": round(g.start_gap),
-            "more": seed + 1 < len(rounds)}
+    return {"routes": out, "more": seed + 1 < len(rounds)}
 
 
 def _pick(cands: list[dict], n: int) -> list[dict]:
