@@ -573,3 +573,10 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .day.notyet .wname { font-weight: 500; font-size: 13px; color: var(--text-secondary); }
 .wt-load-row .load-chip { min-width: 250px; text-align: center; }
 @media (max-width: 700px) { .wt-load-row .load-chip { min-width: 0; } }
+/* PB runner-up rows on phones: two cards side by side leave no room for the run's name, so drop it (hover/title still has it) */
+@media (max-width: 560px) {
+  .pb { padding: 12px; }
+  .pb-top li { grid-template-columns: 12px auto minmax(0, 1fr); gap: 6px; }
+  .pb-top .r { display: none; }
+  .pb-top .d { white-space: nowrap; }
+}

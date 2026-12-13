@@ -296,7 +296,7 @@
     const planned = [...(state.earlier || []).filter((w) => !coach.some((c) => c.date === w.date)), ...coach];
     const lastPlanned = coach.at(-1)?.date || today;
     const mon = mondayOf(d(today));
-    const days = state.days = [...Array(14)].map((_, i) => {
+    const days = state.schedDays = [...Array(14)].map((_, i) => {
       const x = new Date(mon); x.setDate(x.getDate() + i);
       const k = dayKey(x), ws = planned.filter((w) => w.date === k);
       return { k, w: ws.find((w) => !w.rest) || ws[0] || null, runs: runsOn.get(k) || [] };
@@ -854,7 +854,7 @@
     const t = e.target.closest(".day[data-day]"); if (!t) return;
     if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault(); state.lastTile = t;
-    const x = state.days[+t.dataset.day];
+    const x = state.schedDays[+t.dataset.day];
     if (x.runs.length) openRun(x.runs.at(-1).id); else openWorkout(x.w);
   };
   $("#plan-total").addEventListener("mousemove", (ev) => {
