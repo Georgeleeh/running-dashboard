@@ -370,7 +370,10 @@ tr.clickable:focus-visible { outline: none; }
 .tip-zones tr.on td:first-child::before { content: "▸ "; }
 
 /* training load on the weekly total */
-.wt-load { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; cursor: default; }
+.wt-load { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+.wt-load-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.wt-load-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wt-load-row .wt-sub { font-size: 12.5px; font-weight: 600; min-width: 86px; }
 .load-chip { font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .load-chip.ok { color: var(--good, #2e9d5b); border-color: color-mix(in srgb, var(--good, #2e9d5b) 55%, transparent); }
 .load-chip.low { color: var(--text-secondary); }
@@ -568,3 +571,5 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .day.missed .wname, .day.missed .wdesc, .day.missed .wdur { text-decoration: line-through; text-decoration-color: var(--text-secondary); }
 .day .tag.miss { border-style: dashed; }
 .day.notyet .wname { font-weight: 500; font-size: 13px; color: var(--text-secondary); }
+.wt-load-row .load-chip { min-width: 250px; text-align: center; }
+@media (max-width: 700px) { .wt-load-row .load-chip { min-width: 0; } }

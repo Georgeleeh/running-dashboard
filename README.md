@@ -217,7 +217,9 @@ It also shows the total time, last week's distance for comparison, and how many 
 **Training load** shows the acute:chronic ratio you'd reach by Sunday if you do the rest of the week's workouts:
 this week's total (done + planned) ÷ the average of this week and the 3 weeks before. A coloured bar marks it, and today's value,
 against the ranges (under 0.8 lighter than usual, 0.8–1.3 productive, 1.3–1.5 ramping quickly, over 1.5 a sharp jump).
-Hover over it for the working.
+A second line, **Next 7 days**, works the same way for today and the 6 days after as Coach has planned them:
+today's run (or today's workout if you haven't run yet) plus the planned workouts ÷ the average of those 7 days and the 21 before.
+Hover over either for the working.
 
 Click (or press Enter on) a workout to see its steps, like Garmin Connect's workout page: an effort
 profile, then each step with its duration or distance, pace target, and an estimated distance. Repeats are grouped.

@@ -345,8 +345,8 @@
 
   // Weekly total (Mon–Sun) = what you've actually run this week + estimates for the workouts still to come.
   // A day you've already run counts its real distance; missed past workouts count nothing.
-  function renderWeekTotal(ws, first, last, all, today, ranOn) {
-    ws = ws.filter((w) => w.date >= first && w.date <= last);
+  function renderWeekTotal(planned, first, last, all, today, ranOn) {
+    const ws = planned.filter((w) => w.date >= first && w.date <= last);
     if (!ws.length) { $("#plan-total").innerHTML = ""; return; }
     const doneRuns = all.filter((r) => { const k = dayKey(r.date); return k >= first && k <= last && k <= today; });
     const doneM = doneRuns.reduce((t, r) => t + r.distance_m, 0);
@@ -369,19 +369,36 @@
     const prev3 = all.filter((r) => r.date >= back3 && r.date < monday).reduce((t, r) => t + r.distance_m, 0);
     const chronic = (prev3 + total) / 4;
     const endDay = "Sunday";
-    const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic, end: endDay } : null;
+    const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic, end: endDay,
+      what: "This week (done + planned)", avg: "average of this week and the 3 before" } : null;
+    // and the next 7 days from today, as planned: today's run (or today's workout if you haven't run yet) + the 6 days after
+    const end7 = (() => { const x = new Date(today + "T00:00"); x.setDate(x.getDate() + 6); return x; })();
+    const runsToday = all.filter((r) => dayKey(r.date) === today);
+    const ahead7 = planned.filter((w) => !w.rest && !isSkipped(w) && w.date <= dayKey(end7)
+      && (w.date > today || (w.date === today && !ranOn.has(today))));
+    const total7 = runsToday.reduce((t, r) => t + r.distance_m, 0) + ahead7.reduce((t, w) => t + (w.est_m || 0), 0);
+    const from21 = new Date(today + "T00:00"); from21.setDate(from21.getDate() - 21);
+    const prev21 = all.filter((r) => r.date >= from21 && dayKey(r.date) < today).reduce((t, r) => t + r.distance_m, 0);
+    const chronic7 = (prev21 + total7) / 4;
+    const unplanned7 = dayKey(end7) > (planned.at(-1)?.date || today);
+    const load7 = chronic7 > 0 ? { a: total7, c: chronic7, v: total7 / chronic7, end: dfmt(end7, { weekday: "long" }),
+      what: "Next 7 days (today + planned)", avg: "average of these 7 days and the 21 before" } : null;
     const nowLoad = acwrSeries(all).at(-1);
-    state.weekLoad = load;
+    state.weekLoads = { week: load, next: load7, now: nowLoad };
+    const loadRow = (k, label, l, note = "") => l ? `<div class="wt-load-row" data-load="${k}" tabindex="0">
+        <span class="wt-sub">${label}</span>
+        <span class="load-chip ${acwrZone(l.v)[0]}">≈${l.v.toFixed(2)} by ${l.end} · ${acwrZone(l.v)[1]}</span>
+        ${loadMeter(l.v, nowLoad?.v)}${note}</div>` : "";
     $("#plan-total").innerHTML = `
       <div class="wt-head">
         <div><span class="wt-label">This week</span><b>≈${dist(total)} ${state.unit}</b><span class="wt-time">${mins(doneS + planS)}</span></div>
         <div class="wt-prev">Last week ${dist(prevM)} ${state.unit}</div>
       </div>
-      ${load ? `<div class="wt-load" id="wt-load" tabindex="0">
-        <span class="wt-label">Training load</span>
-        <span class="load-chip ${acwrZone(load.v)[0]}">≈${load.v.toFixed(2)} by ${load.end} · ${acwrZone(load.v)[1]}</span>
-        ${nowLoad ? `<span class="wt-time">now ${nowLoad.v.toFixed(2)} (last 7 days)</span>` : ""}
-        ${loadMeter(load.v, nowLoad?.v)}
+      ${load || load7 ? `<div class="wt-load">
+        <div class="wt-load-h"><span class="wt-label">Training load</span>
+          ${nowLoad ? `<span class="wt-time" data-load="now" tabindex="0">now ${nowLoad.v.toFixed(2)} (last 7 days)</span>` : ""}</div>
+        ${loadRow("week", "This week", load)}
+        ${loadRow("next", "Next 7 days", load7, unplanned7 ? `<span class="wt-time">not all planned yet</span>` : "")}
       </div>` : ""}
       <div class="wt-bar" role="img" aria-label="${dist(doneM)} ${state.unit} done, about ${dist(planM)} ${state.unit} planned">
         <div class="wt-done" style="width:${pct(doneM)}%"></div><div class="wt-plan" style="width:${pct(planM)}%"></div>
@@ -841,7 +858,10 @@
     if (x.runs.length) openRun(x.runs.at(-1).id); else openWorkout(x.w);
   };
   $("#plan-total").addEventListener("mousemove", (ev) => {
-    if (ev.target.closest("#wt-load") && state.weekLoad) showTip(`<b>Training load by ${state.weekLoad.end}</b>${acwrTip(state.weekLoad, true)}`, ev); else hideTip();
+    const k = ev.target.closest("[data-load]")?.dataset.load, p = k && state.weekLoads?.[k];
+    if (p && k === "now") showTip(`<b>Training load now</b>${acwrTip(p, false)}`, ev);
+    else if (p) showTip(`<b>${k === "next" ? "Next 7 days" : "This week"}: training load by ${p.end}</b>${acwrTip(p, true)}`, ev);
+    else hideTip();
   });
   $("#plan-total").addEventListener("mouseleave", hideTip);
   $("#plan-week").addEventListener("click", tileOpen);
@@ -910,9 +930,9 @@
       [0.8, 1.3, "0.8–1.3", "Productive: building steadily on what your body is used to"],
       [1.3, 1.5, "1.3–1.5", "Ramping quickly: fine for a week, watch for niggles"],
       [1.5, Infinity, "Over 1.5", "Sharp jump: injury risk rises noticeably"]];
-    return `<span class="muted">How this week's running compares with what you're used to.</span>
+    return `<span class="muted">How this running compares with what you're used to.</span>
       <div class="tip-calc">${projected
-        ? `This week (done + planned) <b>≈${dist(p.a)} ${state.unit}</b> ÷ average of this week and the 3 before <b>≈${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b> by ${p.end}`
+        ? `${p.what} <b>≈${dist(p.a)} ${state.unit}</b> ÷ ${p.avg} <b>≈${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b> by ${p.end}`
         : `Last 7 days <b>${dist(p.a)} ${state.unit}</b> ÷ average week over the last 28 days <b>${dist(p.c)} ${state.unit}</b> = <b>${p.v.toFixed(2)}</b>`}</div>
       <table class="tip-zones">${zones.map(([lo, hi, r, d]) => `<tr class="${p.v >= lo && p.v < hi ? "on" : ""}"><td>${r}</td><td>${d}</td></tr>`).join("")}</table>
       <span class="muted">Based on distance only, so a week of hard intervals counts the same as easy running.</span>`;
