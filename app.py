@@ -376,10 +376,19 @@ def plan():
     if app.config["DEMO"]:
         return jsonify({"plan": None})
     try:
-        return jsonify({"plan": garmin_sync.load_plan(), "skipped": _skipped()})
+        return jsonify({"plan": garmin_sync.load_plan(), "skipped": _skipped(), "earlier": _earlier_this_week()})
     except Exception as e:
         log.exception("Fetching training plan failed")
         return jsonify({"plan": None, "error": str(e)})
+
+
+def _earlier_this_week() -> list[dict]:
+    """What Coach had planned for the days of this week (from Monday) that have gone: Coach only lists today
+    onwards, so these come from the plan history saved at each sync (its latest version of each day)."""
+    today = datetime.now().date()
+    monday = (today - timedelta(days=today.weekday())).isoformat()
+    hist = garmin_sync.load_plan_history()
+    return [hist[d][-1] for d in sorted(hist) if monday <= d < today.isoformat() and hist[d]]
 
 
 def _skipped() -> list[str]:

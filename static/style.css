@@ -557,3 +557,14 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .cf-seg button { font-size: 12px; padding: 3px 9px; }
 .cf-val { font-size: 13.5px; line-height: 1.45; }
 .cf-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+
+/* schedule: this calendar week and next */
+.week-h { font-size: 13px; font-weight: 700; margin: 14px 0 8px; display: flex; gap: 8px; align-items: baseline; }
+.week-h:first-child { margin-top: 0; }
+.week-h span { font-weight: 500; color: var(--text-secondary); font-size: 12px; }
+.day .wrun { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day.done { background: color-mix(in srgb, var(--series-1) 8%, var(--surface-2)); }
+.day.past.done { opacity: .85; }
+.day.missed .wname, .day.missed .wdesc, .day.missed .wdur { text-decoration: line-through; text-decoration-color: var(--text-secondary); }
+.day .tag.miss { border-style: dashed; }
+.day.notyet .wname { font-weight: 500; font-size: 13px; color: var(--text-secondary); }

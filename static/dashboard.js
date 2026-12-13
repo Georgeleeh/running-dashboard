@@ -286,38 +286,68 @@
       return `<div class="seg ${cls}" style="flex:${days}" title="${PHASE_NAMES[p.phase] || p.phase}: ${dfmt(d(p.start))} – ${dfmt(d(p.end))}">${label}</div>`;
     }).join("") + `<div class="today" style="left:calc(${Math.min(100, Math.max(0, ((d(today) - t0) / span) * 100))}% - 1px)" title="Today"></div>`;
 
-    // this week's days; a day counts as done if Garmin says so or you ran that day
+    // this calendar week and next (Mon–Sun). Coach lists today onwards; the days already gone this week
+    // come from what it had planned for them (state.earlier). A day is done if Garmin says so or you ran that day.
     const ranOn = state.ranOn = new Set(all.map((r) => dayKey(r.date)));
     const gymOn = new Set(allSessions().map((x) => dayKey(x.date)));
-    renderWeekTotal(plan, all, today, ranOn);
-    $("#plan-week").innerHTML = (plan.workouts || []).map((w, i) => {
-      const isToday = w.date === today, past = w.date < today;
-      const done = !w.rest && (/^COMPLETE/.test(w.status || "") || ranOn.has(w.date));
-      const skipped = !done && isSkipped(w);
+    const runsOn = new Map();
+    for (const r of all) { const k = dayKey(r.date); runsOn.set(k, [...(runsOn.get(k) || []), r]); }
+    const coach = plan.workouts || [];
+    const planned = [...(state.earlier || []).filter((w) => !coach.some((c) => c.date === w.date)), ...coach];
+    const lastPlanned = coach.at(-1)?.date || today;
+    const mon = mondayOf(d(today));
+    const days = state.days = [...Array(14)].map((_, i) => {
+      const x = new Date(mon); x.setDate(x.getDate() + i);
+      const k = dayKey(x), ws = planned.filter((w) => w.date === k);
+      return { k, w: ws.find((w) => !w.rest) || ws[0] || null, runs: runsOn.get(k) || [] };
+    });
+    renderWeekTotal(planned, days[0].k, days[6].k, all, today, ranOn);
+    const tile = (x, i) => {
+      const { k, w, runs } = x, isToday = k === today, past = k < today;
+      const rest = !w || w.rest, ran = runs.length > 0;
+      const done = ran || (!rest && /^COMPLETE/.test(w.status || ""));
+      const skipped = !done && !rest && isSkipped(w);
+      const missed = !done && !rest && !skipped && past;
+      const notYet = !w && !ran && k > lastPlanned;
       const tags = [];
       if (done) tags.push('<span class="tag ok">✓ Done</span>');
       else if (skipped) tags.push('<span class="tag skip">Skipping</span>');
-      else if (past && !w.rest) tags.push('<span class="tag">Missed</span>');
-      if (w.key) tags.push('<span class="tag">Key</span>');
-      if (w.long) tags.push('<span class="tag">Long run</span>');
-      if (gymOn.has(w.date)) tags.push('<span class="tag st">Strength</span>');
-      const date = d(w.date);
-      const open = !w.rest ? ` role="button" tabindex="0" data-w="${i}" aria-label="Show details for ${escapeHtml(w.name)}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
-      return `<div class="day${w.rest ? " rest" : ""}${isToday ? " today" : ""}${past ? " past" : ""}${done ? " done" : ""}${skipped ? " skipped" : ""}${open ? " clickable" : ""}"${open}>
+      else if (missed) tags.push('<span class="tag miss">Missed</span>');
+      if (!rest && w.key) tags.push('<span class="tag">Key</span>');
+      if (!rest && w.long) tags.push('<span class="tag">Long run</span>');
+      if (gymOn.has(k)) tags.push('<span class="tag st">Strength</span>');
+      let body;
+      if (ran) {   // what you actually did, with the plan underneath
+        const m = runs.reduce((t, r) => t + r.distance_m, 0), s = runs.reduce((t, r) => t + (r.duration_s || 0), 0);
+        const paced = runs.filter((r) => !noPace(r)), pm = paced.reduce((t, r) => t + r.distance_m, 0);
+        const pace = pm ? fmtPace(paced.reduce((t, r) => t + r.duration_s, 0) / (pm / perUnit())) : "";
+        body = `<div class="wname">${escapeHtml(runs.length === 1 ? runs[0].label || runs[0].name || "Run" : `${runs.length} runs`)}</div>
+          <div class="wrun">${dist(m, 2)} ${state.unit} · ${fmtDur(s)}${pace ? ` · ${pace} /${state.unit}` : ""}</div>
+          ${!rest ? `<div class="wdur">Planned: ${escapeHtml(w.name)}${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}</div>` : ""}`;
+      } else if (!rest) {
+        body = `<div class="wname">${escapeHtml(w.name)}</div>
+          ${w.description ? `<div class="wdesc">${escapeHtml(nice(w.description))}</div>` : ""}
+          ${w.duration_s || w.est_s ? `<div class="wdur">${mins(w.est_s || w.duration_s)}${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}</div>` : ""}`;
+      } else body = `<div class="wname">${notYet ? "Not planned yet" : "Rest day"}</div>`;
+      const date = d(k), open = ran || !rest;
+      const attrs = open ? ` role="button" tabindex="0" data-day="${i}" aria-label="${ran ? "Show the run" : `Show details for ${escapeHtml(w.name)}`}, ${dfmt(date, { weekday: "long", day: "numeric", month: "long" })}"` : "";
+      const cls = ["day", rest && !ran && "rest", notYet && "notyet", isToday && "today", past && "past", done && "done",
+        skipped && "skipped", missed && "missed", open && "clickable"].filter(Boolean).join(" ");
+      return `<div class="${cls}"${attrs}>
         <div class="dow"><span>${dfmt(date, { weekday: "short", day: "numeric" })}</span>${isToday ? "<em>Today</em>" : ""}</div>
-        <div class="wname">${w.rest ? "Rest day" : escapeHtml(w.name)}</div>
-        ${w.description ? `<div class="wdesc">${escapeHtml(nice(w.description))}</div>` : ""}
-        ${w.duration_s || w.est_s ? `<div class="wdur">${mins(w.est_s || w.duration_s)}${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}</div>` : ""}
-        <div class="tags">${tags.join("")}</div></div>`;
-    }).join("");
+        ${body}<div class="tags">${tags.join("")}</div></div>`;
+    };
+    const range = (a, b) => `${dfmt(d(a), { day: "numeric", month: "short" })} – ${dfmt(d(b), { day: "numeric", month: "short" })}`;
+    $("#plan-week").innerHTML = [0, 1].map((n) => `
+      <h3 class="week-h">${n ? "Next week" : "This week"} <span>${range(days[n * 7].k, days[n * 7 + 6].k)}</span></h3>
+      <div class="week">${days.slice(n * 7, n * 7 + 7).map((x, j) => tile(x, n * 7 + j)).join("")}</div>`).join("");
   }
 
-  // Weekly total = what you've actually run this week + estimates for the workouts still to come.
+  // Weekly total (Mon–Sun) = what you've actually run this week + estimates for the workouts still to come.
   // A day you've already run counts its real distance; missed past workouts count nothing.
-  function renderWeekTotal(plan, all, today, ranOn) {
-    const ws = plan.workouts || [];
+  function renderWeekTotal(ws, first, last, all, today, ranOn) {
+    ws = ws.filter((w) => w.date >= first && w.date <= last);
     if (!ws.length) { $("#plan-total").innerHTML = ""; return; }
-    const first = ws[0].date, last = ws.at(-1).date;
     const doneRuns = all.filter((r) => { const k = dayKey(r.date); return k >= first && k <= last && k <= today; });
     const doneM = doneRuns.reduce((t, r) => t + r.distance_m, 0);
     const doneS = doneRuns.reduce((t, r) => t + (r.duration_s || 0), 0);
@@ -338,7 +368,7 @@
     const monday = new Date(first + "T00:00"), back3 = new Date(monday); back3.setDate(back3.getDate() - 21);
     const prev3 = all.filter((r) => r.date >= back3 && r.date < monday).reduce((t, r) => t + r.distance_m, 0);
     const chronic = (prev3 + total) / 4;
-    const endDay = dfmt(new Date(last + "T00:00"), { weekday: "long" });   // Coach weeks don't always end on Sunday
+    const endDay = "Sunday";
     const load = chronic > 0 ? { a: total, c: chronic, v: total / chronic, end: endDay } : null;
     const nowLoad = acwrSeries(all).at(-1);
     state.weekLoad = load;
@@ -804,9 +834,11 @@
   $("#wkt").addEventListener("click", (e) => { if (e.target.id === "wkt") closeWorkout(); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#wkt").hidden) closeWorkout(); });
   const tileOpen = (e) => {
-    const t = e.target.closest(".day[data-w]"); if (!t) return;
+    const t = e.target.closest(".day[data-day]"); if (!t) return;
     if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault(); state.lastTile = t; openWorkout(state.plan.workouts[+t.dataset.w]);
+    e.preventDefault(); state.lastTile = t;
+    const x = state.days[+t.dataset.day];
+    if (x.runs.length) openRun(x.runs.at(-1).id); else openWorkout(x.w);
   };
   $("#plan-total").addEventListener("mousemove", (ev) => {
     if (ev.target.closest("#wt-load") && state.weekLoad) showTip(`<b>Training load by ${state.weekLoad.end}</b>${acwrTip(state.weekLoad, true)}`, ev); else hideTip();
@@ -1803,7 +1835,7 @@
   showPage();
   load("/api/runs");
   const loadPlan = () => fetch("/api/plan").then((r) => r.json())
-    .then((b) => { state.plan = b.plan; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); })
+    .then((b) => { state.plan = b.plan; state.earlier = b.earlier || []; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); })
     .catch(() => { state.planLoaded = true; render(); });
   loadPlan();
   const loadPred = () => fetch("/api/predictions").then((r) => r.json())

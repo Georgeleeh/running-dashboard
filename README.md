@@ -203,10 +203,15 @@ To disconnect the API, delete `~/.strava/tokens.json` and revoke the app at <htt
 If you have an active running plan in Garmin Connect, such as a Garmin Coach plan, a panel at the top shows:
 - the plan's name, current phase, week number and a countdown to race day
 - a timeline of the plan's phases (Base, Build, Peak, Taper) with a marker for today
-- this week's suggested workouts: name, target (e.g. 3×8:00 @ 5:45/km), estimated duration, and Key and Long-run flags.
-  A workout is marked ✓ Done if Garmin says it's complete or you ran that day. Past workouts you didn't do show as Missed.
+- this calendar week and next (Monday to Sunday), one tile per day:
+  - **Done:** what you actually ran (distance, time, pace) with the workout that was planned. Click it to open the run.
+    A day also counts as done if Garmin says the workout is complete.
+  - **Missed:** past planned workouts you didn't run are crossed out.
+  - **Today and ahead:** Coach's workouts: name, target (e.g. 3×8:00 @ 5:45/km), estimated duration, and Key and Long-run flags.
+  - Coach only lists today onwards, so this week's earlier days use what it had planned on earlier syncs (`plan_history.json`).
+    Days past the end of Coach's 7-day plan show "Not planned yet".
 
-Above the days, **This week** adds up the distance you've already run this week (every run, plan or not)
+Above the days, **This week** (Monday to Sunday) adds up the distance you've already run this week (every run, plan or not)
 and the estimated distance of the workouts still to come, including today's if you haven't run yet.
 It also shows the total time, last week's distance for comparison, and how many workouts you missed.
 **Training load** shows the acute:chronic ratio you'd reach by Sunday if you do the rest of the week's workouts:
