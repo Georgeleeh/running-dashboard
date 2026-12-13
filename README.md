@@ -386,10 +386,13 @@ longest hold.
 
 ## Route maps
 
-A run's pop-up shows its route on an OpenStreetMap map, with the start (green), finish (red) and a marker at each km or
-mile. Routes come from the same original watch files that best efforts are read from: Sync downloads them from Garmin
+A run's pop-up shows its route in orange on a quiet map coloured to match the dashboard (light or dark, following your
+device), with the start (green), finish (chequered flag) and a marker at each km or mile. Routes come from the same original watch files that best efforts are read from: Sync downloads them from Garmin
 (up to 60 runs per sync, newest first, so a fresh install fills in over a couple of syncs), and `strava_import.py`
 saves the ones in your Strava export. They're kept slimmed down (a point every ~8 m, a few KB each) in
-`data/tracks/` (or `runlog-data/tracks/` in Docker). Treadmill runs have no GPS, so they have no map. The map
-tiles load from openstreetmap.org in your browser; nothing about your runs is sent to it beyond which tiles to show.
+`data/tracks/` (or `runlog-data/tracks/` in Docker). Treadmill runs have no GPS, so they have no map.
+
+The map is [OpenFreeMap](https://openfreemap.org)'s OpenStreetMap data (free, no account or key), drawn in your browser
+by [MapLibre](https://maplibre.org) (5.24.1, BSD licence, kept in `static/vendor/maplibre/`). If the map data can't be reached,
+the map falls back to plain openstreetmap.org tiles. Nothing about your runs is sent to them beyond which part of the map to show.
 

@@ -521,36 +521,90 @@
     const n = TILE * 2 ** z, s = Math.sin((lat * Math.PI) / 180);
     return [((lon + 180) / 360) * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
   };
+  // The map: OpenFreeMap's vector map (OpenStreetMap data, no key needed) drawn in the browser by MapLibre, recoloured
+  // to sit on the dashboard's cards. If MapLibre or the style can't load, it falls back to plain OpenStreetMap tiles.
+  const OFM = (s) => `https://tiles.openfreemap.org/styles/${s}`;
+  const MAP_SKINS = {
+    quiet: { vector: true, light: OFM("positron"), dark: OFM("dark") },
+    osm: { light: (x, y, z) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png` },
+  };
+  const darkUI = () => matchMedia("(prefers-color-scheme: dark)").matches;
+  let mlLoading;
+  const loadMapLibre = () => window.maplibregl ? Promise.resolve() : (mlLoading ||= new Promise((res, rej) => {
+    const dir = "/static/vendor/maplibre", css = document.createElement("link");   // MapLibre 5.24.1, kept in the app
+    css.rel = "stylesheet"; css.href = `${dir}/maplibre-gl.css`; document.head.append(css);
+    const js = document.createElement("script");
+    js.src = `${dir}/maplibre-gl.js`; js.onload = res; js.onerror = () => { mlLoading = null; rej(); };
+    document.head.append(js);
+  }));
+  // nudge a vector style towards the dashboard: its background and water in the card's colours, parks a quiet green
+  function tuneStyle(map, host, dark) {
+    const land = getComputedStyle(host).getPropertyValue("--surface-2").trim() || (dark ? "#222324" : "#f0f1f3");
+    const colours = dark
+      ? { land, water: "#14181c", park: "#202a23", residential: "#262729" }
+      : { land, water: "#b8cfe0", park: "#d6e4cc", residential: "#e8e9eb" };
+    for (const l of map.getStyle().layers) {
+      try {
+        if (l.type === "background") map.setPaintProperty(l.id, "background-color", colours.land);
+        else if (l.type !== "fill") continue;
+        else if (/^water/.test(l.id)) map.setPaintProperty(l.id, "fill-color", colours.water);
+        else if (/park|wood|grass|forest|meadow/.test(l.id)) map.setPaintProperty(l.id, "fill-color", colours.park);
+        else if (/residential|ice_shelf|pier/.test(l.id)) map.setPaintProperty(l.id, "fill-color", /residential/.test(l.id) ? colours.residential : colours.land);
+      } catch { /* layer without that property */ }
+    }
+  }
   async function drawRoute(host, key) {
-    let pts;
-    try {
+    let pts = host._pts;
+    if (!pts) try {
       const res = await fetch(`/api/tracks/${encodeURIComponent(key)}`);
       if (!res.ok) throw new Error();
-      pts = await res.json();
+      pts = host._pts = await res.json();
     } catch { host.remove(); return; }
     if (!host.isConnected || pts.length < 2) { host.remove(); return; }
+    host._map?.remove(); host._map = null;
     const W = host.clientWidth, H = host.clientHeight, pad = 24;
     const lats = pts.map((p) => p[0]), lons = pts.map((p) => p[1]);
     const [s0, n0, w0, e0] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
-    let z = 17;                                    // the closest zoom that fits the whole route
-    for (; z > 3; z--) {
-      const [x1, y1] = project(n0, w0, z), [x2, y2] = project(s0, e0, z);
-      if (x2 - x1 <= W - 2 * pad && y2 - y1 <= H - 2 * pad) break;
+    const latC = (s0 + n0) / 2, lonC = (w0 + e0) / 2;
+    let skinKey = "quiet", skin = MAP_SKINS.quiet;
+    const dark = darkUI();
+    let base = "", toXY, zoom;
+    if (skin.vector) {
+      try {
+        await loadMapLibre();
+        host.innerHTML = `<div class="vmap"></div>`;
+        const map = host._map = new maplibregl.Map({ container: host.firstChild, style: (dark && skin.dark) || skin.light,
+          bounds: [[w0, s0], [e0, n0]], fitBoundsOptions: { padding: pad + 4 }, interactive: false, attributionControl: false,
+          fadeDuration: 0 });
+        await new Promise((res, rej) => { map.once("load", res); map.once("error", rej); });
+        tuneStyle(map, host, dark);
+        toXY = (p) => { const q = map.project([p[1], p[0]]); return [q.x, q.y]; };
+        zoom = Math.round(map.getZoom());
+      } catch { skinKey = "osm"; skin = MAP_SKINS.osm; host.innerHTML = ""; }
     }
-    const [cx1, cy1] = project(n0, w0, z), [cx2, cy2] = project(s0, e0, z);
-    const ox = (cx1 + cx2) / 2 - W / 2, oy = (cy1 + cy2) / 2 - H / 2;   // world pixel at the map's top-left
-    // Sharper tiles on high-density screens: fetch one zoom level up and show them at half size.
-    const tz = Math.min(19, z + (devicePixelRatio > 1 ? 1 : 0)), k = 2 ** (tz - z), size = TILE / k;
-    const n = 2 ** tz;
-    let tiles = "";
-    for (let ty = Math.floor(oy / size); ty * size < oy + H; ty++) {
-      for (let tx = Math.floor(ox / size); tx * size < ox + W; tx++) {
-        if (ty < 0 || ty >= n) continue;
-        tiles += `<img src="https://tile.openstreetmap.org/${tz}/${((tx % n) + n) % n}/${ty}.png" alt="" loading="lazy"
-          style="left:${tx * size - ox}px;top:${ty * size - oy}px;width:${size}px;height:${size}px">`;
+    if (!skin.vector) {
+      host.innerHTML = "";
+      let z = 17;                                    // the closest zoom that fits the whole route
+      for (; z > 3; z--) {
+        const [x1, y1] = project(n0, w0, z), [x2, y2] = project(s0, e0, z);
+        if (x2 - x1 <= W - 2 * pad && y2 - y1 <= H - 2 * pad) break;
       }
+      const [cx1, cy1] = project(n0, w0, z), [cx2, cy2] = project(s0, e0, z);
+      const ox = (cx1 + cx2) / 2 - W / 2, oy = (cy1 + cy2) / 2 - H / 2;   // world pixel at the map's top-left
+      // Sharper tiles on high-density screens: fetch one zoom level up and show them at half size.
+      const tz = Math.min(19, z + (devicePixelRatio > 1 ? 1 : 0)), k = 2 ** (tz - z), size = TILE / k, n = 2 ** tz;
+      for (let ty = Math.floor(oy / size); ty * size < oy + H; ty++) {
+        for (let tx = Math.floor(ox / size); tx * size < ox + W; tx++) {
+          if (ty < 0 || ty >= n) continue;
+          base += `<img src="${skin.light(((tx % n) + n) % n, ty, tz)}" alt="" loading="lazy"
+            style="left:${tx * size - ox}px;top:${ty * size - oy}px;width:${size}px;height:${size}px">`;
+        }
+      }
+      base = `<div class="tiles">${base}</div>`;
+      toXY = (p) => { const [x, y] = project(p[0], p[1], z); return [x - ox, y - oy]; };
+      zoom = z;
     }
-    const xy = pts.map((p) => { const [x, y] = project(p[0], p[1], z); return [x - ox, y - oy]; });
+    const xy = pts.map(toXY);
     const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
     // a marker at each whole km/mile, in your units
     const marks = [];
@@ -559,16 +613,21 @@
     }
     const every = Math.max(1, Math.ceil(marks.length / 12));   // don't crowd long runs
     const [sx, sy] = xy[0], [fx, fy] = xy.at(-1);
-    const latC = (s0 + n0) / 2, lonC = (w0 + e0) / 2;
-    host.innerHTML = `<div class="tiles">${tiles}</div>
+    // the finish as a chequered flag disc, like Strava's
+    const flag = `<g class="finish"><circle cx="${fx}" cy="${fy}" r="7.5"/>
+        <clipPath id="fin-clip"><circle cx="${fx}" cy="${fy}" r="6"/></clipPath>
+        <g clip-path="url(#fin-clip)">${[0, 1, 2, 3].flatMap((i) => [0, 1, 2, 3].map((j) => (i + j) % 2
+          ? `<rect x="${fx - 6 + i * 3}" y="${fy - 6 + j * 3}" width="3" height="3"/>` : "")).join("")}</g></g>`;
+    host.className = `map skin-${skinKey}${dark && !skin.vector ? " filtered" : ""}`;
+    host.insertAdjacentHTML("beforeend", `${base}
       <svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
         <polyline points="${line}" class="route-halo"/><polyline points="${line}" class="route"/>
-        ${marks.filter((_, i) => (i + 1) % every === 0).map(([[x, y], km]) => `<g class="km"><circle cx="${x}" cy="${y}" r="8"/><text x="${x}" y="${y + 3.5}">${km}</text></g>`).join("")}
-        <circle cx="${fx}" cy="${fy}" r="6" class="finish"/><circle cx="${sx}" cy="${sy}" r="6" class="start"/>
+        ${marks.filter((_, i) => (i + 1) % every === 0).map(([[x, y], km]) => `<g class="km"><circle cx="${x}" cy="${y}" r="7.5"/><text x="${x}" y="${y + 3}">${km}</text></g>`).join("")}
+        ${flag}<circle cx="${sx}" cy="${sy}" r="6" class="start"/>
       </svg>
-      <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${z}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
-        © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>`;
-    host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish in red`);
+      <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${zoom}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
+        ${skin.vector ? `<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` : ""}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>`);
+    host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish chequered`);
   }
 
   // ---------- shoes ----------
@@ -842,6 +901,7 @@
 
   function closeWorkout(handled = false) {
     $("#wkt").hidden = true; document.body.classList.remove("modal-open");
+    $("#r-map")?._map?.remove();                  // free the map's WebGL context
     if (state.promptId && handled !== true) (state.newRunsLater ||= new Set()).add(state.promptId);   // ✕ = ask again next visit
     if (state.conflictId && handled !== true) (state.conflictsLater ||= new Set()).add(state.conflictId);
     state.promptId = state.conflictId = null;
