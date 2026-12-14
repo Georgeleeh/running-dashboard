@@ -340,8 +340,25 @@ the home-screen app keeps its own sign-in, separate from Safari's, for 90 days a
 
 Add it from your HTTPS address if you have one. When you come back to the
 app after a few minutes, it reloads the latest data, so runs the background sync (`SYNC_EVERY_HOURS`) has picked up
-appear, along with **How did it go?** for any new ones. Tap **Sync** to fetch from Garmin straight away. On a phone the
-page tabs are one row you can swipe sideways, and the header scrolls away with the page.
+appear. Tap **Sync** to fetch from Garmin straight away.
+
+### The phone layout
+
+On a phone (or any screen up to 700 px wide) the page tabs give way to a floating, see-through tab bar at the bottom
+with three sections; the web version keeps its usual tabs along the top.
+
+- **Plan** (home): chips for your next workout, runs waiting for a title and days to race day; then swipeable cards
+  for your streak (weeks in a row with a run or gym session, with a flame once this week has one, and each day's
+  planned distance in its circle), training load now and over the next 7 days, VO₂max on a gauge in Garmin's five
+  ratings for your age, and your marathon prediction (Garmin's, with Run Log's own beside it); then the days of this
+  week and next, one per line, and the plan's phases and training load.
+- **Runs**: distance a week over the last 12 weeks (tap a week for its distance, time and climb), runs waiting for a
+  title and notes as cards (in place of the **How did it go?** pop-up, which the web version still shows), your runs
+  as a feed, and your shoes.
+- **More**: Fitness and stats, PBs, Predictions, Route ideas and Strength, plus units and sign-out.
+
+VO₂max ratings use men's or women's norms: the sync reads which from your Garmin profile, and until then you can
+choose in **More**.
 
 ### Offline
 

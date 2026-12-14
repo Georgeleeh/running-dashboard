@@ -465,7 +465,7 @@ def race_predictions():
         **result,
         "history": history,
         "vdot_history": vdot_history,
-        "fitness": {k: fitness.get(k) for k in ("vo2max", "rhr", "hrv", "hrv_now", "fitness_age", "fitness_age_history", "fetched_at")},
+        "fitness": {k: fitness.get(k) for k in ("vo2max", "rhr", "hrv", "hrv_now", "fitness_age", "fitness_age_history", "sex", "fetched_at")},
         "backtest": backtest,
         "garmin": fitness.get("race_predictions"),
         "garmin_history": fitness.get("race_history"),

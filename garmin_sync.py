@@ -395,6 +395,10 @@ def fetch_fitness() -> dict:
             out["hrv_now"] = {k: last.get(k) for k in ("calendarDate", "weeklyAvg", "lastNightAvg", "status", "baseline")}
     except Exception:
         pass
+    try:   # Garmin rates VO2max against men's or women's norms ("MALE" / "FEMALE")
+        out["sex"] = ((client.get_user_profile() or {}).get("userData") or {}).get("gender")
+    except Exception:
+        pass
     try:
         fa = client.get_fitnessage_data(today) or {}
         out["fitness_age"] = {k: fa.get(k) for k in ("chronologicalAge", "fitnessAge", "achievableFitnessAge")}

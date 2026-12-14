@@ -618,3 +618,139 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 @media (max-width: 560px) { .paths-map { height: 360px; } }
 .paths-credit { margin-left: auto; font-size: 11px; }
 .paths-credit a { color: inherit; }
+
+/* ---------- phone app: a floating glass tab bar (Plan, Runs, You), the schedule as home ---------- */
+.tabbar { display: none; }
+.back { display: inline-block; margin: 0 0 10px; color: var(--accent); text-decoration: none; font-weight: 600; font-size: 15px; }
+.glance { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 0 12px; padding: 1px; }
+.glance::-webkit-scrollbar { display: none; }
+.chip-b { flex: none; display: inline-flex; gap: 5px; align-items: baseline; padding: 8px 13px; border-radius: 999px; font: inherit; font-size: 13px;
+  color: var(--text-primary); text-decoration: none; background: var(--surface-1); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+.chip-b b { font-weight: 650; }
+.chip-b.warn { border-color: color-mix(in srgb, var(--series-2) 60%, var(--border)); }
+.chip-b.warn b { color: var(--series-2); }
+.w12 { margin-bottom: 14px; }
+.w12-h { display: flex; justify-content: space-between; align-items: baseline; font-weight: 650; font-size: 14px; }
+.w12-stats { display: flex; gap: 26px; margin: 8px 0 6px; }
+.w12-stats span { display: block; font-size: 12px; color: var(--text-secondary); }
+.w12-stats b { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.w12-stats small { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-left: 1px; }
+.w12-chart { width: 100%; height: auto; display: block; }
+.w12-chart text { font-size: 11px; fill: var(--text-secondary); }
+.w12-chart .gridline { stroke: var(--grid); }
+.w12-area { fill: color-mix(in srgb, var(--series-1) 14%, transparent); }
+.w12-line { fill: none; stroke: var(--series-1); stroke-width: 2.2; stroke-linejoin: round; }
+.w12-guide { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 2 3; }
+.w12-dot { fill: var(--surface-1); stroke: var(--series-1); stroke-width: 2; }
+.w12-dot.on { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 2.5; }
+.w12-chart .hit { fill: transparent; cursor: pointer; }
+.to-name { margin-bottom: 14px; display: grid; gap: 8px; }
+.to-name-h { font-size: 15px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
+.to-name-h span { font-size: 12px; padding: 1px 8px; border-radius: 999px; color: #fff; background: var(--series-2); }
+.nr-card { display: grid; gap: 3px; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border-radius: 14px; cursor: pointer;
+  background: var(--surface-1); border: 1px solid color-mix(in srgb, var(--series-2) 45%, var(--border)); }
+.nr-card b { font-size: 16px; }
+.nr-card-stats { font-variant-numeric: tabular-nums; }
+.nr-card-go { color: var(--accent); font-weight: 600; margin-top: 4px; }
+.you-top h2 { margin: 4px 0 2px; font-size: 24px; }
+.you-top .hint { margin: 0 0 16px; }
+.you-menu, .you-settings { display: grid; background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; margin-bottom: 16px; }
+.you-menu a { display: grid; gap: 1px; padding: 13px 34px 13px 16px; color: inherit; text-decoration: none; position: relative; }
+.you-menu a + a, .you-row + .you-row { border-top: 1px solid var(--border); }
+.you-menu a::after { content: "›"; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-size: 20px; color: var(--text-secondary); }
+.you-menu b { font-size: 15px; }
+.you-menu span { font-size: 12.5px; color: var(--text-secondary); }
+.you-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; margin: 0; }
+
+@media (max-width: 700px) {
+  /* the header shrinks to the name and Sync; the page tabs, units and sign-out move to the tab bar and You */
+  .top { flex-wrap: nowrap; padding-bottom: 10px; }
+  .top .tabs, .top #units, .top form, #meta { display: none; }
+  .top .controls { flex-wrap: nowrap; }
+  .top #range button { padding: 5px 8px; }
+  main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+  .tabbar { display: flex; position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+    bottom: calc(8px + env(safe-area-inset-bottom)); gap: 2px; padding: 5px; border-radius: 999px;
+    background: color-mix(in srgb, var(--surface-1) 58%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .28), inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent); }
+  .tabbar a { display: grid; justify-items: center; gap: 1px; min-width: 76px; padding: 7px 14px 6px; border-radius: 999px;
+    color: var(--text-secondary); text-decoration: none; font-size: 11px; font-weight: 600; }
+  .tabbar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tabbar a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .modal-open .tabbar { display: none; }
+
+  /* Plan: the days first, one line each (date on the left), then the plan's phases, race day and training load */
+  .w12 { padding: 14px 16px; }
+  #plan { display: flex; flex-direction: column; }
+  #plan .weeks { order: -1; margin-bottom: 18px; }
+  .week { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .day { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; min-height: 0; padding: 11px 12px; align-items: start; }
+  .day .dow { grid-row: 1 / span 4; flex-direction: column; gap: 2px; padding-top: 2px; }
+  .day > :not(.dow):not(.tags) { grid-column: 2; }
+  .day .tags { grid-column: 3; grid-row: 1 / span 2; margin: 0; padding: 0; flex-direction: column; align-items: flex-end; }
+  .day .tags:empty { display: none; }
+  .day.rest .wname { font-size: 14px; }
+
+  /* Runs: a feed of cards rather than a wide table */
+  .page[data-page="runs"]:not([hidden]) { display: flex; flex-direction: column; }
+  #shoes-card { order: 2; margin-top: 14px; }   /* your runs first, shoes after them */
+  #runs thead { display: none; }
+  #runs, #runs tbody { display: block; }
+  #runs tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 10px; padding: 12px 14px; margin-bottom: 8px;
+    border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); }
+  #runs td { padding: 0; border: 0; text-align: left; }
+  #runs td:first-child { grid-column: 1 / -1; font-size: 12px; color: var(--text-secondary); }
+  #runs td.name { grid-column: 1 / -1; font-weight: 650; font-size: 15px; margin-bottom: 6px; }
+  #runs td.n { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
+  #runs td:nth-child(6), #runs td:nth-child(7) { display: none; }
+  #runs td.empty { grid-column: 1 / -1; }
+}
+@media (min-width: 701px) { .glance, .w12, .glide, .glide-dots { display: none !important; } }   /* phone-only: the web page keeps its Overview charts */
+
+/* Plan's swipeable cards */
+.glide { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  margin: 0 calc(-14px - env(safe-area-inset-left)) 0; padding: 0 14px; scroll-padding: 0 14px; }
+.glide::-webkit-scrollbar { display: none; }
+.gcard { flex: 0 0 calc(100% - 28px); scroll-snap-align: start; min-height: 178px; display: flex; flex-direction: column; gap: 4px;
+  padding: 14px 16px; border-radius: 16px; background: var(--surface-1); border: 1px solid var(--border); color: inherit; text-decoration: none; }
+.g-h { font-weight: 650; font-size: 14px; }
+.g-big { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.g-big small { font-size: 14px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0; }
+.g-big small.z-low { color: var(--text-secondary); } .g-big small.z-ok { color: #3fb950; }
+.g-big small.z-high { color: var(--series-2); } .g-big small.z-risk { color: var(--critical); }
+.g-sub { font-size: 12.5px; color: var(--text-secondary); line-height: 1.45; }
+.g-sub .up { color: #3fb950; font-weight: 600; } .g-sub .down { color: var(--series-2); font-weight: 600; }
+.gcard .meter { display: block; margin: 8px 0 6px; width: 100%; }
+.g-days { display: flex; justify-content: space-between; margin-top: auto; padding-top: 8px; }
+.g-days span { display: grid; justify-items: center; gap: 3px; font-size: 11px; color: var(--text-secondary); font-weight: 600; }
+.g-days i { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 14px;
+  background: var(--surface-2); color: #fff; }
+.g-days .run i { background: var(--series-1); }
+.g-days .gym i { background: var(--series-3); font-size: 22px; }
+.g-days .today i { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent); }
+.g-days .today { color: var(--accent); }
+.g-days .future i { opacity: .45; }
+.g-gauge { position: relative; width: 210px; max-width: 100%; margin: 2px auto 0; }
+.gauge { width: 100%; display: block; }
+.gauge path { stroke-linecap: butt; }
+.gauge-mk { fill: var(--surface-1); stroke: var(--text-primary); stroke-width: 3; }
+.g-gv { position: absolute; left: 0; right: 0; bottom: 2px; display: grid; justify-items: center; line-height: 1.1; }
+.g-gv b { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.g-gv span { font-size: 13px; font-weight: 650; }
+.gcard:has(.g-gauge) .g-sub { text-align: center; }
+.glide-dots { display: flex; justify-content: center; gap: 6px; margin: 8px 0 12px; }
+.glide-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border); }
+.glide-dots i.on { background: var(--text-secondary); }
+.g-streak { display: flex; align-items: center; gap: 6px; }
+.flame { width: 30px; height: 30px; flex: none; }
+.flame path { fill: none; stroke: var(--text-secondary); stroke-width: 1.6; stroke-linejoin: round; }
+.flame .core { display: none; }
+.flame.lit path { fill: #fc5200; stroke: #fc5200; }
+.flame.lit .core { display: block; fill: #ffb800; stroke: none; }
+.g-days i { width: 34px; height: 34px; }
+.g-days .plan i { background: none; border: 1.5px solid color-mix(in srgb, var(--series-1) 70%, var(--border)); color: var(--text-primary);
+  font-size: 10.5px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.g-days .plan.future i { opacity: 1; }

@@ -7,7 +7,7 @@
     if (res.status === 401) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.hash);
     return res;
   };
-  const state = { data: null, days: 365, unit: localStorage.getItem("unit") || "km",
+  const state = { data: null, days: 28, unit: localStorage.getItem("unit") || "km",
     paceMode: localStorage.getItem("paceMode") || "all", predDist: "marathon", pred: null, tagFilter: "all" };
   const $ = (s) => document.querySelector(s);
   const tip = $("#tip");
@@ -1050,6 +1050,7 @@
   }
   function maybeShowNewRun() {
     if (!$("#wkt").hidden) return;                    // don't interrupt another pop-up
+    if (phone()) return;                              // on a phone they wait as cards on Runs, and a chip on Plan
     state.newRunsLater ||= new Set();
     const queue = (state.data?.new_runs || []).filter((n) => !state.newRunsLater.has(n.id) && allRuns().some((r) => String(r.id) === n.id));
     if (queue.length) openNewRun(queue[0], queue.length);
@@ -1392,17 +1393,19 @@
     const ago = P.history.length > 3 ? P.history[P.history.length - 4] : null;   // ~3 months back
     $("#pred-hint").textContent = `based on ${P.reference.key === "1mi" ? "a 1 mile" : `a ${P.reference.key}`} effort on ${dfmt(parseDate(P.reference.date + " 12:00:00"))} · VDOT ${P.vdot.toFixed(1)}`;
     $("#preds").innerHTML = PRED_DISTANCES.map(([key, name, metres]) => {
-      const p = P.predictions[key], t = head(p), g = P.garmin?.[key];
-      const was = ago?.[key];
+      const p = P.predictions[key], g = P.garmin?.[key];
+      const mm = key === "marathon" ? marathonMain(P) : null, t = mm ? mm.t : head(p);
+      const was = mm ? mm.ago : ago?.[key];
       const delta = was ? t - was : null;
-      const chg = delta == null || Math.abs(delta) < 1 ? `<div class="when">No change in 3 months</div>`
+      const chg = delta == null || Math.abs(delta) < (mm?.garmin ? 60 : 1) ? `<div class="when">No change in 3 months</div>`   // Garmin moves by seconds
         : `<div class="when ${delta < 0 ? "up" : "down"}">${delta < 0 ? "▲" : "▼"} ${fmtT(Math.abs(delta))} ${delta < 0 ? "faster" : "slower"} than 3 months ago</div>`;
       const rows = [
-        g ? ["Garmin", g, "Garmin's prediction from VO2max and recent training"] : null,
+        mm?.garmin ? ["Run Log", head(p), "Run Log's own estimate from your best efforts (VDOT, adjusted for your endurance)"] : null,
+        g && !mm?.garmin ? ["Garmin", g, "Garmin's prediction from VO2max and recent training"] : null,
         p.personal && Math.abs(p.personal - p.vdot) > 1 ? ["VDOT", p.vdot, "If your endurance matched your speed (fully trained for this distance)"] : null,
         ["Riegel", p.riegel, "Classic formula: T₂ = T₁ × (D₂/D₁)^1.06"],
       ].filter(Boolean);
-      return `<div class="pb pred"><div class="label">${name}</div>
+      return `<div class="pb pred"><div class="label">${name}${mm?.garmin ? " · Garmin" : ""}</div>
         <div class="value">${fmtT(t)}</div>
         <div class="pace">${fmtPace(t / (metres / perUnit()))} /${state.unit}</div>
         ${chg}
@@ -1549,6 +1552,211 @@
     ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
     ["easy", "Easy run", (r) => r.tags?.includes("easy")], ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
     ["all_out", "All-out efforts", (r) => r.all_out]];
+  // ---------- phone home: at a glance, the last 12 weeks, runs to name, You ----------
+  const phone = () => matchMedia("(max-width: 700px)").matches;
+  function toName() {
+    return (state.data?.new_runs || []).map((n) => ({ n, r: allRuns().find((x) => String(x.id) === n.id) })).filter((x) => x.r);
+  }
+  // a row of chips at the top of Plan: the next workout, runs waiting for a title, race day
+  function renderGlance() {
+    const host = $("#glance"); if (!host) return;
+    const today = dayKey(new Date()), days = state.schedDays || [];
+    const ni = days.findIndex((x) => x.k >= today && x.w && !x.w.rest && !x.runs.length && !isSkipped(x.w));
+    const chips = [];
+    if (ni >= 0) {
+      const x = days[ni], when = x.k === today ? "today" : dfmt(new Date(x.k + "T00:00"), { weekday: "short" });
+      chips.push(`<button type="button" class="chip-b" data-go="day" data-i="${ni}"><b>${escapeHtml(x.w.name)}</b> ${when}${x.w.est_m ? ` · ≈${dist(x.w.est_m)} ${state.unit}` : ""}</button>`);
+    }
+    const n = toName().length;
+    if (n) chips.push(`<a class="chip-b warn" href="#/runs"><b>${n}</b> run${n === 1 ? "" : "s"} to name</a>`);
+    const p = state.plan;
+    if (p?.end) {
+      const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
+      if (togo >= 0) chips.push(`<button type="button" class="chip-b" data-go="plan"><b>${togo}</b> days to race day</button>`);
+    }
+    host.innerHTML = chips.join("");
+    host.hidden = !chips.length;
+  }
+  $("#glance").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-go]"); if (!b) return;
+    if (b.dataset.go === "day") document.querySelector(`#plan-week [data-day="${b.dataset.i}"]`)?.click();
+    else $("#plan").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  // weekly distance over the last 12 weeks: a line with a dot a week, the picked week's totals above it
+  function renderW12(all) {
+    const host = $("#w12"); if (!host || host.offsetParent === null) return;
+    const mon = mondayOf(new Date());
+    const weeks = [...Array(12)].map((_, i) => { const s = new Date(mon); s.setDate(s.getDate() - 7 * (11 - i)); return { start: s, m: 0, s: 0, e: 0, n: 0 }; });
+    for (const r of all) {
+      const i = Math.round((mondayOf(r.date) - weeks[0].start) / (7 * 864e5));
+      if (i >= 0 && i < 12) { const w = weeks[i]; w.m += r.distance_m; w.s += r.duration_s || 0; w.e += r.elevation_m || 0; w.n++; }
+    }
+    const sel = state.w12Sel ?? 11, w = weeks[sel];
+    const avg = weeks.reduce((t, x) => t + x.m, 0) / 12 / perUnit();
+    host.innerHTML = `<div class="w12-h"><span>${sel === 11 ? "This week" : `Week of ${dfmt(w.start)}`}</span><span class="hint">avg ${avg.toFixed(1)} ${state.unit}/week</span></div>
+      <div class="w12-stats"><div><span>Distance</span><b>${dist(w.m)} <small>${state.unit}</small></b></div>
+        <div><span>Time</span><b>${w.s ? mins(w.s).replace(" min", "<small>m</small>").replace(" h ", "<small>h</small> ") : "0<small>m</small>"}</b></div>
+        <div><span>Elevation</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div></div>`;
+    const W = Math.max(280, host.clientWidth - 32), H = 132, P = { l: 6, r: 46, t: 14, b: 22 };
+    const max = niceMax(Math.max(...weeks.map((x) => x.m / perUnit()), 1));
+    const X = (i) => P.l + 8 + (i * (W - P.l - P.r - 16)) / 11, Y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "w12-chart", role: "img", "aria-label": "Distance each week, last 12 weeks" }, host);
+    for (const v of [0, max / 2, max]) {
+      el("line", { x1: P.l, x2: W - P.r + 4, y1: Y(v), y2: Y(v), class: "gridline" }, svg);
+      el("text", { x: W - P.r + 8, y: Y(v) + 4 }, svg).textContent = v ? `${+v.toFixed(0)} ${state.unit}` : "";
+    }
+    const pts = weeks.map((x, i) => [X(i), Y(x.m / perUnit())]);
+    el("path", { class: "w12-area", d: `M${pts[0][0]},${Y(0)}L${pts.map((p) => p.join(",")).join("L")}L${pts[11][0]},${Y(0)}Z` }, svg);
+    el("line", { class: "w12-guide", x1: pts[sel][0], x2: pts[sel][0], y1: P.t - 6, y2: Y(0) }, svg);
+    el("polyline", { class: "w12-line", points: pts.map((p) => p.join(",")).join(" ") }, svg);
+    weeks.forEach((x, i) => {
+      el("circle", { class: `w12-dot${i === sel ? " on" : ""}`, cx: pts[i][0], cy: pts[i][1], r: i === sel ? 5.5 : 3.5 }, svg);
+      const newMonth = (j) => j > 0 && weeks[j].start.getMonth() !== weeks[j - 1].start.getMonth();
+      if (newMonth(i) || (i === 0 && !newMonth(1) && !newMonth(2)))   // the first week's month only if it has room
+        el("text", { x: pts[i][0], y: H - 5, "text-anchor": "middle" }, svg).textContent = dfmt(x.start, { month: "short" });
+      const hit = el("rect", { class: "hit", x: pts[i][0] - (W / 24), y: 0, width: W / 12, height: H }, svg);
+      const pick = () => { if (state.w12Sel !== i) { state.w12Sel = i; renderW12(all); } };
+      hit.addEventListener("click", pick); hit.addEventListener("mouseenter", pick);
+    });
+  }
+
+  // ---------- Plan's swipeable cards: streak, training load now and over the next 7 days, VO2max, marathon ----------
+  // Garmin's VO2max ratings (its published chart, from the Cooper Institute): the lower edge of fair, good, excellent
+  // and superior for each age group, by sex
+  const VO2_NORMS = {
+    MALE: [[29, 41.7, 45.4, 51.1, 55.4], [39, 40.5, 44.0, 48.3, 54.0], [49, 38.5, 42.4, 46.4, 52.5], [59, 35.6, 39.2, 43.4, 48.9], [69, 32.3, 35.5, 39.5, 45.7], [200, 29.4, 32.3, 36.7, 42.1]],
+    FEMALE: [[29, 36.1, 39.5, 43.9, 49.6], [39, 34.4, 37.8, 42.4, 47.4], [49, 33.0, 36.3, 39.7, 45.3], [59, 30.1, 33.0, 36.7, 41.1], [69, 27.5, 30.0, 33.0, 37.8], [200, 25.9, 28.1, 30.9, 36.7]],
+  };
+  const VO2_BANDS = [["Poor", "#e5484d"], ["Fair", "#f18f2c"], ["Good", "#3fb950"], ["Excellent", "#338ced"], ["Superior", "#a678ef"]];
+  const vo2Sex = () => state.pred?.fitness?.sex || localStorage.getItem("vo2sex");
+  // a half-circle gauge in five equal bands, like Garmin's, with a marker at v (placed within its band)
+  function vo2Gauge(v, edges) {
+    const W = 200, R = 80, cx = 100, cy = 92, sw = 13;
+    const at = (f) => { const a = Math.PI * (1 - f); return [cx + R * Math.cos(a), cy - R * Math.sin(a)]; };
+    const arc = (f0, f1) => { const [x0, y0] = at(f0), [x1, y1] = at(f1); return `M${x0.toFixed(1)},${y0.toFixed(1)}A${R},${R} 0 0 1 ${x1.toFixed(1)},${y1.toFixed(1)}`; };
+    const gap = 0.012;
+    let segs;
+    if (edges) {
+      segs = VO2_BANDS.map(([, c], i) => `<path d="${arc(i / 5 + (i ? gap : 0), (i + 1) / 5 - (i < 4 ? gap : 0))}" stroke="${c}" />`).join("");
+    } else segs = `<path d="${arc(0, 1)}" stroke="var(--grid)" />`;
+    let f = 0.5;
+    if (edges) {
+      const lo = edges[0] - (edges[1] - edges[0]) * 1.5, hi = edges[3] + (edges[3] - edges[2]) * 1.5, e = [lo, ...edges, hi];
+      const k = e.findIndex((x, j) => j > 0 && v < x), i = k < 0 ? 4 : k - 1;   // which band v is in
+      f = Math.min(0.995, Math.max(0.005, (i + Math.min(1, Math.max(0, (v - e[i]) / (e[i + 1] - e[i])))) / 5));
+    }
+    const [mx, my] = at(f);
+    return `<svg viewBox="0 0 ${W} 100" class="gauge" aria-hidden="true"><g fill="none" stroke-width="${sw}">${segs}</g>
+      ${edges ? `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="9" class="gauge-mk" />` : ""}</svg>`;
+  }
+  function vo2Band(v, edges) { const i = edges.findIndex((x) => v < x); return VO2_BANDS[i < 0 ? 4 : i]; }
+
+  // your main marathon prediction is Garmin's when it has one (with its own history for the change over 3 months),
+  // else Run Log's (predictions.py)
+  function marathonMain(P) {
+    const mp = P?.predictions?.marathon, own = mp ? mp.personal ?? mp.vdot : null, g = P?.garmin?.marathon;
+    if (!g && !own) return null;
+    const back = Date.now() - 90 * 864e5;
+    const gAgo = (P.garmin_history || []).filter((h) => h.marathon && h.date && new Date(h.date + "T12:00") <= back).at(-1)?.marathon;
+    const ownAgo = P.history?.length > 3 ? P.history[P.history.length - 4]?.marathon : null;
+    return g ? { t: g, ago: gAgo || null, own, garmin: true } : { t: own, ago: ownAgo, own, garmin: false };
+  }
+  function weekStreak(all) {      // weeks in a row with a run or a gym session; this week counts once it has one
+    const weeks = new Set([...all.map((r) => r.date), ...allSessions().map((x) => x.date)].map((d) => dayKey(mondayOf(d))));
+    const w = mondayOf(new Date());
+    if (!weeks.has(dayKey(w))) w.setDate(w.getDate() - 7);
+    let n = 0;
+    while (weeks.has(dayKey(w))) { n++; w.setDate(w.getDate() - 7); }
+    return n;
+  }
+  function renderGlide(all) {
+    const host = $("#glide"); if (!host || host.offsetParent === null) return;
+    const today = dayKey(new Date()), mon = mondayOf(new Date());
+    const cards = [];
+    // streak, with this week's days
+    const ranOn = new Set(all.map((r) => dayKey(r.date))), gymOn = new Set(allSessions().map((x) => dayKey(x.date)));
+    const wk = [...Array(7)].map((_, i) => { const d = new Date(mon); d.setDate(d.getDate() + i); return d; });
+    const n = weekStreak(all), acts = wk.filter((d) => ranOn.has(dayKey(d)) || gymOn.has(dayKey(d))).length;
+    // what's planned each day this week that you haven't done yet: its estimated distance goes in that day's circle
+    const plannedOn = new Map((state.schedDays || []).slice(0, 7)
+      .filter((x) => x.w && !x.w.rest && x.w.est_m && !isSkipped(x.w) && x.k >= today).map((x) => [x.k, x.w.est_m]));
+    const short = (m) => dist(m, m / perUnit() < 10 ? 1 : 0);
+    cards.push(`<div class="gcard"><div class="g-h">Streak</div>
+      <div class="g-big g-streak"><svg class="flame${n && acts ? " lit" : ""}" viewBox="0 0 24 24" aria-label="${n && acts ? "Streak going this week" : "No activity yet this week"}"><path d="M12 2.5c.6 3.2 2.4 4.9 4 6.7 1.7 1.9 3 3.9 3 6.6a7 7 0 0 1-14 0c0-2.6 1.3-4.6 2.8-6.1.2 1.6.9 2.8 2 3.4-.4-3.9.6-7.4 2.2-10.6Z"/><path class="core" d="M12 21a3 3 0 0 1-3-3c0-1.7 1.2-2.8 2.2-3.9.2 1 .7 1.6 1.4 1.9.2-.9.6-1.7 1.3-2.4.7 1.2 1.1 2.6 1.1 4.4a3 3 0 0 1-3 3Z"/></svg>${n} <small>week${n === 1 ? "" : "s"}</small></div>
+      <div class="g-sub">${acts ? `${acts} active day${acts === 1 ? "" : "s"} this week` : "Nothing yet this week: a run or gym session keeps it going"}</div>
+      <div class="g-days">${wk.map((d) => { const k = dayKey(d), run = ranOn.has(k), gym = gymOn.has(k), plan = !run && plannedOn.get(k);
+        return `<span class="${run ? "run" : gym ? "gym" : plan ? "plan" : ""}${k === today ? " today" : ""}${k > today ? " future" : ""}"
+          ${plan ? `title="≈${dist(plan)} ${state.unit} planned"` : ""}><i>${run ? "✓" : gym ? "•" : plan ? short(plan) : ""}</i>${dfmt(d, { weekday: "narrow" })}</span>`; }).join("")}</div></div>`);
+    // training load: now, and over the next 7 days as planned
+    const L = state.weekLoads || {};
+    if (L.now) cards.push(`<div class="gcard"><div class="g-h">Training load now</div>
+      <div class="g-big">${L.now.v.toFixed(2)} <small class="z-${acwrZone(L.now.v)[0]}">${acwrZone(L.now.v)[1]}</small></div>
+      ${loadMeter(L.now.v)}
+      <div class="g-sub">Last 7 days: ${dist(L.now.a)} ${state.unit}, against ${dist(L.now.c)} ${state.unit} in your average week of the last 4.${L.week ? ` ≈${L.week.v.toFixed(2)} by Sunday if you do this week's plan.` : ""}</div></div>`);
+    if (L.next) cards.push(`<div class="gcard"><div class="g-h">Next 7 days</div>
+      <div class="g-big">≈${L.next.v.toFixed(2)} <small class="z-${acwrZone(L.next.v)[0]}">${acwrZone(L.next.v)[1]}</small></div>
+      ${loadMeter(L.next.v, L.now?.v)}
+      <div class="g-sub">By ${L.next.end}: ≈${dist(L.next.a)} ${state.unit} (today and your planned workouts), against ≈${dist(L.next.c)} ${state.unit} a week.</div></div>`);
+    // VO2max, on Garmin's scale for your age
+    const F = state.pred?.fitness || {}, vo2 = series(F.vo2max).at(-1), age = F.fitness_age?.chronologicalAge, sex = vo2Sex();
+    if (vo2) {
+      const row = sex && age ? VO2_NORMS[sex]?.find((r) => age <= r[0]) : null, edges = row ? row.slice(1) : null;
+      const band = edges ? vo2Band(vo2.v, edges) : null;
+      cards.push(`<a class="gcard" href="#/overview"><div class="g-h">VO₂max</div>
+        <div class="g-gauge">${vo2Gauge(vo2.v, edges)}<div class="g-gv"><b>${vo2.v.toFixed(1)}</b>${band ? `<span style="color:${band[1]}">${band[0]}</span>` : ""}</div></div>
+        <div class="g-sub">${edges ? `For ${sex === "MALE" ? "men" : "women"} aged ${age}, on Garmin's scale · ${dfmt(new Date(vo2.t))}` : "Choose men's or women's ratings in More to see where this sits"}</div></a>`);
+    }
+    // marathon prediction
+    const P = state.pred, mm = marathonMain(P);
+    if (mm) {
+      const { t, ago, own, garmin } = mm, d = ago ? t - ago : null, race = state.plan?.end;
+      cards.push(`<a class="gcard" href="#/predictions"><div class="g-h">Marathon prediction${garmin ? " · Garmin" : ""}</div>
+        <div class="g-big">${fmtDur(Math.round(t))}</div>
+        <div class="g-sub">${fmtPace(t / (42195 / perUnit()))} /${state.unit}${garmin && own ? ` · Run Log's own estimate ${fmtDur(Math.round(own))}` : ""}</div>
+        <div class="g-sub">${d == null || Math.abs(d) < 60 ? "About the same as 3 months ago" : `<span class="${d < 0 ? "up" : "down"}">${fmtDur(Math.round(Math.abs(d)))} ${d < 0 ? "faster" : "slower"}</span> than 3 months ago`}${race ? ` · race day ${dfmt(new Date(race + "T00:00"), { day: "numeric", month: "short" })}` : ""}</div></a>`);
+    }
+    const x = host.scrollLeft;
+    host.innerHTML = cards.join("");
+    host.scrollLeft = x;
+    $("#glide-dots").innerHTML = cards.map(() => "<i></i>").join("");
+    glideDot();
+  }
+  const glideDot = () => {
+    const host = $("#glide"), c = host.firstElementChild; if (!c) return;
+    const i = Math.round(host.scrollLeft / (c.offsetWidth + 10));
+    $("#glide-dots").querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === i));
+  };
+  $("#glide").addEventListener("scroll", glideDot, { passive: true });
+
+  // runs waiting for a title and description: a card each at the top of Runs, opening the same form as the pop-up
+  function renderToName() {
+    const host = $("#to-name"); if (!host) return;
+    const q = toName();
+    host.innerHTML = q.length ? `<h2 class="to-name-h">To name <span>${q.length}</span></h2>` + q.map(({ n, r }) => `
+      <button type="button" class="nr-card" data-id="${escapeHtml(n.id)}">
+        <span class="hint">${dfmt(r.date, { weekday: "long", day: "numeric", month: "short" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
+        <b>${escapeHtml(r.title || r.name || "Run")}</b>
+        <span class="nr-card-stats">${dist(r.distance_m, 2)} ${state.unit} · ${fmtDur(r.duration_s)}${noPace(r) ? "" : ` · ${fmtPace(paceSec(r))} /${state.unit}`}</span>
+        ${n.workout ? `<span class="hint">Planned: ${escapeHtml(n.workout.name)}</span>` : ""}
+        <span class="nr-card-go">Add title and notes ›</span></button>`).join("") : "";
+    host.hidden = !q.length;
+  }
+  $("#to-name").addEventListener("click", (e) => {
+    const b = e.target.closest(".nr-card"); if (!b) return;
+    const q = toName(), x = q.find((y) => y.n.id === b.dataset.id);
+    if (x) openNewRun(x.n, q.length);
+  });
+
+  // More: who, and the pages that aren't Plan or Runs
+  function renderYou(all) {
+    const host = $("#you-top"); if (!host) return;
+    const synced = state.data.synced_at ? new Date(state.data.synced_at) : null;
+    $("#sex-row").hidden = !!state.pred?.fitness?.sex;   // known from your Garmin profile once synced
+    host.innerHTML = `<h2>${escapeHtml(state.data.athlete || "You")}</h2>
+      <p class="hint">${all.length} runs · ${dist(all.reduce((t, r) => t + r.distance_m, 0), 0)} ${state.unit} in all${synced ? ` · synced ${synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}</p>`;
+  }
+
   function renderTable(runs) {
     const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0];
     $("#tag-filter").innerHTML = TAG_FILTERS.map(([k, name, test]) => {
@@ -2159,15 +2367,21 @@
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength"]);
-  const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : "overview"; };
+  // on a phone the schedule is home, and the pages other than Plan and Runs sit behind More
+  const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
+  const tabOf = (page) => page === "schedule" ? "plan" : page === "runs" ? "runs" : "more";
   function showPage() {
     const page = currentPage();
     document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== page; });
     document.querySelectorAll(".tabs a").forEach((a) => {
       if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
+    document.querySelectorAll(".tabbar a").forEach((a) => {
+      if (a.dataset.tab === tabOf(page)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    $("#back").hidden = !phone() || tabOf(page) !== "more" || page === "more";
     // on a phone the tabs are one swipeable row: keep the current one in view
     const cur = document.querySelector(".tabs a[aria-current]"), row = cur?.parentElement;
     if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: cur.offsetLeft - row.offsetLeft - 16, behavior: "smooth" });
@@ -2192,7 +2406,7 @@
     const stravaTxt = !sv ? "" : sv.connected ? ` · Strava${sv.source === "export" ? " export" : ""}: ${sv.matched} matched${sv.added ? `, ${sv.added} Strava-only` : ""}` : " · Strava not connected";
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
-    renderPlan(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
+    renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderToName(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (currentPage() === "strength") renderStrength();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
@@ -2234,11 +2448,15 @@
     $("#pace-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === "easy"));
   });
   $("#pace-mode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === state.paceMode));
-  seg("#units", "u", (v) => { state.unit = v; localStorage.setItem("unit", v); });
-  $("#units").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.u === state.unit));
+  const setUnit = (v) => { state.unit = v; localStorage.setItem("unit", v);
+    ["#units", "#units2"].forEach((id) => $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.u === v))); };
+  seg("#units", "u", setUnit); seg("#units2", "u", setUnit);
+  seg("#vo2sex", "s", (v) => localStorage.setItem("vo2sex", v));
+  $("#vo2sex").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.s === localStorage.getItem("vo2sex")));
+  setUnit(state.unit);
   $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); loadPathsAgain(); }));
   addEventListener("scroll", hideTip, { passive: true });
-  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(showPage, 120); });   // phone <-> wide can change the home page
 
   showPage();
   load("/api/runs");

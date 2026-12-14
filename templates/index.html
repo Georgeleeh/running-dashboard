@@ -29,10 +29,10 @@
   </nav>
   <div class="controls">
     <div class="seg" role="group" aria-label="Date range" id="range">
-      <button data-days="28">4W</button>
+      <button data-days="28" class="on">4W</button>
       <button data-days="91">3M</button>
       <button data-days="182">6M</button>
-      <button data-days="365" class="on">1Y</button>
+      <button data-days="365">1Y</button>
     </div>
     <div class="seg" role="group" aria-label="Units" id="units">
       <button data-u="km" class="on">km</button>
@@ -56,6 +56,7 @@
 </div>{% endif %}
 
 <main>
+  <a class="back" id="back" href="#/more" hidden>‹ More</a>
   <section class="page" data-page="overview" aria-label="Overview">
     <section class="kpis" id="kpis"></section>
     <div class="grid">
@@ -105,6 +106,9 @@
   </section>
 
   <section class="page" data-page="schedule" aria-label="Workout schedule" hidden>
+    <div class="glance" id="glance" aria-label="At a glance"></div>
+    <div class="glide" id="glide" aria-label="Streak, training load, VO₂max and marathon prediction"></div>
+    <div class="glide-dots" id="glide-dots" aria-hidden="true"></div>
     <section class="card plan" id="plan">
     <div class="card-h">
       <div><h2 id="plan-name"></h2><div class="hint" id="plan-sub"></div></div>
@@ -154,6 +158,8 @@
   </section>
 
   <section class="page" data-page="runs" aria-label="Runs" hidden>
+    <article class="card w12" id="w12" aria-label="Weekly distance, last 12 weeks"></article>
+    <div class="to-name" id="to-name"></div>
     <article class="card wide" id="shoes-card">
       <div class="card-h"><h2>Shoes</h2><span class="hint" id="shoes-hint"></span><button class="linkish online-only" id="shoe-add">+ Add a shoe</button></div>
       <div class="shoes" id="shoes"></div>
@@ -168,6 +174,21 @@
         </table>
       </div>
     </article>
+  </section>
+  <section class="page" data-page="more" aria-label="More" hidden>
+    <div class="you-top" id="you-top"></div>
+    <nav class="you-menu" aria-label="More pages">
+      <a href="#/overview"><b>Fitness and stats</b><span id="you-fit">VDOT, VO₂max, weekly distance, pace trend</span></a>
+      <a href="#/pbs"><b>All-time PBs</b><span id="you-pbs">Your fastest at each distance</span></a>
+      <a href="#/predictions"><b>Predictions</b><span id="you-pred">Race times from your recent running</span></a>
+      <a href="#/routes"><b>Route ideas</b><span>Runs of any distance on roads you like</span></a>
+      <a href="#/strength"><b>Strength</b><span id="you-str">Gym sessions from Hevy</span></a>
+    </nav>
+    <div class="you-settings">
+      <div class="you-row" id="sex-row"><span>VO₂max ratings</span><div class="seg" role="group" aria-label="VO₂max ratings for" id="vo2sex"><button data-s="MALE">Men's</button><button data-s="FEMALE">Women's</button></div></div>
+      <div class="you-row"><span>Units</span><div class="seg" role="group" aria-label="Units" id="units2"><button data-u="km">km</button><button data-u="mi">mi</button></div></div>
+      {% if can_sign_out %}<form method="post" action="/logout" class="you-row online-only"><span>Signed in</span><button class="linkish" type="submit">Sign out</button></form>{% endif %}
+    </div>
   </section>
   <section class="page" data-page="routes" aria-label="Routes" hidden>
     <article class="card wide">
@@ -224,6 +245,11 @@
     </div>
   </section>
 </main>
+<nav class="tabbar" aria-label="Sections">
+  <a href="#/schedule" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Plan</span></a>
+  <a href="#/runs" data-tab="runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h3l3-6 4 8 3-6h3"/></svg><span>Runs</span></a>
+  <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg><span>More</span></a>
+</nav>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <div class="modal" id="wkt" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="wkt-title" id="wkt-body"></div></div>
 <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
