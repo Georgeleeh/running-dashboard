@@ -1915,7 +1915,7 @@
   const garminLink = (id, txt) => `<a href="https://connect.garmin.com/modern/activity/${encodeURIComponent(id)}" target="_blank" rel="noopener">${txt}</a>`;
   const allSessions = () => (state.data?.strength?.sessions || []).filter((s) => s.start)
     .map((s) => ({ ...s, date: parseDate(s.start), label: escapeHtml(s.title || "Strength") }));
-  const sessionKind = (s) => (s.hevy && s.garmin_id ? ["both", "Hevy + watch"] : s.hevy ? ["hevy", "Hevy only"]
+  const sessionKind = (s) => (s.hevy && s.garmin_id ? ["both", `${s.source === "app" ? "Run Log" : "Hevy"} + watch`] : s.hevy ? ["hevy", `${s.source === "app" ? "Run Log" : "Hevy"} only`]
     : s.garmin_id ? ["watch", "Watch only"] : ["echo", "Hevy's copy in Garmin"]);
 
   // Every exercise's history across all sessions: [{date, session, sets}], oldest first.
@@ -2234,10 +2234,12 @@
       ${prompts.map((p) => `<div class="allout s-prompt">${p}</div>`).join("")}
       ${zones}
       ${exHtml ? `<h4 class="r-h4">Exercises</h4><ol class="exs">${exHtml}</ol>` : ""}
-      <p class="foot">${[s.hevy && "Sets from Hevy", s.garmin_id && `heart rate from your watch (${garminLink(s.garmin_id, "open in Garmin Connect ↗")})`,
+      ${sessionActions(s)}
+      <p class="foot">${[s.hevy && (s.source === "app" ? "Sets logged in Run Log" : "Sets from Hevy"), s.garmin_id && `heart rate from your watch (${garminLink(s.garmin_id, "open in Garmin Connect ↗")})`,
         s.hevy_garmin_id && `Hevy's own copy in Garmin is ${garminLink(s.hevy_garmin_id, "here ↗")} (it has no heart rate)`].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase())}${
         s.volume_kg ? ". Volume is weight × reps over working sets; dumbbell moves count one dumbbell, as Hevy logs them" : ""}.${
         Object.keys(before).length || (s.exercises || []).some((e) => e.sets.some(e1rm)) ? " ≈ is an estimated 1-rep max (Epley, sets of 12 reps or fewer)." : ""}</p>`;
+    $("#wkt-body").dataset.sid = s.id;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
   }
@@ -2303,6 +2305,7 @@
   // Put queued (and, in the demo, "saved") edits on top of whatever data was loaded.
   function overlay(data, withOutbox = true) {
     if (!data?.runs) return data;
+    if (withOutbox) for (const it of outbox) if (it.kind === "gym" && it.op.endsWith("workout")) sessionLocal(data, it.op, it.body);   // logged offline
     const demoSaved = data.source === "demo" ? readList(sessionStorage, DEMO_SAVED) : [];
     const byId = new Map(data.runs.map((r) => [String(r.id), r]));
     for (const it of [...demoSaved, ...(withOutbox ? outbox : [])]) {
@@ -2364,6 +2367,7 @@
     }
     if (item.kind === "reviewed") return post(`/api/runs/${enc(item.run)}/reviewed`);
     if (item.kind === "skip") return post("/api/plan/skip", { date: item.date, name: item.name, skip: item.skip });
+    if (item.kind === "gym") return post(`/api/gym/${enc(item.op)}`, item.body);
   }
   // Save an edit: to the server if it can be reached, otherwise queued here. Real errors (bad input) still throw.
   async function saveEdit(item) {
@@ -2567,15 +2571,639 @@
     }).catch(() => {});
   }
 
+  // ---------- Workout: your routines, and logging a gym workout set by set, the way Hevy does ----------
+  // Routines live on the Pi (gym.py). A workout in progress is kept on this phone (localStorage) after every change,
+  // so closing the app or losing signal in the gym loses nothing; it goes to the Pi when you finish (or, offline, from
+  // the outbox once you're back). Logged workouts then show on Strength with your Hevy ones.
+  const GYM_LIVE = "runlog-gym-live";
+  const SET_LABEL = { warmup: "W", drop: "D", failure: "F" };
+  const SET_NAME = { normal: "Normal", warmup: "Warm-up", drop: "Drop set", failure: "Failure" };
+  const KIND_COLS = { weight: ["kg", "reps"], reps: ["reps"], time: ["s"], cardio: ["km", "s"] };
+  const KIND_NAME = { weight: "Weight and reps", reps: "Bodyweight reps", time: "Duration", cardio: "Distance and duration" };
+  const REST_CHOICES = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
+  const GROUP_HUE = { Chest: 8, Back: 210, Shoulders: 265, Arms: 300, Quads: 28, "Hamstrings & glutes": 340, Calves: 160, Core: 48, Cardio: 190, Other: 0 };
+  const p2 = (n) => String(n).padStart(2, "0");
+  const isoLocal = (d) => `${dayKey(d)}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h ? `${h}:${p2(m)}:${p2(s % 60)}` : `${m}:${p2(s % 60)}`; };
+  const restTxt = (s) => (!s ? "Off" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}min${s % 60 ? ` ${s % 60}s` : ""}`);
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const newId = (p) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const exInfo = (name) => state.gym?.exercises.find((e) => e.name.toLowerCase() === name.toLowerCase())
+    || { name, group: "Other", kind: "weight" };
+  const avatar = (group) => `<span class="gx-av" style="--h:${GROUP_HUE[group] ?? 0}" aria-hidden="true">${escapeHtml((group || "?")[0])}</span>`;
+
+  // a value as shown in a box, and back: weights and distances in your units, times as m:ss
+  function showVal(c, v) {
+    if (v == null || v === "") return "";
+    if (c === "kg") return String(+wt(v).toFixed(2));
+    if (c === "km") return String(+(state.unit === "km" ? v : v / 1.609344).toFixed(2));
+    if (c === "s") return clock(v);
+    return String(+(+v).toFixed(2));
+  }
+  function readVal(c, str) {
+    str = String(str ?? "").trim().replace(",", ".");
+    if (!str) return null;
+    if (c === "s") {
+      const parts = str.split(":").map(Number);
+      if (parts.some((x) => !Number.isFinite(x) || x < 0)) return null;
+      return parts.reduce((t, x) => t * 60 + x, 0);
+    }
+    const v = Number(str);
+    if (!Number.isFinite(v) || v < 0) return null;
+    return c === "kg" ? v / (state.unit === "km" ? 1 : LB) : c === "km" ? (state.unit === "km" ? v : v * 1.609344) : c === "reps" ? Math.round(v) : v;
+  }
+  const colHead = (c) => (c === "kg" ? wUnit() : c === "km" ? state.unit : c === "reps" ? "Reps" : "Time");
+  const setTxt = (x, kind) => {
+    const k = kind || (x.km ? "cardio" : x.kg ? "weight" : x.reps ? "reps" : "time");
+    if (k === "weight") return x.kg != null || x.reps != null ? `${showVal("kg", x.kg) || 0}${wUnit()} × ${x.reps ?? "–"}` : "";
+    if (k === "reps") return x.reps != null ? `${x.reps} reps` : "";
+    if (k === "time") return x.s ? clock(x.s) : "";
+    return [x.km && `${showVal("km", x.km)}${state.unit}`, x.s && clock(x.s)].filter(Boolean).join(" · ");
+  };
+  // has the set got what it needs to count as done?
+  const setFilled = (x, kind) => (kind === "weight" || kind === "reps" ? x.reps > 0 : kind === "time" ? x.s > 0 : x.s > 0 || x.km > 0);
+
+  // the last time you did an exercise (any session, Hevy's or logged here): its sets
+  function lastSets(name, notId) {
+    const all = allSessions();
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].id === notId) continue;
+      const e = (all[i].exercises || []).find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (e?.sets?.length) return e.sets;
+    }
+    return [];
+  }
+
+  // ----- data -----
+  const loadGym = () => fetch("/api/gym").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
+    .then((b) => { state.gym = b; for (const it of outbox) if (it.kind === "gym") gymLocal(it.op, it.body, false); render(); })
+    .catch(() => { state.gym ||= { routines: [], exercises: [], groups: [] }; render(); });
+
+  // a change shows here straight away; it's sent to the Pi, or queued until it can be
+  function gymLocal(op, body, withSessions = true) {
+    const g = state.gym; if (!g) return;
+    if (op === "save-routine") { const i = g.routines.findIndex((r) => r.id === body.id); if (i < 0) g.routines.push(body); else g.routines[i] = body; }
+    if (op === "delete-routine") g.routines = g.routines.filter((r) => r.id !== body.id);
+    if (op === "save-exercise") { g.exercises = g.exercises.filter((e) => e.name.toLowerCase() !== body.name.toLowerCase()); g.exercises.push(body); g.exercises.sort((a, b) => a.name.localeCompare(b.name)); }
+    if (withSessions && (op === "save-workout" || op === "delete-workout")) sessionLocal(state.data, op, body);
+  }
+  function sessionLocal(data, op, w) {
+    const st = data?.strength; if (!st) return;
+    st.sessions = st.sessions.filter((s) => s.id !== w.id);
+    if (op === "delete-workout") return;
+    const ws = w.exercises.filter((e) => e.group !== "Cardio").flatMap((e) => e.sets).filter(working);
+    st.sessions.push({ id: w.id, title: w.title, description: w.description, start: w.start.replace("T", " "), source: "app", hevy: true,
+      routine_id: w.routine_id, duration_s: (parseDate(w.end) - parseDate(w.start)) / 1000, exercises: w.exercises,
+      sets: ws.length, reps: ws.reduce((t, x) => t + (x.reps || 0), 0), volume_kg: ws.reduce((t, x) => t + (x.kg || 0) * (x.reps || 0), 0) });
+    st.sessions.sort((a, b) => (a.start < b.start ? -1 : 1));
+  }
+  async function gymSave(op, body) {
+    gymLocal(op, body);
+    const { how } = await saveEdit({ kind: "gym", op, body });
+    if (how === "queued") showQueued();
+    else { loadGym(); if (op.endsWith("workout")) load("/api/runs"); }
+    render();
+    return how;
+  }
+
+  // ----- full-screen panels (on the web, a centred sheet), and a question with buttons -----
+  function openPanel(cls = "") {
+    const p = document.createElement("div");
+    p.className = `gpanel ${cls}`;
+    p.innerHTML = `<div class="gp-sheet" role="dialog" aria-modal="true"></div>`;
+    document.body.append(p); document.body.classList.add("gym-open");
+    return p;
+  }
+  function closePanel(p) {
+    p?.remove();
+    if (!document.querySelector(".gpanel")) document.body.classList.remove("gym-open");
+    renderGymMini();
+  }
+  function choose(title, msg, options) {
+    return new Promise((done) => {
+      const p = openPanel("gchoose");
+      p.firstElementChild.innerHTML = `<h3>${escapeHtml(title)}</h3>${msg ? `<p>${msg}</p>` : ""}
+        <div class="gc-opts">${options.map((o, i) => `<button type="button" class="${o.danger ? "danger" : o.primary ? "primary" : ""}" data-i="${i}">${escapeHtml(o.label)}</button>`).join("")}
+        <button type="button" class="cancel" data-i="-1">${options.length ? "Cancel" : "OK"}</button></div>`;
+      p.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-i]");
+        if (!b && e.target !== p) return;
+        closePanel(p); done(b && +b.dataset.i >= 0 ? options[+b.dataset.i].value : null);
+      });
+    });
+  }
+
+  // ----- the Workout page: start a workout, your routines -----
+  function routineLastDone(r) {
+    const s = allSessions().filter((x) => x.routine_id === r.id || x.title === r.name).at(-1);
+    if (!s) return "";
+    const d = Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(s.date) + "T00:00")) / 864e5);
+    return d === 0 ? "today" : d === 1 ? "yesterday" : d < 14 ? `${d} days ago` : dfmt(s.date, { day: "numeric", month: "short" });
+  }
+  function renderWorkoutPage() {
+    const host = $("#gym"); if (!host || host.offsetParent === null) return;
+    if (!state.gym) { host.innerHTML = `<p class="empty">Loading your routines…</p>`; return; }
+    const live = gymLive();
+    host.innerHTML = `
+      ${live ? `<button type="button" class="wk-live" data-a="resume"><span><b>Workout in progress</b><small>${escapeHtml(live.title || "Workout")} · <span class="gym-clock">${clock((Date.now() - live.start) / 1000)}</span></small></span><span class="go">Resume ›</span></button>` : ""}
+      <h2 class="wk-h2">Quick start</h2>
+      <button type="button" class="wk-empty" data-a="empty"><span aria-hidden="true">+</span> Start empty workout</button>
+      <div class="wk-h"><h2 class="wk-h2">Routines <span>${state.gym.routines.length}</span></h2>
+        <button type="button" class="linkish" data-a="new">+ New routine</button></div>
+      <div class="wk-routines">${state.gym.routines.map((r) => {
+        const ago = routineLastDone(r);
+        return `<article class="wk-r" data-id="${escapeHtml(r.id)}" tabindex="0" role="button" aria-label="${escapeHtml(r.name)}">
+          <div class="wk-r-h"><b>${escapeHtml(r.name)}</b><button type="button" class="gx-more" data-a="menu" aria-label="Options for ${escapeHtml(r.name)}">⋯</button></div>
+          <p class="wk-r-ex">${escapeHtml(r.exercises.map((e) => e.name).join(", ") || "No exercises yet")}</p>
+          <p class="hint">${plural(r.exercises.length, "exercise")}${ago ? ` · last done ${ago}` : ""}</p>
+          <button type="button" class="sync wk-go" data-a="start">Start routine</button></article>`;
+      }).join("") || `<p class="empty">No routines yet. Make one with <b>+ New routine</b>, or save any workout as one.</p>`}</div>`;
+  }
+  $("#gym").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-a]"), card = e.target.closest(".wk-r");
+    const r = card && state.gym.routines.find((x) => x.id === card.dataset.id);
+    const a = b?.dataset.a || (card ? "view" : null);
+    if (a === "resume") openLogger();
+    if (a === "empty") startWorkout(null);
+    if (a === "new") openRoutine(null);
+    if (a === "start") startWorkout(r);
+    if (a === "view") viewRoutine(r);
+    if (a === "menu") {
+      const v = await choose(r.name, null, [{ label: "Edit routine", value: "edit" }, { label: "Duplicate", value: "dup" }, { label: "Delete routine", value: "del", danger: true }]);
+      if (v === "edit") openRoutine(r);
+      if (v === "dup") gymSave("save-routine", { ...copy(r), id: newId("r"), name: `${r.name} (copy)` });
+      if (v === "del" && await choose(`Delete “${r.name}”?`, "Your workouts from it stay; only the routine goes.", [{ label: "Delete routine", value: true, danger: true }]))
+        gymSave("delete-routine", { id: r.id });
+    }
+  });
+  $("#gym").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".wk-r")) { e.preventDefault(); e.target.click(); } });
+
+  // a routine's exercises and sets, with Start and Edit
+  function viewRoutine(r) {
+    const p = openPanel();
+    p.firstElementChild.innerHTML = `<header class="gp-top"><button type="button" data-a="back">‹ Back</button><h3>${escapeHtml(r.name)}</h3><button type="button" data-a="edit">Edit</button></header>
+      <div class="gp-body">${r.notes ? `<p class="r-desc">${escapeHtml(r.notes)}</p>` : ""}
+        <button type="button" class="sync wk-go" data-a="start">Start routine</button>
+        <ol class="rv-list">${r.exercises.map((e) => `<li>${avatar(e.group)}<div><b>${escapeHtml(e.name)}</b>
+          <small>${plural(e.sets.length, "set")}${e.rest_s ? ` · rest ${restTxt(e.rest_s)}` : ""}</small>
+          <span class="rv-sets">${e.sets.map((x) => `<i class="t-${x.type}">${SET_LABEL[x.type] || ""}${setTxt(x, e.kind) || "–"}</i>`).join("")}</span></div></li>`).join("")}</ol></div>`;
+    p.addEventListener("click", (e) => {
+      const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
+      closePanel(p);
+      if (a === "start") startWorkout(r);
+      if (a === "edit") openRoutine(r);
+    });
+  }
+
+  // ----- the editor: a routine, a workout in progress, or one you've finished -----
+  // doc.mode: "routine" (sets are targets), "log" (tick sets off as you go), "edit" (a finished workout)
+  function gymLive() { try { return JSON.parse(localStorage.getItem(GYM_LIVE)); } catch { return null; } }
+  const keepLive = (doc) => localStorage.setItem(GYM_LIVE, JSON.stringify(doc));
+
+  async function startWorkout(r) {
+    if (gymLive()) {
+      const v = await choose("You've a workout going", "Finish or discard it before starting another.", [{ label: "Resume it", value: "resume", primary: true }, { label: "Discard it and start this", value: "new", danger: true }]);
+      if (v === "resume") return openLogger();
+      if (v !== "new") return;
+    }
+    const now = new Date();
+    const doc = { mode: "log", id: `gym-${dayKey(now).replace(/-/g, "")}${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`, start: now.getTime(),
+      routine_id: r?.id || null, title: r?.name || "", description: "", rest: null,
+      exercises: r ? r.exercises.map((e) => {
+        const prev = lastSets(e.name);
+        return { ...copy(e), sets: e.sets.map((x, j) => ({ type: x.type, done: false, ph: { ...x, ...pickVals(prev[j] || {}, x) } })) };
+      }) : [] };
+    keepLive(doc);
+    openLogger();
+  }
+  // a routine's targets, filled in from last time where the routine leaves a box empty
+  const pickVals = (prev, target) => Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => target[c] == null && prev[c] != null).map((c) => [c, prev[c]]));
+
+  function openLogger() { const doc = gymLive(); if (doc) openDoc(doc); }
+  function openRoutine(r) {
+    openDoc({ mode: "routine", id: r?.id || newId("r"), isNew: !r, title: r?.name || "", description: r?.notes || "",
+      exercises: r ? copy(r.exercises) : [] });
+  }
+  function editWorkout(s) {
+    openDoc({ mode: "edit", id: s.id, title: s.title || "", description: s.description || "", routine_id: s.routine_id || null,
+      start: s.date.getTime(), dur: Math.round(s.duration_s / 60), exercises: copy(s.exercises || []).map((e) => ({ ...e, kind: e.kind || exInfo(e.name).kind, rest_s: e.rest_s ?? 90 })) });
+  }
+
+  let wakeLock = null;
+  function openDoc(doc) {
+    document.querySelector(".gpanel.gdoc")?.remove();
+    const p = openPanel(`gdoc m-${doc.mode}`);
+    p._doc = doc;
+    if (doc.mode === "log" && navigator.wakeLock) navigator.wakeLock.request("screen").then((w) => { wakeLock = w; }).catch(() => {});
+    drawDoc(p);
+    p.addEventListener("click", (e) => docClick(p, e));
+    p.addEventListener("input", (e) => docInput(p, e));
+    p.addEventListener("change", (e) => docInput(p, e));
+    p.addEventListener("focusin", (e) => { if (e.target.matches(".gs input")) e.target.select(); });
+    renderGymMini();
+  }
+  function leaveDoc(p) {
+    if (p._doc.mode === "log") { wakeLock?.release().catch(() => {}); wakeLock = null; }
+    closePanel(p);
+    render();
+  }
+  const save = (p) => { if (p._doc.mode === "log") keepLive(p._doc); };
+
+  function docStats(doc) {
+    const done = doc.exercises.flatMap((e) => e.sets.filter((x) => doc.mode !== "log" || x.done).map((x) => ({ ...x, kind: e.kind })));
+    const vol = done.filter((x) => x.kind === "weight" && working(x)).reduce((t, x) => t + (x.kg || 0) * (x.reps || 0), 0);
+    return { sets: done.length, vol };
+  }
+  function drawDoc(p) {
+    const doc = p._doc, m = doc.mode, st = docStats(doc);
+    const head = m === "log"
+      ? `<button type="button" class="gp-min" data-a="min" aria-label="Minimise">⌄</button><h3>Log workout</h3><button type="button" class="gp-go" data-a="finish">Finish</button>`
+      : `<button type="button" data-a="cancel">Cancel</button><h3>${m === "routine" ? (doc.isNew ? "New routine" : "Edit routine") : "Edit workout"}</h3><button type="button" class="gp-go" data-a="save">Save</button>`;
+    const top = m === "log"
+      ? `<div class="gp-stats"><div><span>Duration</span><b class="gym-clock">${clock((Date.now() - doc.start) / 1000)}</b></div>
+          <div><span>Volume</span><b class="gp-vol">${volTxt(st.vol)}</b></div><div><span>Sets</span><b class="gp-sets">${st.sets}</b></div></div>`
+      : `<input class="gp-title" data-d="title" placeholder="${m === "routine" ? "Routine title" : "Workout title"}" value="${escapeHtml(doc.title)}" maxlength="100">
+         <textarea class="gp-desc" data-d="description" rows="2" placeholder="${m === "routine" ? "Notes about this routine" : "How did it go?"}">${escapeHtml(doc.description)}</textarea>
+         ${m === "edit" ? `<div class="gp-when"><label>Started <input type="datetime-local" data-d="startTxt" value="${isoLocal(new Date(doc.start)).slice(0, 16)}"></label>
+           <label>Minutes <input type="number" inputmode="numeric" min="1" max="600" data-d="dur" value="${doc.dur}"></label></div>` : ""}`;
+    p.firstElementChild.innerHTML = `<header class="gp-top">${head}</header>
+      <div class="gp-body">${top}
+        ${doc.exercises.map((e, i) => exBlock(doc, e, i)).join("") || `<p class="gp-none">${m === "log" ? "Get started by adding an exercise." : "Add the exercises for this routine."}</p>`}
+        <button type="button" class="gp-add" data-a="add-ex">+ Add exercise</button>
+        ${m === "log" ? `<button type="button" class="gp-discard" data-a="discard">Discard workout</button>` : ""}
+        ${m === "routine" && !doc.isNew ? `<button type="button" class="gp-discard" data-a="del-routine">Delete routine</button>` : ""}
+        ${m === "edit" ? `<button type="button" class="gp-discard" data-a="del-workout">Delete workout</button>` : ""}
+      </div>
+      ${m === "log" ? `<div class="gp-rest" hidden><div class="gp-rest-bar"><i></i></div><span class="gp-rest-t"></span>
+        <button type="button" data-a="rest-less">−15</button><button type="button" data-a="rest-more">+15</button><button type="button" class="gp-go" data-a="rest-skip">Skip</button></div>` : ""}`;
+    tickGym();
+  }
+  function exBlock(doc, e, i) {
+    const cols = KIND_COLS[e.kind] || KIND_COLS.weight, prev = doc.mode === "routine" ? [] : lastSets(e.name, doc.id), log = doc.mode === "log";
+    let n = 0;
+    const rows = e.sets.map((x, j) => {
+      const label = SET_LABEL[x.type] || String(++n);
+      if (x.type !== "normal" && x.type !== "warmup") n++;
+      const ph = x.ph || {};
+      return `<div class="gs t-${x.type}${x.done ? " done" : ""}" data-j="${j}">
+        <button type="button" class="gs-t" data-a="set-type" aria-label="Set ${j + 1}, ${SET_NAME[x.type]}: change">${label}</button>
+        ${doc.mode === "routine" ? "" : `<button type="button" class="gs-prev" data-a="fill" ${prev[j] ? "" : "disabled"}>${prev[j] ? setTxt(prev[j], e.kind) || "–" : "–"}</button>`}
+        ${cols.map((c) => `<input data-c="${c}" inputmode="${c === "reps" ? "numeric" : c === "s" ? "text" : "decimal"}" autocomplete="off"
+          aria-label="${colHead(c)}, set ${j + 1}" value="${showVal(c, x[c])}" placeholder="${showVal(c, ph[c] ?? (doc.mode === "routine" ? null : prev[j]?.[c])) || (c === "s" ? "0:00" : "–")}">`).join("")}
+        ${log ? `<button type="button" class="gs-ok" data-a="tick" aria-label="Set ${j + 1} done" aria-pressed="${!!x.done}">✓</button>` : ""}</div>`;
+    }).join("");
+    const ssIds = [...new Set(doc.exercises.map((x) => x.superset).filter((v) => v != null))];
+    const ss = e.superset != null ? `<span class="gx-ss">Superset ${String.fromCharCode(65 + (ssIds.indexOf(e.superset) % 26))}</span>` : "";
+    return `<section class="gx" data-i="${i}">
+      <div class="gx-h">${avatar(e.group)}<button type="button" class="gx-name" data-a="history">${escapeHtml(e.name)}</button>${ss}
+        <button type="button" class="gx-more" data-a="ex-menu" aria-label="Options for ${escapeHtml(e.name)}">⋯</button></div>
+      <textarea class="gx-notes" data-f="notes" rows="1" placeholder="Add notes here…">${escapeHtml(e.notes || "")}</textarea>
+      <label class="gx-rest">Rest timer <select data-f="rest_s">${REST_CHOICES.concat(REST_CHOICES.includes(e.rest_s) ? [] : [e.rest_s]).map((s) =>
+        `<option value="${s}" ${s === (e.rest_s || 0) ? "selected" : ""}>${restTxt(s)}</option>`).join("")}</select></label>
+      <div class="gs-grid c${cols.length}${log ? " log" : ""}${doc.mode === "routine" ? " noprev" : ""}">
+        <div class="gs gs-h"><span>Set</span>${doc.mode === "routine" ? "" : "<span>Previous</span>"}${cols.map((c) => `<span>${colHead(c)}</span>`).join("")}${log ? "<span>✓</span>" : ""}</div>
+        ${rows}</div>
+      <button type="button" class="gx-addset" data-a="add-set">+ Add set</button></section>`;
+  }
+
+  function docInput(p, e) {
+    const doc = p._doc, t = e.target;
+    if (t.dataset.d) {
+      if (t.dataset.d === "startTxt") { const d = new Date(t.value); if (!isNaN(d)) doc.start = d.getTime(); }
+      else doc[t.dataset.d] = t.dataset.d === "dur" ? +t.value : t.value;
+      return;
+    }
+    const ex = doc.exercises[+t.closest(".gx")?.dataset.i]; if (!ex) return;
+    if (t.dataset.f === "notes") ex.notes = t.value;
+    if (t.dataset.f === "rest_s") ex.rest_s = +t.value;
+    if (t.dataset.c) {
+      const x = ex.sets[+t.closest(".gs").dataset.j], v = readVal(t.dataset.c, t.value);
+      if (v == null) delete x[t.dataset.c]; else x[t.dataset.c] = v;
+      if (e.type === "change" && v != null && t.dataset.c !== "reps") t.value = showVal(t.dataset.c, v);   // tidy 1:5 -> 1:05
+      refreshStats(p);
+    }
+    save(p);
+  }
+  function refreshStats(p) {
+    if (p._doc.mode !== "log") return;
+    const st = docStats(p._doc);
+    p.querySelector(".gp-vol").textContent = volTxt(st.vol); p.querySelector(".gp-sets").textContent = st.sets;
+  }
+
+  async function docClick(p, e) {
+    const b = e.target.closest("[data-a]"); if (!b) return;
+    const doc = p._doc, a = b.dataset.a, gx = b.closest(".gx"), i = gx ? +gx.dataset.i : -1, ex = doc.exercises[i];
+    const j = b.closest(".gs[data-j]") ? +b.closest(".gs").dataset.j : -1, x = ex?.sets[j];
+    if (a === "min") leaveDoc(p);
+    if (a === "cancel") leaveDoc(p);
+    if (a === "add-ex") {
+      const names = await pickExercises(true);
+      for (const name of names) doc.exercises.push(newExercise(doc, name));
+      save(p); drawDoc(p);
+      if (names.length) p.querySelector(".gx:last-of-type")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (a === "add-set") {
+      const last = ex.sets.at(-1), prev = doc.mode === "routine" ? [] : lastSets(ex.name, doc.id);
+      const ns = { type: "normal" };
+      if (doc.mode === "routine") Object.assign(ns, last ? Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => last[c] != null).map((c) => [c, last[c]])) : {});
+      else ns.ph = { ...(last?.ph || {}), ...Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => last?.[c] != null).map((c) => [c, last[c]])), ...(prev[ex.sets.length] || {}) };
+      if (doc.mode === "edit") ns.done = true;
+      ex.sets.push(ns); save(p); drawDoc(p);
+    }
+    if (a === "set-type") {
+      const v = await choose(`Set ${j + 1}`, null, [...Object.entries(SET_NAME).map(([k, n]) => ({ label: `${n}${k === x.type ? " ✓" : ""}`, value: k })), { label: "Remove set", value: "rm", danger: true }]);
+      if (!v) return;
+      if (v === "rm") ex.sets.splice(j, 1); else x.type = v;
+      save(p); drawDoc(p);
+    }
+    if (a === "fill") {
+      const prev = lastSets(ex.name, doc.id)[j]; if (!prev) return;
+      for (const c of KIND_COLS[ex.kind] || []) if (prev[c] != null) x[c] = prev[c];
+      save(p); drawDoc(p);
+    }
+    if (a === "tick") {
+      if (!x.done) {
+        for (const c of KIND_COLS[ex.kind] || []) if (x[c] == null && x.ph?.[c] != null) x[c] = x.ph[c];
+        if (!setFilled(x, ex.kind)) {     // nothing to log yet
+          const row = b.closest(".gs"); row.classList.remove("shake"); void row.offsetWidth; row.classList.add("shake");
+          row.querySelector("input:placeholder-shown")?.focus();
+          return;
+        }
+        x.done = true;
+        beepReady();
+        if (ex.rest_s) doc.rest = { end: Date.now() + ex.rest_s * 1000, total: ex.rest_s * 1000 };
+      } else x.done = false;
+      save(p); drawDoc(p);
+    }
+    if (a === "rest-less" || a === "rest-more") { if (doc.rest) { doc.rest.end += a === "rest-more" ? 15e3 : -15e3; doc.rest.total += a === "rest-more" ? 15e3 : 0; save(p); tickGym(); } }
+    if (a === "rest-skip") { doc.rest = null; save(p); tickGym(); }
+    if (a === "history") exerciseHistory$(ex.name);
+    if (a === "ex-menu") {
+      const inSs = ex.superset != null, next = doc.exercises[i + 1];
+      const v = await choose(ex.name, null, [
+        i > 0 && { label: "Move up", value: "up" }, i < doc.exercises.length - 1 && { label: "Move down", value: "down" },
+        { label: "Replace exercise", value: "replace" },
+        inSs ? { label: "Remove from superset", value: "unss" } : next && { label: `Superset with ${next.name}`, value: "ss" },
+        { label: "Remove exercise", value: "rm", danger: true }].filter(Boolean));
+      if (v === "up" || v === "down") { const k = v === "up" ? i - 1 : i + 1; [doc.exercises[i], doc.exercises[k]] = [doc.exercises[k], doc.exercises[i]]; }
+      if (v === "rm") doc.exercises.splice(i, 1);
+      if (v === "ss") { const id = next.superset ?? `s${Date.now() % 1e6}`; ex.superset = id; next.superset = id; }
+      if (v === "unss") ex.superset = null;
+      if (v === "replace") {
+        const [name] = await pickExercises(false);
+        if (name) doc.exercises[i] = { ...newExercise(doc, name), notes: ex.notes, superset: ex.superset };
+      }
+      if (v) { save(p); drawDoc(p); }
+    }
+    if (a === "discard" && await choose("Discard this workout?", "Everything logged in it goes. This can't be undone.", [{ label: "Discard workout", value: true, danger: true }])) {
+      localStorage.removeItem(GYM_LIVE); leaveDoc(p);
+    }
+    if (a === "finish") finishWorkout(p);
+    if (a === "save") saveDoc(p);
+    if (a === "del-routine" && await choose(`Delete “${doc.title}”?`, "Your workouts from it stay; only the routine goes.", [{ label: "Delete routine", value: true, danger: true }])) {
+      gymSave("delete-routine", { id: doc.id }); leaveDoc(p);
+    }
+    if (a === "del-workout" && await choose("Delete this workout?", "It comes off your Strength history. This can't be undone.", [{ label: "Delete workout", value: true, danger: true }])) {
+      gymSave("delete-workout", { id: doc.id }); leaveDoc(p);
+    }
+  }
+  // an exercise as it's added: as many sets as last time, with last time's numbers to beat
+  function newExercise(doc, name) {
+    const info = exInfo(name), prev = lastSets(name, doc.id).filter(working);
+    const sets = (prev.length ? prev : [{}]).map((x) => doc.mode === "routine"
+      ? { type: "normal", ...Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => x[c] != null).map((c) => [c, x[c]])) }
+      : { type: "normal", ph: { ...x }, ...(doc.mode === "edit" ? { done: true } : {}) });
+    return { name: info.name, group: info.group, kind: info.kind, rest_s: info.kind === "cardio" ? 0 : 90, notes: "", superset: null, sets };
+  }
+  // what's kept: the sets themselves, without the app's working state
+  const cleanEx = (exs, onlyDone) => exs.map((e) => ({ name: e.name, group: e.group, kind: e.kind, rest_s: e.rest_s || 0, notes: e.notes || "", superset: e.superset ?? null,
+    sets: e.sets.filter((x) => !onlyDone || x.done).map(({ done, ph, ...x }) => x) })).filter((e) => !onlyDone || e.sets.length);
+
+  async function saveDoc(p) {
+    const doc = p._doc;
+    if (doc.mode === "routine") {
+      if (!doc.title.trim()) { p.querySelector(".gp-title").focus(); p.querySelector(".gp-title").classList.add("need"); return; }
+      await gymSave("save-routine", { id: doc.id, name: doc.title.trim(), notes: doc.description, exercises: cleanEx(doc.exercises, false) });
+      leaveDoc(p);
+    } else {
+      const start = new Date(doc.start), exs = cleanEx(doc.exercises, false).filter((e) => e.sets.length);
+      if (!exs.length) return choose("Nothing to save", "Add an exercise with at least one set, or delete the workout.", []);
+      await gymSave("save-workout", { id: doc.id, title: doc.title.trim() || "Workout", description: doc.description, routine_id: doc.routine_id,
+        start: isoLocal(start), end: isoLocal(new Date(start.getTime() + Math.max(1, doc.dur || 1) * 60e3)), exercises: exs });
+      leaveDoc(p);
+    }
+  }
+
+  // ----- finishing: tidy up unticked sets, a title, save, maybe update the routine, then a summary -----
+  async function finishWorkout(p) {
+    const doc = p._doc;
+    const open = doc.exercises.reduce((t, e) => t + e.sets.filter((x) => !x.done).length, 0);
+    const ticked = doc.exercises.some((e) => e.sets.some((x) => x.done));
+    const discard = { label: "Discard workout", value: "discard", danger: true };
+    // Finish always asks: save what's ticked off (unticked sets are left out), or throw it away
+    const v = await choose("Finish workout", !ticked
+      ? "Nothing's ticked off yet, so there's nothing to save. Tick a set with ✓ once you've done it."
+      : open ? `${plural(open, "set")} not ticked off. They'll be left out.` : "Save it to your Strength history, or throw it away.",
+      [...(ticked ? [{ label: "Finish and save", value: "save", primary: true }] : []), discard]);
+    if (!v) return;
+    if (v === "discard") {
+      if (await choose("Discard this workout?", "Everything logged in it goes. This can't be undone.", [{ label: "Discard workout", value: true, danger: true }])) {
+        localStorage.removeItem(GYM_LIVE); leaveDoc(p);
+      }
+      return;
+    }
+    const exs = cleanEx(doc.exercises, true);
+    if (!exs.length) return choose("Nothing logged yet", "None of the sets have numbers in them.", []);
+    const start = new Date(doc.start), r = doc.routine_id && state.gym?.routines.find((x) => x.id === doc.routine_id);
+    const def = doc.title || r?.name || `${start.getHours() < 12 ? "Morning" : start.getHours() < 17 ? "Afternoon" : "Evening"} workout`;
+    const sp = openPanel("gsave");
+    sp.firstElementChild.innerHTML = `<header class="gp-top"><button type="button" data-a="back">‹ Back</button><h3>Save workout</h3><button type="button" class="gp-go" data-a="save">Save</button></header>
+      <div class="gp-body"><input class="gp-title" placeholder="Workout title" value="${escapeHtml(def)}" maxlength="100">
+        <div class="gp-stats"><div><span>Duration</span><b>${clock((Date.now() - doc.start) / 1000)}</b></div><div><span>Volume</span><b>${volTxt(docStats({ ...doc, mode: "edit", exercises: exs }).vol)}</b></div>
+          <div><span>Sets</span><b>${exs.reduce((t, e) => t + e.sets.length, 0)}</b></div></div>
+        <p class="hint">${dfmt(start, { weekday: "long", day: "numeric", month: "long" })} · ${start.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</p>
+        <textarea class="gp-desc" rows="3" placeholder="How did it go? Anything to remember next time?">${escapeHtml(doc.description || "")}</textarea>
+        <button type="button" class="gp-discard" data-a="discard">Discard workout</button></div>`;
+    sp.querySelector(".gp-title").focus();
+    sp.addEventListener("click", async (e) => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "back") closePanel(sp);
+      if (a === "discard" && await choose("Discard this workout?", "Everything logged in it goes. This can't be undone.", [{ label: "Discard workout", value: true, danger: true }])) {
+        localStorage.removeItem(GYM_LIVE); closePanel(sp); leaveDoc(p);
+      }
+      if (a !== "save") return;
+      const before = allSessions(), end = new Date();
+      const w = { id: doc.id, title: sp.querySelector(".gp-title").value.trim() || def, description: sp.querySelector(".gp-desc").value.trim(),
+        routine_id: doc.routine_id, start: isoLocal(start), end: isoLocal(end), exercises: exs };
+      localStorage.removeItem(GYM_LIVE);
+      closePanel(sp); leaveDoc(p);
+      await gymSave("save-workout", w);
+      if (r && routineChanged(r, exs) && await choose(`Update “${r.name}”?`, "Make the sets you just did the routine's targets for next time.",
+        [{ label: "Update routine", value: true, primary: true }, { label: "Keep it as it is", value: false }]))
+        gymSave("save-routine", { ...copy(r), exercises: exs.map((e) => ({ ...e, sets: e.sets.map(({ rpe, ...x }) => x) })) });
+      workoutDone(w, before);
+    });
+  }
+  const routineChanged = (r, exs) => JSON.stringify(r.exercises.map((e) => [e.name, e.sets.map((x) => [x.type, x.kg, x.reps, x.s, x.km])]))
+    !== JSON.stringify(exs.map((e) => [e.name, e.sets.map((x) => [x.type, x.kg, x.reps, x.s, x.km])]));
+  function workoutDone(w, before) {
+    const n = before.filter((s) => s.exercises?.length).length + 1;
+    const best = (sets) => Math.max(0, ...sets.filter(working).map(e1rm));
+    const prs = w.exercises.map((e) => {
+      const old = Math.max(0, ...before.flatMap((s) => (s.exercises || []).filter((x) => x.name === e.name).map((x) => best(x.sets))));
+      const now = best(e.sets);
+      return now && old && now > old + 0.01 ? `${escapeHtml(e.name)}: ≈${wtTxt(now)} best estimated 1-rep max` : null;
+    }).filter(Boolean);
+    const p = openPanel("gchoose gdone");
+    p.firstElementChild.innerHTML = `<div class="gd-star" aria-hidden="true">★</div><h3>Well done!</h3><p>That's workout number ${n}${state.data?.athlete ? `, ${escapeHtml(state.data.athlete.split(" ")[0])}` : ""}.</p>
+      <p class="gd-t">${escapeHtml(w.title)} · ${clock((parseDate(w.end) - parseDate(w.start)) / 1000)} · ${plural(w.exercises.reduce((t, e) => t + e.sets.length, 0), "set")}</p>
+      ${prs.length ? `<ul class="gd-prs">${prs.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+      <div class="gc-opts"><button type="button" class="primary" data-i="0">Done</button></div>`;
+    p.addEventListener("click", (e) => { if (e.target.closest("[data-i]")) { closePanel(p); location.hash = "#/strength"; } });
+  }
+
+  // ----- picking exercises: search, by muscle group, recent first; or make your own -----
+  function pickExercises(multi) {
+    return new Promise((done) => {
+      const p = openPanel("gpick"), picked = new Set();
+      let group = "All", q = "";
+      const recent = [...new Set(allSessions().slice(-6).reverse().flatMap((s) => (s.exercises || []).map((e) => e.name)))];
+      const row = (e) => `<button type="button" class="pk${picked.has(e.name) ? " on" : ""}" data-n="${escapeHtml(e.name)}">${avatar(e.group)}
+        <span><b>${escapeHtml(e.name)}</b><small>${escapeHtml(e.group)} · ${KIND_NAME[e.kind] || ""}${e.custom ? " · your own" : ""}</small></span><i aria-hidden="true">✓</i></button>`;
+      const list = () => {
+        const all = state.gym.exercises.filter((e) => (group === "All" || e.group === group) && (!q || q.split(/\s+/).every((w) => e.name.toLowerCase().includes(w))));
+        const rec = !q && group === "All" ? recent.map(exInfo).filter((e) => all.some((x) => x.name === e.name)) : [];
+        p.querySelector(".pk-list").innerHTML = (rec.length ? `<h4>Recent</h4>${rec.map(row).join("")}<h4>All exercises</h4>` : "")
+          + (all.map(row).join("") || `<p class="empty">No exercise matches that. Make it with <b>+ Create exercise</b>.</p>`);
+        const go = p.querySelector("[data-a=add]"); if (go) { go.disabled = !picked.size; go.textContent = picked.size > 1 ? `Add ${picked.size}` : "Add"; }
+      };
+      p.firstElementChild.innerHTML = `<header class="gp-top"><button type="button" data-a="cancel">Cancel</button><h3>${multi ? "Add exercise" : "Replace exercise"}</h3>
+          ${multi ? `<button type="button" class="gp-go" data-a="add" disabled>Add</button>` : "<span></span>"}</header>
+        <div class="gp-body"><input type="search" class="pk-q" placeholder="Search exercise" aria-label="Search exercise">
+          <div class="pk-groups">${["All", ...(state.gym.groups || [])].map((g) => `<button type="button" class="chip-b${g === group ? " on" : ""}" data-g="${escapeHtml(g)}">${escapeHtml(g)}</button>`).join("")}</div>
+          <button type="button" class="linkish pk-new" data-a="new">+ Create exercise</button>
+          <div class="pk-list"></div></div>`;
+      list();
+      p.querySelector(".pk-q").addEventListener("input", (e) => { q = e.target.value.trim().toLowerCase(); list(); });
+      p.addEventListener("click", async (e) => {
+        const g = e.target.closest("[data-g]"), n = e.target.closest("[data-n]"), a = e.target.closest("[data-a]")?.dataset.a;
+        if (g) { group = g.dataset.g; p.querySelectorAll("[data-g]").forEach((b) => b.classList.toggle("on", b === g)); list(); }
+        if (n) {
+          if (!multi) { closePanel(p); return done([n.dataset.n]); }
+          picked[picked.has(n.dataset.n) ? "delete" : "add"](n.dataset.n); list();
+        }
+        if (a === "cancel") { closePanel(p); done([]); }
+        if (a === "add") { closePanel(p); done([...picked]); }
+        if (a === "new") {
+          const made = await newExerciseForm(q);
+          if (made) { if (!multi) { closePanel(p); return done([made]); } picked.add(made); q = ""; p.querySelector(".pk-q").value = ""; list(); }
+        }
+      });
+    });
+  }
+  function newExerciseForm(name) {
+    return new Promise((done) => {
+      const p = openPanel("gchoose gform");
+      p.firstElementChild.innerHTML = `<h3>Create exercise</h3>
+        <label>Name <input class="gf-n" maxlength="100" value="${escapeHtml(name ? name.replace(/\b\w/g, (c) => c.toUpperCase()) : "")}" placeholder="e.g. Cossack Squat (Kettlebell)"></label>
+        <label>Muscle group <select class="gf-g">${(state.gym.groups || []).map((g) => `<option>${escapeHtml(g)}</option>`).join("")}</select></label>
+        <label>You log <select class="gf-k">${Object.entries(KIND_NAME).map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
+        <div class="gc-opts"><button type="button" class="primary" data-a="ok">Create</button><button type="button" class="cancel" data-a="cancel">Cancel</button></div>`;
+      const nIn = p.querySelector(".gf-n"); nIn.focus();
+      p.addEventListener("click", async (e) => {
+        const a = e.target.closest("[data-a]")?.dataset.a;
+        if (a === "cancel" || e.target === p) { closePanel(p); done(null); }
+        if (a !== "ok") return;
+        const n = nIn.value.trim(); if (!n) { nIn.classList.add("need"); nIn.focus(); return; }
+        closePanel(p);
+        await gymSave("save-exercise", { name: n, group: p.querySelector(".gf-g").value, kind: p.querySelector(".gf-k").value, custom: true });
+        done(n);
+      });
+    });
+  }
+
+  // tap an exercise's name: what you did in it the last few times
+  function exerciseHistory$(name) {
+    const hits = allSessions().filter((s) => (s.exercises || []).some((e) => e.name.toLowerCase() === name.toLowerCase())).reverse().slice(0, 12);
+    const info = exInfo(name);
+    const p = openPanel();
+    p.firstElementChild.innerHTML = `<header class="gp-top"><button type="button" data-a="back">‹ Back</button><h3>${escapeHtml(name)}</h3><span></span></header>
+      <div class="gp-body"><p class="hint">${escapeHtml(info.group)} · ${KIND_NAME[info.kind] || ""}</p>
+        ${hits.map((s) => { const e = s.exercises.find((x) => x.name.toLowerCase() === name.toLowerCase()), b = Math.max(0, ...e.sets.filter(working).map(e1rm));
+          return `<div class="eh"><div class="eh-h"><b>${s.label}</b><span class="hint">${dfmt(s.date, { day: "numeric", month: "short", year: "numeric" })}</span></div>
+            <ol class="sets">${e.sets.map((x, i) => `<li class="${working(x) ? "" : "wu"}"><span class="sn">${SET_LABEL[x.type] || i + 1}</span><span>${setTxt(x, info.kind) || "–"}</span></li>`).join("")}</ol>
+            ${b ? `<small class="hint">≈${wtTxt(b)} estimated 1-rep max</small>` : ""}</div>`; }).join("") || `<p class="empty">You haven't done this one yet.</p>`}</div>`;
+    p.addEventListener("click", (e) => { if (e.target.closest("[data-a=back]")) closePanel(p); });
+  }
+
+  // ----- the rest timer and the clock, and a bar over the tabs while a workout's going -----
+  let audio = null;
+  function beepReady() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); } catch { audio = null; } }
+  function beep() {
+    navigator.vibrate?.([200, 100, 200]);
+    if (!audio) return;
+    [0, 0.25, 0.5].forEach((t, k) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = k === 2 ? 1320 : 880; g.gain.setValueAtTime(0.0001, audio.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.3, audio.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + t + 0.18);
+      o.connect(g).connect(audio.destination); o.start(audio.currentTime + t); o.stop(audio.currentTime + t + 0.2);
+    });
+  }
+  function tickGym() {
+    const p = document.querySelector(".gpanel.m-log"), doc = p?._doc || gymLive();
+    if (!doc) return;
+    document.querySelectorAll(".gym-clock").forEach((c) => { c.textContent = clock((Date.now() - doc.start) / 1000); });
+    const left = doc.rest ? (doc.rest.end - Date.now()) / 1000 : null;
+    if (doc.rest && left <= 0) { doc.rest = null; keepLive(doc); beep(); }   // rest's up
+    const bar = p?.querySelector(".gp-rest");
+    if (bar) {
+      bar.hidden = !doc.rest;
+      if (doc.rest) { bar.querySelector(".gp-rest-t").textContent = `Rest ${clock(left)}`; bar.querySelector("i").style.width = `${Math.max(0, Math.min(100, (left * 1000 / doc.rest.total) * 100))}%`; }
+    }
+    const mini = $("#gym-mini .gm-rest"); if (mini) mini.textContent = doc.rest ? ` · rest ${clock(left)}` : "";
+  }
+  setInterval(tickGym, 500);
+  function renderGymMini() {
+    const live = gymLive(), m = $("#gym-mini");
+    m.hidden = !live || !!document.querySelector(".gpanel.m-log");
+    if (live) m.innerHTML = `<span><b>${escapeHtml(live.title || "Workout")}</b> <span class="gym-clock">${clock((Date.now() - live.start) / 1000)}</span><span class="gm-rest"></span></span><span class="go">Resume ›</span>`;
+    document.body.classList.toggle("gym-live", !m.hidden);
+  }
+  $("#gym-mini").addEventListener("click", openLogger);
+  renderGymMini();
+
+  // a session from Strength: edit or delete one logged here, or make any of them a routine
+  function sessionActions(s) {
+    if (!s.exercises?.length) return "";
+    return `<div class="s-acts">${s.source === "app" ? `<button type="button" class="linkish" data-sa="edit">Edit workout</button>` : ""}
+      <button type="button" class="linkish" data-sa="routine">Save as routine</button>
+      ${s.source === "app" ? `<button type="button" class="linkish danger" data-sa="del">Delete workout</button>` : ""}</div>`;
+  }
+  $("#wkt-body").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-sa]"); if (!b) return;
+    const s = allSessions().find((x) => String(x.id) === $("#wkt-body").dataset.sid); if (!s) return;
+    closeWorkout(true);
+    if (b.dataset.sa === "edit") editWorkout(s);
+    if (b.dataset.sa === "routine") {
+      const r = { id: newId("r"), name: s.title || "Routine", notes: "", exercises: copy(s.exercises).map((ex) => ({ ...ex, kind: ex.kind || exInfo(ex.name).kind,
+        rest_s: ex.rest_s ?? (ex.group === "Cardio" ? 0 : 90), sets: ex.sets.map(({ rpe, ...x }) => x) })) };
+      openDoc({ mode: "routine", id: r.id, isNew: true, title: r.name, description: "", exercises: r.exercises });
+    }
+    if (b.dataset.sa === "del" && await choose("Delete this workout?", "It comes off your Strength history. This can't be undone.", [{ label: "Delete workout", value: true, danger: true }]))
+      gymSave("delete-workout", { id: s.id });
+  });
+  loadGym();
+
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", workout: "Workout", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" ? "strength" : page);
-  // on a phone the schedule is home, and the pages other than Plan, Runs and Strength sit behind More
+  // on a phone the schedule is home, and the pages other than Plan, Runs, Workout and Strength sit behind More
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
-  const tabOf = (page) => page === "schedule" ? "plan" : page === "runs" || page === "strength" ? page : "more";
+  const tabOf = (page) => page === "schedule" ? "plan" : ["runs", "strength", "workout"].includes(page) ? page : "more";
   function showPage() {
     const page = currentPage();
     document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== sectionOf(page); });
@@ -2613,6 +3241,7 @@
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
     renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (sectionOf(currentPage()) === "strength") renderStrength();
+    if (currentPage() === "workout") renderWorkoutPage();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
   }

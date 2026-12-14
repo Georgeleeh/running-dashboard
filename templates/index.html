@@ -26,6 +26,7 @@
     <a href="#/runs" data-page="runs">Runs</a>
     <a href="#/routes" data-page="routes">Routes</a>
     <a href="#/strength" data-page="strength">Strength</a>
+    <a href="#/workout" data-page="workout">Workout</a>
   </nav>
   <div class="controls">
     <div class="seg" role="group" aria-label="Date range" id="range">
@@ -185,6 +186,10 @@
       <div class="feed" id="feed"></div>
     </article>
   </section>
+  <section class="page" data-page="workout" aria-label="Workout" hidden>
+    <div class="gym" id="gym"></div>
+  </section>
+
   <section class="page" data-page="more" aria-label="More" hidden>
     <div class="you-top" id="you-top"></div>
     <nav class="you-menu" aria-label="More pages">
@@ -266,9 +271,11 @@
 <nav class="tabbar" aria-label="Sections">
   <a href="#/schedule" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Plan</span></a>
   <a href="#/runs" data-tab="runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h3l3-6 4 8 3-6h3"/></svg><span>Runs</span></a>
+  <a href="#/workout" data-tab="workout"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg><span>Workout</span></a>
   <a href="#/strength" data-tab="strength"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 7v10M4 9.5v5M17.5 7v10M20 9.5v5M6.5 12h11"/></svg><span>Strength</span></a>
   <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg><span>More</span></a>
 </nav>
+<button type="button" class="gym-mini" id="gym-mini" hidden aria-label="Resume your workout"></button>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 <div class="modal" id="wkt" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="wkt-title" id="wkt-body"></div></div>
 <script src="{{ url_for('static', filename='dashboard.js') }}"></script>

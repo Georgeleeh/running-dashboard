@@ -29,7 +29,7 @@ DATE_FORMATS = ["%d %b %Y, %H:%M", "%b %d, %Y, %H:%M", "%d %b %Y, %I:%M %p", "%b
 
 # Muscle group for each exercise, from words in its Hevy name (first match wins).
 GROUPS = [
-    ("Cardio", r"elliptical|treadmill|bike|cycling|rowing machine|row erg|ski erg|stair ?master|jump rope|walking\b"),
+    ("Cardio", r"elliptical|treadmill|bike|cycling|rowing machine|row erg|ski erg|stair ?master|jump rope|walking\b(?! lunge)"),
     ("Calves", r"calf|tibialis"),
     ("Core", r"plank|pallof|crunch|sit ?up|ab |abs|core|dead bug|bird dog|hollow|russian twist|leg raise|wood ?chop|balance"),
     ("Hamstrings & glutes", r"romanian|rdl|deadlift|leg curl|hip thrust|glute|good morning|hamstring|kettlebell swing|band walk|abduct"),
@@ -179,7 +179,7 @@ def build_sessions(garmin: list[dict], hevy: list[dict]) -> list[dict]:
         sessions.append({
             "id": w["id"], "title": w["title"], "description": w["description"], "start": w["start"],
             "duration_s": (end - start).total_seconds() or (g or {}).get("duration_s") or 0,
-            "hevy": True, "garmin_id": g and g["id"], "hevy_garmin_id": e and e["id"],
+            "hevy": True, "source": w.get("source", "hevy"), "routine_id": w.get("routine_id"), "garmin_id": g and g["id"], "hevy_garmin_id": e and e["id"],
             **(_garmin_fields(g) if g else {}),
             "exercises": w["exercises"], **_totals(w["exercises"]),
         })
@@ -197,8 +197,15 @@ def build_sessions(garmin: list[dict], hevy: list[dict]) -> list[dict]:
 
 
 def payload(garmin: list[dict]) -> dict:
+    """Your gym sessions: Hevy's and the ones logged in Run Log (gym.py), each with its watch activity if there is
+    one. A Hevy workout that overlaps one logged here is the same session twice, so only the Run Log one is kept."""
+    import gym
     h = load_hevy()
-    sessions = build_sessions(garmin or [], h.get("workouts", []))
+    logged = gym.workouts()
+    spans = [(datetime.fromisoformat(w["start"]), datetime.fromisoformat(w["end"])) for w in logged]
+    hevy = [w for w in h.get("workouts", [])
+            if not any(_overlap((datetime.fromisoformat(w["start"]), datetime.fromisoformat(w["end"])), s) >= 0.5 for s in spans)]
+    sessions = build_sessions(garmin or [], sorted(hevy + logged, key=lambda w: w["start"]))
     return {"sessions": sessions,
             "hevy": {"imported_at": h.get("imported_at"), "file": h.get("file"), "workouts": len(h.get("workouts", [])),
                      "matched": sum(1 for s in sessions if s["hevy"] and s["garmin_id"])}}

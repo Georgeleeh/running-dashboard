@@ -32,6 +32,7 @@ import paths
 import planner
 import predictions
 import run_notes
+import gym
 import strength
 import strava_sync
 
@@ -354,6 +355,21 @@ def hevy_import():
     try:
         return jsonify(strength.import_text(raw.decode("utf-8-sig"), f.filename or "upload"))
     except (ValueError, UnicodeDecodeError) as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.get("/api/gym")
+def gym_data():
+    """Your routines and the exercises you can pick from, for the Workout page."""
+    return jsonify(gym.payload())
+
+
+@app.post("/api/gym/<op>")
+def gym_change(op: str):
+    """Save or delete a routine or a logged workout, or add your own exercise (gym.apply)."""
+    try:
+        return jsonify(gym.apply(op, request.get_json(silent=True) or {}))
+    except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
 

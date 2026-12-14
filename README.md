@@ -14,6 +14,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
 | Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
+| Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere; weights follow them (kg with km, lb with mi).
@@ -307,6 +308,8 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `strava_import.py`: imports titles, descriptions, tags and shoes (gear) from a Strava export zip or `activities.csv`
 - `run_notes.py`: your own run titles, descriptions, tags and shoes, edited on the dashboard
 - `strength.py`: reads Hevy's workout export, matches each workout to your watch's Strength activity, and builds the Strength page's sessions
+- `gym.py`: routines, the exercise list and workouts logged on the Workout tab
+- `data/gym.json` (created by the app, not committed): your routines, custom exercises and logged workouts
 - `hevy_import.py`: imports a Hevy export from the command line (the Strength page's upload button does the same)
 - `data/hevy.json` (created by the app, not committed): your last Hevy import. Each import replaces it
 - `strava_login.py`: one-time Strava connection (OAuth in your browser)
@@ -345,7 +348,7 @@ appear. Tap **Sync** to fetch from Garmin straight away.
 ### The phone layout
 
 On a phone (or any screen up to 700 px wide) the page tabs give way to a floating, see-through tab bar at the bottom
-with four sections; the web version keeps its usual tabs along the top.
+with five sections; the web version keeps its usual tabs along the top.
 
 - **Plan** (home) and **Runs** both start with the same chips: your next workout, runs waiting for a title (tap it
   to name them one after another, in place of the **How did it go?** pop-up, which the web version still shows) and
@@ -358,6 +361,8 @@ with four sections; the web version keeps its usual tabs along the top.
   race predictions for 5 km to the marathon; then your runs as a feed like Strava's, each with a picture of its
   route's map, and your shoes. The search bar looks through all your runs (titles, notes, tags, shoe, dates); the tag
   filters are behind the button beside it.
+- **Workout** logs a gym session as you do it (see "Logging workouts"). While one is going, a bar above the tab bar
+  shows its time and rest timer; tap it to go back.
 - **Strength** is about the gym alone. Its chips are your last session (tap to open it), sessions this week and any
   watch sessions still waiting for their Hevy sets. Its cards are a gym streak (weeks in a row with a gym session),
   gym time a week over the last 12 weeks (tap a week for its sessions, time and volume) and the Hevy uploader. Then
@@ -375,7 +380,9 @@ Once you've opened the dashboard with a connection, it keeps a copy of the page 
 it still opens with no signal (or when the Pi is off). A bar at the top says you're offline and when the data is from.
 
 - **Works offline:** everything you can look at, plus editing a run's title, description, tags and shoe, the all-out
-  switch, **How did it go?**, and marking a planned workout as skipped. Edits show straight away, marked
+  switch, **How did it go?**, marking a planned workout as skipped, and logging, editing or deleting a gym
+  workout. A workout in progress is kept on the phone, so closing the app or losing signal doesn't lose it; it's saved
+  to the server when you finish (or when you're next online). Edits show straight away, marked
   *waiting to sync*.
 - **Needs a connection:** Sync, adding or changing shoes, uploading a Hevy export, **Undo my edits**, and signing out.
   They're greyed out while offline. Map backgrounds don't load, but routes you've opened before still draw.
@@ -413,6 +420,28 @@ Volume is weight × reps over working sets (warm-ups and gym cardio like the ell
 count one dumbbell, as Hevy logs them). The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
 Muscle groups come from each exercise's name. Body-weight moves track your best reps, and holds like planks your
 longest hold.
+
+## Logging workouts
+
+The **Workout** tab records gym sessions in Run Log itself, so you don't need Hevy (Hevy imports still work alongside).
+
+- **Routines**: the first time it opens, it makes routines from your last Hevy workout of *More Double Leg*,
+  *Gap Filling & Upper*, *More Single Leg* and *Mostly Upper*, with their sets as targets. **+ New routine** makes
+  another; ⋯ on a routine edits, duplicates or deletes it. In a routine you add exercises, sets with target weights
+  and reps, set types (warm-up, drop, failure), notes, a rest timer per exercise and supersets.
+- **Start routine** (or **Start empty workout**) opens the logger. Each set shows what you did last time, and its
+  boxes are filled in with the routine's targets (or last time's) as grey hints. Tick ✓ to log a set: an empty box takes
+  its hint. Ticking starts the exercise's rest timer (beeps and buzzes at the end; ±15 s or skip). Tap the set number
+  for its type or to remove it, *Previous* to copy last time, ⋯ on an exercise to reorder, replace, superset or
+  remove it, and **+ Add exercise** to pick from the list (search, filter by muscle, or create your own). ⌄ minimises
+  it while you look at something else.
+- **Finish** offers **Finish and save** or **Discard workout**. Saving keeps only the sets you ticked off (any
+  unticked ones are left out), with a title and note. If you changed the
+  routine's exercises or sets, it offers to update the routine. The session then shows on **Strength** like a Hevy one,
+  matched to your watch's Strength activity in the same way. Tap it there to **Edit workout**, **Delete workout** or
+  **Save as routine** (any session, Hevy ones too).
+
+If you log a workout here and also in Hevy, the one logged here wins and the Hevy copy is left out.
 
 ## Routes
 
