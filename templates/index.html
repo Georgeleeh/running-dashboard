@@ -106,7 +106,7 @@
   </section>
 
   <section class="page" data-page="schedule" aria-label="Workout schedule" hidden>
-    <div class="glance" id="glance" aria-label="At a glance"></div>
+    <div class="glance" aria-label="At a glance"></div>
     <div class="glide" id="glide" aria-label="Streak, training load, VO₂max and marathon prediction"></div>
     <div class="glide-dots" id="glide-dots" aria-hidden="true"></div>
     <section class="card plan" id="plan">
@@ -158,8 +158,12 @@
   </section>
 
   <section class="page" data-page="runs" aria-label="Runs" hidden>
-    <article class="card w12" id="w12" aria-label="Weekly distance, last 12 weeks"></article>
-    <div class="to-name" id="to-name"></div>
+    <div class="glance" aria-label="At a glance"></div>
+    <div class="glide" id="runs-glide" aria-label="Weekly distance and race predictions">
+      <article class="gcard w12" id="w12" aria-label="Weekly distance, last 12 weeks"></article>
+      <a class="gcard" id="pred-card" href="#/predictions" hidden></a>
+    </div>
+    <div class="glide-dots" id="runs-dots" aria-hidden="true"></div>
     <article class="card wide" id="shoes-card">
       <div class="card-h"><h2>Shoes</h2><span class="hint" id="shoes-hint"></span><button class="linkish online-only" id="shoe-add">+ Add a shoe</button></div>
       <div class="shoes" id="shoes"></div>

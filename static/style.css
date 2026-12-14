@@ -644,14 +644,6 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .w12-dot { fill: var(--surface-1); stroke: var(--series-1); stroke-width: 2; }
 .w12-dot.on { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 2.5; }
 .w12-chart .hit { fill: transparent; cursor: pointer; }
-.to-name { margin-bottom: 14px; display: grid; gap: 8px; }
-.to-name-h { font-size: 15px; margin: 0 0 2px; display: flex; gap: 8px; align-items: center; }
-.to-name-h span { font-size: 12px; padding: 1px 8px; border-radius: 999px; color: #fff; background: var(--series-2); }
-.nr-card { display: grid; gap: 3px; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border-radius: 14px; cursor: pointer;
-  background: var(--surface-1); border: 1px solid color-mix(in srgb, var(--series-2) 45%, var(--border)); }
-.nr-card b { font-size: 16px; }
-.nr-card-stats { font-variant-numeric: tabular-nums; }
-.nr-card-go { color: var(--accent); font-weight: 600; margin-top: 4px; }
 .you-top h2 { margin: 4px 0 2px; font-size: 24px; }
 .you-top .hint { margin: 0 0 16px; }
 .you-menu, .you-settings { display: grid; background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; margin-bottom: 16px; }
@@ -778,9 +770,10 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   #tag-filter { display: none; }
   #tag-filter.open { display: flex; margin-bottom: 12px; }
   .run-search input { font-size: 16px; }   /* no zoom on tap */
-  .feed { display: grid; gap: 10px; margin: 0 -14px; }
-  .fc { background: var(--surface-1); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 14px 16px 0; cursor: pointer; }
-  .fc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .feed { display: grid; gap: 10px; }
+  /* a card each, like the swipeable cards above: the map fills the bottom, to the card's rounded edges */
+  .fc { background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; padding: 14px 16px 0; cursor: pointer; }
+  .fc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .fc-h { display: flex; gap: 10px; align-items: center; }
   .fc-av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; font-weight: 700;
     background: linear-gradient(135deg, var(--series-1), #6a4ce2); }
@@ -797,3 +790,17 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   .fc-map img.in { opacity: 1; }
   .fc:not(:has(.fc-map)) { padding-bottom: 4px; }
 }
+/* Runs: weekly distance and race predictions, in a swipeable row like Plan's */
+.gcard.w12 { margin: 0; }
+.glide > .gcard:last-child { scroll-snap-align: end; }   /* the last card lines up with the right edge (there is no room to line it up on the left) */
+.glide { overflow-anchor: none; }   /* cards added in front shouldn't scroll the row past them */
+.g-preds { display: grid; gap: 8px; margin: 8px 0 auto; }
+.g-pred { display: grid; grid-template-columns: 1fr auto 68px; column-gap: 12px; align-items: baseline; }
+.g-pred > span:first-child { font-size: 14px; }
+.g-pred small { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-left: 3px; }
+.g-pred b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.g-pred .g-pace { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+/* every swipeable card on Plan and Runs is the same size */
+.glide .gcard { height: 212px; min-height: 0; overflow: hidden; }
+.gcard.w12 { gap: 0; }
+.gcard .w12-stats { margin: 6px 0 4px; }

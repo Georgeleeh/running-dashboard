@@ -1050,7 +1050,9 @@
   }
   function maybeShowNewRun() {
     if (!$("#wkt").hidden) return;                    // don't interrupt another pop-up
-    if (phone()) return;                              // on a phone they wait as cards on Runs, and a chip on Plan
+    // on a phone they wait behind a chip on Plan and Runs; once you've started naming them, the next follows
+    if (phone() && !state.nameNext) return;
+    state.nameNext = false;
     state.newRunsLater ||= new Set();
     const queue = (state.data?.new_runs || []).filter((n) => !state.newRunsLater.has(n.id) && allRuns().some((r) => String(r.id) === n.id));
     if (queue.length) openNewRun(queue[0], queue.length);
@@ -1082,12 +1084,14 @@
     $("#r-edit [name=title]").focus();
     $("#r-edit").onsubmit = (e) => {
       e.preventDefault();
+      if (phone()) state.nameNext = true;              // on a phone the next one opens after this one's saved
       const changes = formChanges(e.target, r);
       if (!("shoe" in changes) && v.shoe) changes.shoe = v.shoe;   // pin the shoe, so changing the default later doesn't move it
       saveRun(r, changes, false);                                  // saving also takes it off the list
     };
     $("#nr-skip").onclick = async () => {
       closeWorkout(true);
+      if (phone()) state.nameNext = true;
       const { how } = await saveEdit({ kind: "reviewed", run: String(r.id) }).catch(() => ({}));
       if (how === "queued") showQueued(); else await load("/api/runs");
     };
@@ -1651,9 +1655,8 @@
   function toName() {
     return (state.data?.new_runs || []).map((n) => ({ n, r: allRuns().find((x) => String(x.id) === n.id) })).filter((x) => x.r);
   }
-  // a row of chips at the top of Plan: the next workout, runs waiting for a title, race day
+  // a row of chips at the top of Plan and Runs: the next workout, runs waiting for a title, race day
   function renderGlance() {
-    const host = $("#glance"); if (!host) return;
     const today = dayKey(new Date()), days = state.schedDays || [];
     const ni = days.findIndex((x) => x.k >= today && x.w && !x.w.rest && !x.runs.length && !isSkipped(x.w));
     const chips = [];
@@ -1662,20 +1665,26 @@
       chips.push(`<button type="button" class="chip-b" data-go="day" data-i="${ni}"><b>${escapeHtml(x.w.name)}</b> ${when}${x.w.est_m ? ` · ≈${dist(x.w.est_m)} ${state.unit}` : ""}</button>`);
     }
     const n = toName().length;
-    if (n) chips.push(`<a class="chip-b warn" href="#/runs"><b>${n}</b> run${n === 1 ? "" : "s"} to name</a>`);
+    if (n) chips.push(`<button type="button" class="chip-b warn" data-go="name"><b>${n}</b> run${n === 1 ? "" : "s"} to name</button>`);
     const p = state.plan;
     if (p?.end) {
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
       if (togo >= 0) chips.push(`<button type="button" class="chip-b" data-go="plan"><b>${togo}</b> days to race day</button>`);
     }
-    host.innerHTML = chips.join("");
-    host.hidden = !chips.length;
+    document.querySelectorAll(".glance").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
   }
-  $("#glance").addEventListener("click", (e) => {
+  document.querySelectorAll(".glance").forEach((host) => host.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]"); if (!b) return;
-    if (b.dataset.go === "day") document.querySelector(`#plan-week [data-day="${b.dataset.i}"]`)?.click();
-    else $("#plan").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+    if (b.dataset.go === "name") {                       // the runs waiting for a title, oldest first, in the naming pop-up
+      const q = toName(); if (q.length) openNewRun(q[0].n, q.length);
+      return;
+    }
+    if (location.hash !== "#/schedule") location.hash = "#/schedule";   // from Runs: over to Plan first
+    requestAnimationFrame(() => {
+      if (b.dataset.go === "day") document.querySelector(`#plan-week [data-day="${b.dataset.i}"]`)?.click();
+      else $("#plan").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }));
 
   // weekly distance over the last 12 weeks: a line with a dot a week, the picked week's totals above it
   function renderW12(all) {
@@ -1692,7 +1701,7 @@
       <div class="w12-stats"><div><span>Distance</span><b>${dist(w.m)} <small>${state.unit}</small></b></div>
         <div><span>Time</span><b>${w.s ? mins(w.s).replace(" min", "<small>m</small>").replace(" h ", "<small>h</small> ") : "0<small>m</small>"}</b></div>
         <div><span>Elevation</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div></div>`;
-    const W = Math.max(280, host.clientWidth - 32), H = 132, P = { l: 6, r: 46, t: 14, b: 22 };
+    const W = Math.max(280, host.clientWidth - 32), H = 104, P = { l: 6, r: 46, t: 10, b: 20 };   // fits a card as tall as Plan's
     const max = niceMax(Math.max(...weeks.map((x) => x.m / perUnit()), 1));
     const X = (i) => P.l + 8 + (i * (W - P.l - P.r - 16)) / 11, Y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
     const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "w12-chart", role: "img", "aria-label": "Distance each week, last 12 weeks" }, host);
@@ -1813,35 +1822,34 @@
     const x = host.scrollLeft;
     host.innerHTML = cards.join("");
     host.scrollLeft = x;
-    $("#glide-dots").innerHTML = cards.map(() => "<i></i>").join("");
-    glideDot();
+    glideDots(host, $("#glide-dots"));
   }
-  const glideDot = () => {
-    const host = $("#glide"), c = host.firstElementChild; if (!c) return;
+  // the dots under a swipeable row: one a card, the one in view filled
+  function glideDots(host, dots) {
+    const cards = [...host.querySelectorAll(".gcard")].filter((c) => c.offsetParent !== null), c = cards[0];
+    if (dots.children.length !== cards.length) dots.innerHTML = cards.map(() => "<i></i>").join("");
+    dots.hidden = cards.length < 2;
+    if (!c) return;
     const i = Math.round(host.scrollLeft / (c.offsetWidth + 10));
-    $("#glide-dots").querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === i));
-  };
-  $("#glide").addEventListener("scroll", glideDot, { passive: true });
-
-  // runs waiting for a title and description: a card each at the top of Runs, opening the same form as the pop-up
-  function renderToName() {
-    const host = $("#to-name"); if (!host) return;
-    const q = toName();
-    host.innerHTML = q.length ? `<h2 class="to-name-h">To name <span>${q.length}</span></h2>` + q.map(({ n, r }) => `
-      <button type="button" class="nr-card" data-id="${escapeHtml(n.id)}">
-        <span class="hint">${dfmt(r.date, { weekday: "long", day: "numeric", month: "short" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
-        <b>${escapeHtml(r.title || r.name || "Run")}</b>
-        <span class="nr-card-stats">${dist(r.distance_m, 2)} ${state.unit} · ${fmtDur(r.duration_s)}${noPace(r) ? "" : ` · ${fmtPace(paceSec(r))} /${state.unit}`}</span>
-        ${n.workout ? `<span class="hint">Planned: ${escapeHtml(n.workout.name)}</span>` : ""}
-        <span class="nr-card-go">Add title and notes ›</span></button>`).join("") : "";
-    host.hidden = !q.length;
+    dots.querySelectorAll("i").forEach((d, j) => d.classList.toggle("on", j === i));
   }
-  $("#to-name").addEventListener("click", (e) => {
-    const b = e.target.closest(".nr-card"); if (!b) return;
-    const q = toName(), x = q.find((y) => y.n.id === b.dataset.id);
-    if (x) openNewRun(x.n, q.length);
-  });
+  $("#glide").addEventListener("scroll", () => glideDots($("#glide"), $("#glide-dots")), { passive: true });
+  $("#runs-glide").addEventListener("scroll", () => glideDots($("#runs-glide"), $("#runs-dots")), { passive: true });
 
+  // Runs' swipeable cards: weekly distance (renderW12), then race predictions, as on the predictions page
+  function renderPredCard() {
+    const host = $("#pred-card"), P = state.pred;
+    if (!host || !P?.predictions?.marathon) { if (host) host.hidden = true; return; }
+    const rows = PRED_DISTANCES.map(([key, name, metres]) => {
+      const p = P.predictions[key], mm = key === "marathon" ? marathonMain(P) : null, t = mm ? mm.t : p ? p.personal ?? p.vdot : null;
+      return t ? `<div class="g-pred"><span>${name}${mm?.garmin ? " <small>Garmin</small>" : ""}</span>
+        <span class="g-pace">${fmtPace(t / (metres / perUnit()))} /${state.unit}</span><b>${fmtDur(Math.round(t))}</b></div>` : "";
+    }).join("");
+    host.innerHTML = `<div class="g-h">Race predictions</div><div class="g-preds">${rows}</div>
+      <div class="g-sub">From your best efforts${P.vdot ? ` · VDOT ${P.vdot.toFixed(1)}` : ""}</div>`;
+    host.hidden = false;
+    glideDots($("#runs-glide"), $("#runs-dots"));
+  }
   // More: who, and the pages that aren't Plan or Runs
   function renderYou(all) {
     const host = $("#you-top"); if (!host) return;
@@ -2508,7 +2516,7 @@
     const stravaTxt = !sv ? "" : sv.connected ? ` · Strava${sv.source === "export" ? " export" : ""}: ${sv.matched} matched${sv.added ? `, ${sv.added} Strava-only` : ""}` : " · Strava not connected";
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
-    renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderToName(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
+    renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (currentPage() === "strength") renderStrength();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
