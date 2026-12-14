@@ -1552,6 +1552,100 @@
     ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
     ["easy", "Easy run", (r) => r.tags?.includes("easy")], ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
     ["all_out", "All-out efforts", (r) => r.all_out]];
+  // ---------- the Runs feed (phones): a card a run, like Strava's, each with a picture of its route ----------
+  const stravaTime = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? `${h}h ${m}m` : `${m}m ${s % 60}s`; };
+  function renderFeed(rows, f, q) {
+    const host = $("#feed"); if (!host) return;
+    if (!phone()) { host.innerHTML = ""; return; }
+    const who = state.data?.athlete || "You";
+    host.innerHTML = rows.map((r) => `<article class="fc" data-id="${escapeHtml(r.id)}" tabindex="0" role="button" aria-label="${escapeHtml(r.label)}, ${dfmt(r.date, { day: "numeric", month: "long" })}">
+      <div class="fc-h"><span class="fc-av" aria-hidden="true">${escapeHtml(who[0])}</span>
+        <div><b>${escapeHtml(who)}</b><span>${dfmt(r.date, { day: "numeric", month: "long", year: "numeric" })} at ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${/treadmill/.test(r.type) ? " · Treadmill" : ""}${r.source === "strava" ? " · from Strava" : ""}</span></div></div>
+      <h3 class="fc-t">${escapeHtml(r.label)}</h3>
+      ${r.description ? `<p class="fc-d">${escapeHtml(r.description)}</p>` : ""}
+      <div class="fc-stats"><div><span>Distance</span><b>${dist(r.distance_m, 2)} ${state.unit}</b></div>
+        <div><span>Pace</span><b>${noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`}</b></div>
+        <div><span>Time</span><b>${stravaTime(r.duration_s)}</b></div></div>
+      ${tagPills(r) || r.shoe || r.pending ? `<div class="fc-foot">${tagPills(r)}${r.shoe ? `<span class="fc-shoe">${escapeHtml(shoeName(r.shoe))}</span>` : ""}${r.pending ? `<span class="pend">${r.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span>` : ""}</div>` : ""}
+      ${r.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(r.track)}"${snaps.get(r.track) ? ` src="${snaps.get(r.track)}" class="in"` : ""}></div>` : ""}
+    </article>`).join("") || `<p class="empty">No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs ${q ? "match that" : "in this range"}.</p>`;
+    host.querySelectorAll(".fc-map img:not([src])").forEach((img) => snapSeen.observe(img));
+  }
+  const feedOpen = (e) => {
+    const c = e.target.closest(".fc[data-id]"); if (!c || e.target.closest("a")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = c; openRun(c.dataset.id);
+  };
+  $("#feed").addEventListener("click", feedOpen);
+  $("#feed").addEventListener("keydown", feedOpen);
+  let qt; $("#run-q").addEventListener("input", (e) => { clearTimeout(qt); qt = setTimeout(() => { state.runQuery = e.target.value; render(); }, 150); });
+  $("#filt-btn").addEventListener("click", () => {
+    $("#filt-btn").setAttribute("aria-expanded", $("#tag-filter").classList.toggle("open"));
+  });
+
+  // Route pictures: one hidden map draws each run's route in turn and keeps a picture of it, so a long feed doesn't
+  // need a live map per card. Only cards coming into view are drawn.
+  const snaps = new Map();                 // track key -> picture (data URL), or null if there's no map for it
+  const snapQ = []; let snapper = null, snapping = false;
+  const snapSeen = new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { snapSeen.unobserve(e.target); snapQ.push(e.target); }
+    snapNext();
+  }, { rootMargin: "600px 0px" });
+  async function snapMap() {
+    if (snapper) return snapper;
+    await loadMapLibre();
+    // drawn at the size the card shows it (and at the screen's sharpness), so roads and labels look as they do on the
+    // run's own map rather than shrunk from a bigger picture
+    const box = document.createElement("div"); box.className = "snap-box"; box.setAttribute("aria-hidden", "true");
+    const w = Math.round($("#feed").clientWidth || innerWidth);
+    box.style.width = `${w}px`; box.style.height = `${Math.round(w / 2)}px`;
+    document.body.append(box);
+    const dark = darkUI();
+    const map = new maplibregl.Map({ container: box, style: dark ? OFM("dark") : OFM("positron"), interactive: false,
+      attributionControl: false, fadeDuration: 0, preserveDrawingBuffer: true, pixelRatio: Math.min(3, devicePixelRatio || 1) });
+    await new Promise((res, rej) => { map.once("load", res); map.once("error", rej); });
+    tuneStyle(map, document.body, dark);
+    const round = { "line-join": "round", "line-cap": "round" };
+    map.addSource("r", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addSource("ends", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({ id: "r-halo", type: "line", source: "r", layout: round, paint: { "line-color": dark ? "#111111" : "#ffffff", "line-width": 6.5, "line-opacity": dark ? 0.7 : 0.9 } });
+    map.addLayer({ id: "r", type: "line", source: "r", layout: round, paint: { "line-color": "#fc5200", "line-width": 3.5 } });
+    map.addLayer({ id: "ends", type: "circle", source: "ends", paint: { "circle-radius": 5.5, "circle-color": ["get", "c"], "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 } });
+    return (snapper = map);
+  }
+  async function snapNext() {
+    if (snapping) return; snapping = true;
+    try {
+      while (snapQ.length) {
+        const img = snapQ.shift(), key = img.dataset.key;
+        if (!snaps.has(key)) {
+          let url = null;
+          try {
+            const res = await fetch(`/api/tracks/${encodeURIComponent(key)}`); if (!res.ok) throw new Error();
+            const pts = await res.json();
+            if (pts.length > 1) {
+              const map = await snapMap(), ll = pts.map((p) => [p[1], p[0]]);
+              map.getSource("r").setData({ type: "Feature", geometry: { type: "LineString", coordinates: ll } });
+              map.getSource("ends").setData({ type: "FeatureCollection", features: [[ll.at(-1), "#191919"], [ll[0], "#1fa45a"]]
+                .map(([c, col]) => ({ type: "Feature", properties: { c: col }, geometry: { type: "Point", coordinates: c } })) });
+              const xs = ll.map((p) => p[0]), ys = ll.map((p) => p[1]);
+              map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 24, duration: 0 });
+              await new Promise((ok) => { const t = setTimeout(ok, 8000); map.once("idle", () => { clearTimeout(t); ok(); }); });
+              url = map.getCanvas().toDataURL("image/jpeg", 0.8);
+            }
+          } catch { url = null; }
+          snaps.set(key, url);
+        }
+        // every card showing this route (the feed may have been redrawn meanwhile)
+        document.querySelectorAll(`.fc-map img[data-key="${CSS.escape(key)}"]`).forEach((im) => {
+          const u = snaps.get(key);
+          if (u) { im.src = u; im.classList.add("in"); } else im.closest(".fc-map")?.remove();
+        });
+      }
+    } finally { snapping = false; }
+  }
+
   // ---------- phone home: at a glance, the last 12 weeks, runs to name, You ----------
   const phone = () => matchMedia("(max-width: 700px)").matches;
   function toName() {
@@ -1757,14 +1851,22 @@
       <p class="hint">${all.length} runs · ${dist(all.reduce((t, r) => t + r.distance_m, 0), 0)} ${state.unit} in all${synced ? ` · synced ${synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}</p>`;
   }
 
-  function renderTable(runs) {
+  // a search looks through all your runs (not just the date range): title, notes, tags, shoe, kind of run and date
+  const searchText = (r) => [r.label, r.title, r.name, r.description, ...(r.tags || []).map(tagLabel), r.shoe && shoeName(r.shoe),
+    r.type?.replace(/_/g, " "), dfmt(r.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" ").toLowerCase();
+  function renderTable(inRange) {
+    const q = (state.runQuery || "").trim().toLowerCase();
+    const runs = q ? allRuns().filter((r) => q.split(/\s+/).every((w) => searchText(r).includes(w))) : inRange;
     const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0];
     $("#tag-filter").innerHTML = TAG_FILTERS.map(([k, name, test]) => {
       const n = runs.filter(test).length;
       return `<button data-tag="${k}" class="${k === f[0] ? "on" : ""}" ${n || k === f[0] ? "" : "disabled"}>${name} <span>${n}</span></button>`;
     }).join("");
+    $("#filt-n").hidden = f[0] === "all"; $("#filt-n").textContent = "1";
+    $("#filt-btn").classList.toggle("on", f[0] !== "all");
     const rows = runs.filter(f[2]).reverse();
-    $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} in range${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first · click a run for details`;
+    $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} ${q ? `matching “${state.runQuery.trim()}”` : "in range"}${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first`;
+    renderFeed(rows, f, q);
     $("#runs tbody").innerHTML = rows.map((r) => `<tr data-id="${escapeHtml(r.id)}" tabindex="0" class="clickable">
       <td>${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })}</td>
       <td class="name">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener" title="Open in Strava">${r.label}</a>` : r.label}${tagPills(r) ? ` <span class="pills inline">${tagPills(r)}</span>` : ""}${r.description ? `<p class="desc">${escapeHtml(r.description)}</p>` : ""}<small>${r.type.replace(/_/g, " ")}${r.source === "strava" ? " · from Strava" : ""}${r.manual ? " · manual entry" : r.pace_excluded ? " · excluded from pace" : ""}${r.shoe ? ` · ${escapeHtml(shoeName(r.shoe))}` : ""}${r.pending ? ` · <span class="pend">${r.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span>` : ""}</small></td>

@@ -164,8 +164,13 @@
       <div class="card-h"><h2>Shoes</h2><span class="hint" id="shoes-hint"></span><button class="linkish online-only" id="shoe-add">+ Add a shoe</button></div>
       <div class="shoes" id="shoes"></div>
     </article>
-    <article class="card wide">
+    <article class="card wide" id="runs-card">
       <div class="card-h"><h2>Runs</h2><span class="hint" id="runs-hint"></span></div>
+      <div class="run-search">
+        <input type="search" id="run-q" placeholder="Search your runs" aria-label="Search your runs" autocomplete="off">
+        <button type="button" class="filt-btn" id="filt-btn" aria-expanded="false" aria-controls="tag-filter" aria-label="Filter by tag">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span id="filt-n" hidden></span></button>
+      </div>
       <div class="chips" role="group" aria-label="Filter by tag" id="tag-filter"></div>
       <div class="table-wrap">
         <table id="runs">
@@ -173,6 +178,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <div class="feed" id="feed"></div>
     </article>
   </section>
   <section class="page" data-page="more" aria-label="More" hidden>
