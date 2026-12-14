@@ -1671,9 +1671,9 @@
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
       if (togo >= 0) chips.push(`<button type="button" class="chip-b" data-go="plan"><b>${togo}</b> days to race day</button>`);
     }
-    document.querySelectorAll(".glance").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
+    document.querySelectorAll(".glance:not(#s-glance)").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
   }
-  document.querySelectorAll(".glance").forEach((host) => host.addEventListener("click", (e) => {
+  document.querySelectorAll(".glance:not(#s-glance)").forEach((host) => host.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]"); if (!b) return;
     if (b.dataset.go === "name") {                       // the runs waiting for a title, oldest first, in the naming pop-up
       const q = toName(); if (q.length) openNewRun(q[0].n, q.length);
@@ -1686,30 +1686,38 @@
     });
   }));
 
-  // weekly distance over the last 12 weeks: a line with a dot a week, the picked week's totals above it
+  // the last 12 weeks as a line with a dot a week, the picked week's totals above it: distance on Runs, gym time on
+  // Strength
+  const timeStat = (s) => (s ? mins(s).replace(" min", "<small>m</small>").replace(" h ", "<small>h</small> ") : "0<small>m</small>");
   function renderW12(all) {
-    const host = $("#w12"); if (!host || host.offsetParent === null) return;
+    weekCard($("#w12"), all, { key: "w12Sel", label: "Distance each week, last 12 weeks",
+      add: (w, r) => { w.m += r.distance_m; w.s += r.duration_s || 0; w.e += r.elevation_m || 0; },
+      v: (w) => w.m / perUnit(), tick: (v) => `${+v.toFixed(0)} ${state.unit}`,
+      avg: (ws) => `avg ${(ws.reduce((t, x) => t + x.m, 0) / 12 / perUnit()).toFixed(1)} ${state.unit}/week`,
+      stats: (w) => `<div><span>Distance</span><b>${dist(w.m)} <small>${state.unit}</small></b></div>
+        <div><span>Time</span><b>${timeStat(w.s)}</b></div>
+        <div><span>Elevation</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div>` });
+  }
+  function weekCard(host, all, o) {
+    if (!host || host.offsetParent === null) return;
     const mon = mondayOf(new Date());
     const weeks = [...Array(12)].map((_, i) => { const s = new Date(mon); s.setDate(s.getDate() - 7 * (11 - i)); return { start: s, m: 0, s: 0, e: 0, n: 0 }; });
     for (const r of all) {
       const i = Math.round((mondayOf(r.date) - weeks[0].start) / (7 * 864e5));
-      if (i >= 0 && i < 12) { const w = weeks[i]; w.m += r.distance_m; w.s += r.duration_s || 0; w.e += r.elevation_m || 0; w.n++; }
+      if (i >= 0 && i < 12) { o.add(weeks[i], r); weeks[i].n++; }
     }
-    const sel = state.w12Sel ?? 11, w = weeks[sel];
-    const avg = weeks.reduce((t, x) => t + x.m, 0) / 12 / perUnit();
-    host.innerHTML = `<div class="w12-h"><span>${sel === 11 ? "This week" : `Week of ${dfmt(w.start)}`}</span><span class="hint">avg ${avg.toFixed(1)} ${state.unit}/week</span></div>
-      <div class="w12-stats"><div><span>Distance</span><b>${dist(w.m)} <small>${state.unit}</small></b></div>
-        <div><span>Time</span><b>${w.s ? mins(w.s).replace(" min", "<small>m</small>").replace(" h ", "<small>h</small> ") : "0<small>m</small>"}</b></div>
-        <div><span>Elevation</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div></div>`;
+    const sel = state[o.key] ?? 11, w = weeks[sel];
+    host.innerHTML = `<div class="w12-h"><span>${sel === 11 ? "This week" : `Week of ${dfmt(w.start)}`}</span><span class="hint">${o.avg(weeks)}</span></div>
+      <div class="w12-stats">${o.stats(w)}</div>`;
     const W = Math.max(280, host.clientWidth - 32), H = 104, P = { l: 6, r: 46, t: 10, b: 20 };   // fits a card as tall as Plan's
-    const max = niceMax(Math.max(...weeks.map((x) => x.m / perUnit()), 1));
+    const max = niceMax(Math.max(...weeks.map(o.v), 1));
     const X = (i) => P.l + 8 + (i * (W - P.l - P.r - 16)) / 11, Y = (v) => P.t + (H - P.t - P.b) * (1 - v / max);
-    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "w12-chart", role: "img", "aria-label": "Distance each week, last 12 weeks" }, host);
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "w12-chart", role: "img", "aria-label": o.label }, host);
     for (const v of [0, max / 2, max]) {
       el("line", { x1: P.l, x2: W - P.r + 4, y1: Y(v), y2: Y(v), class: "gridline" }, svg);
-      el("text", { x: W - P.r + 8, y: Y(v) + 4 }, svg).textContent = v ? `${+v.toFixed(0)} ${state.unit}` : "";
+      el("text", { x: W - P.r + 8, y: Y(v) + 4 }, svg).textContent = v ? o.tick(v) : "";
     }
-    const pts = weeks.map((x, i) => [X(i), Y(x.m / perUnit())]);
+    const pts = weeks.map((x, i) => [X(i), Y(o.v(x))]);
     el("path", { class: "w12-area", d: `M${pts[0][0]},${Y(0)}L${pts.map((p) => p.join(",")).join("L")}L${pts[11][0]},${Y(0)}Z` }, svg);
     el("line", { class: "w12-guide", x1: pts[sel][0], x2: pts[sel][0], y1: P.t - 6, y2: Y(0) }, svg);
     el("polyline", { class: "w12-line", points: pts.map((p) => p.join(",")).join(" ") }, svg);
@@ -1719,7 +1727,7 @@
       if (newMonth(i) || (i === 0 && !newMonth(1) && !newMonth(2)))   // the first week's month only if it has room
         el("text", { x: pts[i][0], y: H - 5, "text-anchor": "middle" }, svg).textContent = dfmt(x.start, { month: "short" });
       const hit = el("rect", { class: "hit", x: pts[i][0] - (W / 24), y: 0, width: W / 12, height: H }, svg);
-      const pick = () => { if (state.w12Sel !== i) { state.w12Sel = i; renderW12(all); } };
+      const pick = () => { if (state[o.key] !== i) { state[o.key] = i; weekCard(host, all, o); } };
       hit.addEventListener("click", pick); hit.addEventListener("mouseenter", pick);
     });
   }
@@ -1765,32 +1773,40 @@
     const ownAgo = P.history?.length > 3 ? P.history[P.history.length - 4]?.marathon : null;
     return g ? { t: g, ago: gAgo || null, own, garmin: true } : { t: own, ago: ownAgo, own, garmin: false };
   }
-  function weekStreak(all) {      // weeks in a row with a run or a gym session; this week counts once it has one
-    const weeks = new Set([...all.map((r) => r.date), ...allSessions().map((x) => x.date)].map((d) => dayKey(mondayOf(d))));
+  function weekStreak(all, gym = false) {   // weeks in a row with a run or a gym session (or just the gym); this week counts once it has one
+    const weeks = new Set([...(gym ? [] : all.map((r) => r.date)), ...allSessions().map((x) => x.date)].map((d) => dayKey(mondayOf(d))));
     const w = mondayOf(new Date());
     if (!weeks.has(dayKey(w))) w.setDate(w.getDate() - 7);
     let n = 0;
     while (weeks.has(dayKey(w))) { n++; w.setDate(w.getDate() - 7); }
     return n;
   }
+  // weeks in a row with a run or a gym session, with this week's days (and what's planned on those still to come);
+  // on Strength, gym sessions alone
+  function streakCard(all, inner = false, gym = false) {
+    const today = dayKey(new Date()), mon = mondayOf(new Date());
+    const ranOn = new Set(all.map((r) => dayKey(r.date))), gymOn = new Set(allSessions().map((x) => dayKey(x.date)));
+    const wk = [...Array(7)].map((_, i) => { const d = new Date(mon); d.setDate(d.getDate() + i); return d; });
+    const n = weekStreak(all, gym), acts = wk.filter((d) => (!gym && ranOn.has(dayKey(d))) || gymOn.has(dayKey(d))).length;
+    // what's planned each day this week that you haven't done yet: its estimated distance goes in that day's circle
+    const plannedOn = new Map(gym ? [] : (state.schedDays || []).slice(0, 7)
+      .filter((x) => x.w && !x.w.rest && x.w.est_m && !isSkipped(x.w) && x.k >= today).map((x) => [x.k, x.w.est_m]));
+    const short = (m) => dist(m, m / perUnit() < 10 ? 1 : 0);
+    const html = `<div class="g-h">Streak</div>
+      <div class="g-big g-streak"><svg class="flame${n && acts ? " lit" : ""}" viewBox="0 0 24 24" aria-label="${n && acts ? "Streak going this week" : "No activity yet this week"}"><path d="M12 2.5c.6 3.2 2.4 4.9 4 6.7 1.7 1.9 3 3.9 3 6.6a7 7 0 0 1-14 0c0-2.6 1.3-4.6 2.8-6.1.2 1.6.9 2.8 2 3.4-.4-3.9.6-7.4 2.2-10.6Z"/><path class="core" d="M12 21a3 3 0 0 1-3-3c0-1.7 1.2-2.8 2.2-3.9.2 1 .7 1.6 1.4 1.9.2-.9.6-1.7 1.3-2.4.7 1.2 1.1 2.6 1.1 4.4a3 3 0 0 1-3 3Z"/></svg>${n} <small>week${n === 1 ? "" : "s"}</small></div>
+      <div class="g-sub">${gym ? (acts ? `In the gym ${acts} day${acts === 1 ? "" : "s"} this week` : "Nothing yet this week: a gym session keeps it going")
+        : acts ? `${acts} active day${acts === 1 ? "" : "s"} this week` : "Nothing yet this week: a run or gym session keeps it going"}</div>
+      <div class="g-days">${wk.map((d) => { const k = dayKey(d), plan = !ranOn.has(k) && plannedOn.get(k);
+        // on Strength a gym day gets the tick (and runs don't count)
+        const run = gym ? gymOn.has(k) : ranOn.has(k), gymDay = !gym && gymOn.has(k);
+        return `<span class="${run ? "run" : gymDay ? "gym" : plan ? "plan" : ""}${k === today ? " today" : ""}${k > today ? " future" : ""}"
+          ${plan ? `title="≈${dist(plan)} ${state.unit} planned"` : ""}><i>${run ? "✓" : gymDay ? "•" : plan ? short(plan) : ""}</i>${dfmt(d, { weekday: "narrow" })}</span>`; }).join("")}</div>`;
+    return inner ? html : `<div class="gcard">${html}</div>`;
+  }
   function renderGlide(all) {
     const host = $("#glide"); if (!host || host.offsetParent === null) return;
     const today = dayKey(new Date()), mon = mondayOf(new Date());
-    const cards = [];
-    // streak, with this week's days
-    const ranOn = new Set(all.map((r) => dayKey(r.date))), gymOn = new Set(allSessions().map((x) => dayKey(x.date)));
-    const wk = [...Array(7)].map((_, i) => { const d = new Date(mon); d.setDate(d.getDate() + i); return d; });
-    const n = weekStreak(all), acts = wk.filter((d) => ranOn.has(dayKey(d)) || gymOn.has(dayKey(d))).length;
-    // what's planned each day this week that you haven't done yet: its estimated distance goes in that day's circle
-    const plannedOn = new Map((state.schedDays || []).slice(0, 7)
-      .filter((x) => x.w && !x.w.rest && x.w.est_m && !isSkipped(x.w) && x.k >= today).map((x) => [x.k, x.w.est_m]));
-    const short = (m) => dist(m, m / perUnit() < 10 ? 1 : 0);
-    cards.push(`<div class="gcard"><div class="g-h">Streak</div>
-      <div class="g-big g-streak"><svg class="flame${n && acts ? " lit" : ""}" viewBox="0 0 24 24" aria-label="${n && acts ? "Streak going this week" : "No activity yet this week"}"><path d="M12 2.5c.6 3.2 2.4 4.9 4 6.7 1.7 1.9 3 3.9 3 6.6a7 7 0 0 1-14 0c0-2.6 1.3-4.6 2.8-6.1.2 1.6.9 2.8 2 3.4-.4-3.9.6-7.4 2.2-10.6Z"/><path class="core" d="M12 21a3 3 0 0 1-3-3c0-1.7 1.2-2.8 2.2-3.9.2 1 .7 1.6 1.4 1.9.2-.9.6-1.7 1.3-2.4.7 1.2 1.1 2.6 1.1 4.4a3 3 0 0 1-3 3Z"/></svg>${n} <small>week${n === 1 ? "" : "s"}</small></div>
-      <div class="g-sub">${acts ? `${acts} active day${acts === 1 ? "" : "s"} this week` : "Nothing yet this week: a run or gym session keeps it going"}</div>
-      <div class="g-days">${wk.map((d) => { const k = dayKey(d), run = ranOn.has(k), gym = gymOn.has(k), plan = !run && plannedOn.get(k);
-        return `<span class="${run ? "run" : gym ? "gym" : plan ? "plan" : ""}${k === today ? " today" : ""}${k > today ? " future" : ""}"
-          ${plan ? `title="≈${dist(plan)} ${state.unit} planned"` : ""}><i>${run ? "✓" : gym ? "•" : plan ? short(plan) : ""}</i>${dfmt(d, { weekday: "narrow" })}</span>`; }).join("")}</div></div>`);
+    const cards = [streakCard(all)];
     // training load: now, and over the next 7 days as planned
     const L = state.weekLoads || {};
     if (L.now) cards.push(`<div class="gcard"><div class="g-h">Training load now</div>
@@ -2078,20 +2094,50 @@
         <td class="n">${s.volume_kg ? volTxt(s.volume_kg) : "–"}</td>
         <td class="n">${s.avg_hr ? Math.round(s.avg_hr) + " bpm" : "–"}</td></tr>`;
     }).join("") || `<tr><td colspan="7" class="empty">No strength sessions in this range.</td></tr>`;
+    renderSessionFeed(rows);
   }
 
+  // watch sessions since your last Hevy import, so with no sets yet
+  function hevyWaiting() {
+    const ss = allSessions(), last = state.data?.strength?.hevy?.imported_at && ss.filter((s) => s.hevy).at(-1);
+    return ss.filter((s) => !s.hevy && s.date > (last?.date || 0)).length;
+  }
   function renderImportCard() {
     const h = state.data?.strength?.hevy || {}, demo = state.data?.source === "demo";
-    const ss = allSessions();
+    const when = h.imported_at && dfmt(parseDate(h.imported_at), { day: "numeric", month: "short", year: "numeric" });
     $("#s-import-hint").textContent = h.imported_at
-      ? `${plural(h.workouts, "workout")} from ${h.file || "your export"}, imported ${dfmt(parseDate(h.imported_at), { day: "numeric", month: "short", year: "numeric" })} · ${h.matched} matched to a watch activity`
+      ? `${plural(h.workouts, "workout")} from ${h.file || "your export"}, imported ${when} · ${h.matched} matched to a watch activity`
       : "not imported yet";
-    const last = h.imported_at && ss.filter((s) => s.hevy).at(-1);
-    const unmatched = ss.filter((s) => !s.hevy && s.date > (last?.date || 0)).length;
+    const unmatched = hevyWaiting();
     $("#s-import").classList.toggle("nudge", !!unmatched);
     $("#s-import-hint").textContent += unmatched ? ` · ${plural(unmatched, "Garmin session")} with no Hevy sets yet` : "";
-    $(".s-upload").hidden = demo;
+    // the same, shorter, as the last of Strength's swipeable cards on a phone
+    $("#s-hevy").classList.toggle("nudge", !!unmatched);
+    $("#s-hevy").innerHTML = `<div class="g-h">Hevy</div>
+      <div class="g-sub">${h.imported_at ? `${plural(h.workouts, "workout")}, imported ${when}` : "Not imported yet"}${unmatched ? ` · <span class="down">${plural(unmatched, "session")} waiting for sets</span>` : ""}</div>
+      <p class="g-sub">In Hevy: <b>Profile → Settings → Export &amp; Import Data → Export Workouts</b>, then upload <code>workout_data.csv</code> here. Each upload replaces the last.</p>
+      <label class="sync s-upload online-only"><input type="file" accept=".csv,text/csv" class="vh s-file">Upload Hevy export</label>`;
+    document.querySelectorAll(".s-upload").forEach((l) => { l.hidden = demo; });
   }
+  // chips at the top of Strength: your last session, this week's, and any waiting for their Hevy sets
+  function renderSGlance(all) {
+    const host = $("#s-glance"), chips = [], last = all.at(-1);
+    if (last) {
+      const ago = Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(last.date) + "T00:00")) / 864e5);
+      chips.push(`<button type="button" class="chip-b" data-sid="${escapeHtml(last.id)}"><b>${last.label}</b> ${ago === 0 ? "today" : ago === 1 ? "yesterday" : `${ago} days ago`}</button>`);
+    }
+    const wk = all.filter((s) => s.date >= mondayOf(new Date())).length;
+    chips.push(`<button type="button" class="chip-b" data-card="1"><b>${wk}</b> session${wk === 1 ? "" : "s"} this week</button>`);
+    const waiting = hevyWaiting();
+    if (waiting) chips.push(`<button type="button" class="chip-b warn" data-card="2"><b>${waiting}</b> waiting for Hevy sets</button>`);
+    host.innerHTML = chips.join("");
+  }
+  $("#s-glance").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.sid) { state.lastTile = b; openSession(b.dataset.sid); return; }
+    const g = $("#s-glide"), cards = g.querySelectorAll(".gcard");   // over to that card
+    g.scrollTo({ left: cards[+b.dataset.card].offsetLeft - cards[0].offsetLeft, behavior: "smooth" });
+  });
 
   function renderStrength() {
     const all = allSessions();
@@ -2102,7 +2148,44 @@
     const weeks = cur.length ? weeksIn(cur) : 0;
     const hist = exerciseHistory(all);
     renderStrengthKpis(cur, prev, weeks); renderStrengthWeekly(cur); renderProgress(hist); renderGroups(cur); renderPrs(hist);
-    renderSessionsTable(cur); renderImportCard();
+    renderSessionsTable(cur); renderImportCard(); renderStrengthGlide(all);
+  }
+  // Strength's swipeable cards: the same streak as Plan's, then gym time a week over the last 12 weeks
+  function renderStrengthGlide(all) {
+    const host = $("#s-glide"); if (!host || host.offsetParent === null) return;
+    $("#s-streak").innerHTML = streakCard(allRuns(), true, true);
+    renderSGlance(all);
+    weekCard($("#s-w12"), all, { key: "sw12Sel", label: "Gym time each week, last 12 weeks",
+      add: (w, x) => { w.s += x.duration_s || 0; w.e += x.volume_kg || 0; },
+      v: (w) => w.s / 3600, tick: (v) => (v >= 1 ? `${+v.toFixed(1)} h` : `${Math.round(v * 60)} min`),
+      avg: (ws) => `avg ${(ws.reduce((t, x) => t + x.n, 0) / 12).toFixed(1)} sessions/week`,
+      stats: (w) => `<div><span>Sessions</span><b>${w.n}</b></div><div><span>Time</span><b>${timeStat(w.s)}</b></div>
+        <div><span>Volume</span><b>${w.e ? volTxt(w.e).replace(/ (kg|lb)$/, " <small>$1</small>") : "–"}</b></div>` });
+    glideDots(host, $("#s-dots"));
+  }
+  // on a phone, sessions are a feed of cards like Runs: what you did, then the exercises (sets × name) where a run has
+  // its map
+  function renderSessionFeed(rows) {
+    const host = $("#s-feed"); if (!host) return;
+    if (!phone()) { host.innerHTML = ""; return; }
+    const who = state.data?.athlete || "You";
+    host.innerHTML = rows.map((s) => {
+      const ex = (s.exercises || []).filter((e) => e.sets?.length), shown = ex.slice(0, 4);
+      const groups = [...new Set(ex.map((e) => e.group))].filter((g) => g && g !== "Cardio");
+      const third = s.volume_kg ? ["Volume", volTxt(s.volume_kg)] : s.sets ? ["Sets", s.sets] : s.avg_hr ? ["Avg HR", `${Math.round(s.avg_hr)} bpm`] : null;
+      return `<article class="fc" data-sid="${escapeHtml(s.id)}" tabindex="0" role="button" aria-label="${s.label}, ${dfmt(s.date, { day: "numeric", month: "long" })}">
+      <div class="fc-h"><span class="fc-av" aria-hidden="true">${escapeHtml(who[0])}</span>
+        <div><b>${escapeHtml(who)}</b><span>${dfmt(s.date, { day: "numeric", month: "long", year: "numeric" })} at ${s.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · ${sessionKind(s)[1]}</span></div></div>
+      <h3 class="fc-t">${s.label}</h3>
+      ${s.description ? `<p class="fc-d">${escapeHtml(s.description)}</p>` : ""}
+      <div class="fc-stats"><div><span>Time</span><b>${stravaTime(s.duration_s)}</b></div>
+        ${ex.length ? `<div><span>Exercises</span><b>${ex.length}</b></div>` : ""}
+        ${third ? `<div><span>${third[0]}</span><b>${third[1]}</b></div>` : ""}</div>
+      ${groups.length ? `<div class="fc-foot">${groups.map((g) => `<span class="pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+      ${shown.length ? `<ul class="fc-ex">${shown.map((e) => `<li><b>${isCardio(e) ? mins(e.sets.reduce((t, x) => t + (x.s || 0), 0)) || "–" : `${e.sets.filter(working).length || e.sets.length} sets`}</b>${escapeHtml(e.name)}</li>`).join("")}
+        ${ex.length > shown.length ? `<li class="more">+${plural(ex.length - shown.length, "more exercise")}</li>` : ""}</ul>` : ""}
+    </article>`;
+    }).join("") || `<p class="empty">No strength sessions in this range.</p>`;
   }
 
   function openSession(id) {
@@ -2165,6 +2248,14 @@
     e.preventDefault(); state.lastTile = tr; openSession(tr.dataset.sid);
   };
   $("#s-table tbody").addEventListener("click", sessionOpen);
+  const sFeedOpen = (e) => {
+    const c = e.target.closest(".fc[data-sid]"); if (!c) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = c; openSession(c.dataset.sid);
+  };
+  $("#s-feed").addEventListener("click", sFeedOpen);
+  $("#s-feed").addEventListener("keydown", sFeedOpen);
+  $("#s-glide").addEventListener("scroll", () => glideDots($("#s-glide"), $("#s-dots")), { passive: true });
   $("#s-table tbody").addEventListener("keydown", sessionOpen);
   $("#s-ex").addEventListener("change", (e) => { state.exercise = e.target.value; renderStrength(); });
   const prPick = (e) => {
@@ -2175,9 +2266,10 @@
   };
   $("#s-prs").addEventListener("click", prPick);
   $("#s-prs").addEventListener("keydown", prPick);
-  $("#s-file").addEventListener("change", async (e) => {
+  document.addEventListener("change", async (e) => {      // the upload button on the Hevy card, or the carousel's
+    if (!e.target.matches?.(".s-file")) return;
     const f = e.target.files[0]; if (!f) return;
-    const lbl = $(".s-upload"); lbl.classList.add("busy");
+    const lbls = document.querySelectorAll(".s-upload"); lbls.forEach((l) => l.classList.add("busy"));
     try {
       const fd = new FormData(); fd.append("file", f);
       const res = await fetch("/api/hevy/import", { method: "POST", body: fd });
@@ -2187,7 +2279,7 @@
       alert(`Imported ${plural(body.workouts, "Hevy workout")}${body.from ? ` (${dfmt(parseDate(body.from), { day: "numeric", month: "short", year: "numeric" })} to ${dfmt(parseDate(body.to), { day: "numeric", month: "short", year: "numeric" })})` : ""}.${body.skipped ? ` Skipped ${body.skipped} row${body.skipped === 1 ? "" : "s"} it couldn't read.` : ""}`);
     } catch (err) {
       alert(`Couldn't import that file: ${err.message}`);
-    } finally { lbl.classList.remove("busy"); e.target.value = ""; }
+    } finally { document.querySelectorAll(".s-upload").forEach((l) => l.classList.remove("busy")); e.target.value = ""; }
   });
 
   // ---------- offline: edits kept on this device, re-synced later, conflicts sorted out per run ----------
@@ -2477,16 +2569,19 @@
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", more: "More" };
-  const RANGE_PAGES = new Set(["overview", "runs", "strength"]);
-  // on a phone the schedule is home, and the pages other than Plan and Runs sit behind More
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", more: "More" };
+  const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
+  // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
+  const sectionOf = (page) => (page === "lifts" ? "strength" : page);
+  // on a phone the schedule is home, and the pages other than Plan, Runs and Strength sit behind More
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
-  const tabOf = (page) => page === "schedule" ? "plan" : page === "runs" ? "runs" : "more";
+  const tabOf = (page) => page === "schedule" ? "plan" : page === "runs" || page === "strength" ? page : "more";
   function showPage() {
     const page = currentPage();
-    document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== page; });
+    document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== sectionOf(page); });
+    document.body.dataset.page = page;
     document.querySelectorAll(".tabs a").forEach((a) => {
-      if (a.dataset.page === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      if (a.dataset.page === sectionOf(page)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
     document.querySelectorAll(".tabbar a").forEach((a) => {
       if (a.dataset.tab === tabOf(page)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -2517,7 +2612,7 @@
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
     renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
-    if (currentPage() === "strength") renderStrength();
+    if (sectionOf(currentPage()) === "strength") renderStrength();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
   }

@@ -192,7 +192,7 @@
       <a href="#/pbs"><b>All-time PBs</b><span id="you-pbs">Your fastest at each distance</span></a>
       <a href="#/predictions"><b>Predictions</b><span id="you-pred">Race times from your recent running</span></a>
       <a href="#/routes"><b>Route ideas</b><span>Runs of any distance on roads you like</span></a>
-      <a href="#/strength"><b>Strength</b><span id="you-str">Gym sessions from Hevy</span></a>
+      <a href="#/lifts"><b>Strength progress</b><span>Lifts over time, muscle groups and records</span></a>
     </nav>
     <div class="you-settings">
       <div class="you-row" id="sex-row"><span>VO₂max ratings</span><div class="seg" role="group" aria-label="VO₂max ratings for" id="vo2sex"><button data-s="MALE">Men's</button><button data-s="FEMALE">Women's</button></div></div>
@@ -218,27 +218,34 @@
     </article>
   </section>
   <section class="page" data-page="strength" aria-label="Strength" hidden>
+    <div class="glance" id="s-glance" aria-label="At a glance"></div>
+    <div class="glide" id="s-glide" aria-label="Gym streak, gym time per week and Hevy upload">
+      <div class="gcard" id="s-streak"></div>
+      <article class="gcard w12" id="s-w12" aria-label="Gym time per week, last 12 weeks"></article>
+      <div class="gcard s-hevy" id="s-hevy"></div>
+    </div>
+    <div class="glide-dots" id="s-dots" aria-hidden="true"></div>
     <section class="kpis" id="s-kpis"></section>
     <div class="grid">
-      <article class="card wide">
+      <article class="card wide" id="s-weekly-card">
         <div class="card-h"><h2>Gym time per week</h2><span class="hint" id="s-weekly-hint"></span></div>
         <div class="legend"><span><i class="sw hr"></i>With heart rate (watch)</span><span><i class="sw"></i>Hevy only</span></div>
         <div class="chart" id="s-weekly"></div>
       </article>
-      <article class="card">
+      <article class="card s-more">
         <div class="card-h"><h2>Exercise progress</h2><select id="s-ex" aria-label="Exercise"></select></div>
         <div class="legend" id="s-prog-legend"></div>
         <div class="chart" id="s-prog"></div>
       </article>
-      <article class="card">
+      <article class="card s-more">
         <div class="card-h"><h2>Muscle groups</h2><span class="hint">working sets in range</span></div>
         <div id="s-groups"></div>
       </article>
-      <article class="card wide">
+      <article class="card wide s-more">
         <div class="card-h"><h2>Personal records</h2><span class="hint">best set ever · estimated 1-rep max (Epley) · click an exercise to chart it</span></div>
         <div class="table-wrap"><table class="mini" id="s-prs"></table></div>
       </article>
-      <article class="card wide">
+      <article class="card wide" id="s-sessions-card">
         <div class="card-h"><h2>Sessions</h2><span class="hint" id="s-table-hint"></span></div>
         <div class="table-wrap">
           <table id="s-table">
@@ -246,11 +253,12 @@
             <tbody></tbody>
           </table>
         </div>
+        <div class="feed" id="s-feed"></div>
       </article>
       <article class="card wide" id="s-import">
         <div class="card-h"><h2>Hevy</h2><span class="hint" id="s-import-hint"></span></div>
         <p class="s-how">Hevy has no free API, so bring your sets in with its export: in the Hevy app go to <b>Profile → Settings → Export &amp; Import Data → Export Data → Export Workouts</b>, then upload <code>workout_data.csv</code> here. Each upload replaces the last (Hevy exports your whole history). Start a <b>Strength</b> activity on your watch alongside Hevy and each session gets your heart rate too.</p>
-        <label class="sync s-upload online-only"><input type="file" id="s-file" accept=".csv,text/csv" class="vh">Upload Hevy export</label>
+        <label class="sync s-upload online-only"><input type="file" accept=".csv,text/csv" class="vh s-file">Upload Hevy export</label>
       </article>
     </div>
   </section>
@@ -258,6 +266,7 @@
 <nav class="tabbar" aria-label="Sections">
   <a href="#/schedule" data-tab="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Plan</span></a>
   <a href="#/runs" data-tab="runs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h3l3-6 4 8 3-6h3"/></svg><span>Runs</span></a>
+  <a href="#/strength" data-tab="strength"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 7v10M4 9.5v5M17.5 7v10M20 9.5v5M6.5 12h11"/></svg><span>Strength</span></a>
   <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/></svg><span>More</span></a>
 </nav>
 <div class="tip" id="tip" role="tooltip" hidden></div>

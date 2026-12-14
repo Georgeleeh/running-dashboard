@@ -804,3 +804,25 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
 .glide .gcard { height: 212px; min-height: 0; overflow: hidden; }
 .gcard.w12 { gap: 0; }
 .gcard .w12-stats { margin: 6px 0 4px; }
+/* Strength on a phone, like Runs: the chips and swipeable cards, then your sessions as a feed of cards (the exercises
+   where a run has its map); the summary tiles, weekly chart and table are the web page's */
+@media (max-width: 700px) {
+  .page[data-page="strength"] #s-kpis, #s-weekly-card, #s-sessions-card .table-wrap { display: none; }
+  .page[data-page="strength"] .grid { grid-template-columns: minmax(0, 1fr); }
+  #s-sessions-card { order: -2; background: none; border: 0; padding: 0; }
+  /* the uploader is the carousel's last card; lifts, muscle groups and records are Strength progress, behind More */
+  #s-import, body[data-page="strength"] .s-more { display: none; }
+  body[data-page="lifts"] :is(#s-glance, #s-glide, #s-dots, #s-sessions-card) { display: none; }
+  .s-hevy .s-upload { margin-top: auto; align-self: flex-start; }
+  .s-hevy p { margin: 4px 0 0; }
+  .s-hevy code { font-size: 12px; }
+  .gcard.nudge { border-color: color-mix(in srgb, var(--series-2) 55%, var(--border)); }
+  #s-sessions-card > .card-h { margin-bottom: 8px; }
+  #s-streak { display: flex; }
+  .fc-ex { list-style: none; margin: 0 -16px; padding: 10px 16px 12px; border-top: 1px solid var(--border); display: grid; gap: 5px; font-size: 14px; }
+  .fc-ex li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; }
+  .fc-ex b { font-weight: 600; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .fc-ex li.more { display: block; color: var(--text-secondary); font-size: 13px; }
+  .fc:has(.fc-ex) { padding-bottom: 0; }
+  .fc-foot .pill { font-size: 11px; }
+}

@@ -345,11 +345,11 @@ appear. Tap **Sync** to fetch from Garmin straight away.
 ### The phone layout
 
 On a phone (or any screen up to 700 px wide) the page tabs give way to a floating, see-through tab bar at the bottom
-with three sections; the web version keeps its usual tabs along the top.
+with four sections; the web version keeps its usual tabs along the top.
 
 - **Plan** (home) and **Runs** both start with the same chips: your next workout, runs waiting for a title (tap it
   to name them one after another, in place of the **How did it go?** pop-up, which the web version still shows) and
-  days to race day. Under them is a row of swipeable cards, all the same size.
+  days to race day. Under them is a row of swipeable cards, all the same size on every tab.
 - **Plan**'s cards are your streak (weeks in a row with a run or gym session, with a flame once this week has one, and
   each day's planned distance in its circle), training load now and over the next 7 days, VO₂max on a gauge in
   Garmin's five ratings for your age, and your marathon prediction (Garmin's, with Run Log's own beside it); then the
@@ -358,7 +358,13 @@ with three sections; the web version keeps its usual tabs along the top.
   race predictions for 5 km to the marathon; then your runs as a feed like Strava's, each with a picture of its
   route's map, and your shoes. The search bar looks through all your runs (titles, notes, tags, shoe, dates); the tag
   filters are behind the button beside it.
-- **More**: Fitness and stats, PBs, Predictions, Route ideas and Strength, plus units and sign-out.
+- **Strength** is about the gym alone. Its chips are your last session (tap to open it), sessions this week and any
+  watch sessions still waiting for their Hevy sets. Its cards are a gym streak (weeks in a row with a gym session),
+  gym time a week over the last 12 weeks (tap a week for its sessions, time and volume) and the Hevy uploader. Then
+  your sessions as a feed of cards: time, exercises, volume, muscle groups and the first few exercises with their
+  sets; tap one for every set and your heart rate.
+- **More**: Fitness and stats, PBs, Predictions, Route ideas and Strength progress (lifts over time, muscle groups and
+  records), plus units and sign-out.
 
 VO₂max ratings use men's or women's norms: the sync reads which from your Garmin profile, and until then you can
 choose in **More**.
