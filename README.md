@@ -103,6 +103,17 @@ over HTTPS (it trusts the proxy's `X-Forwarded-Proto`). Signing in again isn't n
 the last visit, or until you press **Sign out**. Changing `RUNLOG_PASSWORD` signs every browser out, and so does
 deleting `secret_key`. Scripts can still use HTTP Basic auth (user `runner`, or `RUNLOG_USER`).
 
+### Speed
+
+- **Sync** signs in to Garmin once, fetches only the last 30 days of activities (the whole year again once a week,
+  to catch anything edited or deleted on Garmin since), and fetches the plan and fitness data alongside the runs.
+  About 2–3 seconds, against about 10 when it did each step in turn.
+- **Opening the app** never waits on Garmin, and draws the copy of your data saved on the device at once, then the
+  fresh one when it comes. The server gzips its responses and keeps worked-out data (runs with everything added,
+  predictions) until a data file changes.
+- **Updates still show straight away:** the page itself is always fetched first, its JS and CSS addresses change
+  with each update (`?v=`), and data saved on the device is only drawn when it's from the same version of the app.
+
 Running without Docker on another machine: `python app.py --host 0.0.0.0` listens on your network instead of just this computer.
 
 ## Connecting your Garmin account
@@ -230,8 +241,9 @@ Steps without a pace target (e.g. heart-rate targets) use your average pace over
 As in Garmin's own totals, the recovery after the final rep is left out.
 
 Garmin Coach adapts each week to how your training went, so Garmin only publishes the current
-Monday–Sunday week. Next week's workouts appear once it starts. The plan refreshes on Sync, and when
-the dashboard opens if the saved copy is more than 3 hours old.
+Monday–Sunday week. Next week's workouts appear once it starts. The plan refreshes on Sync, and in the background
+when the dashboard opens if the saved copy is more than 3 hours old or from yesterday (the page shows the saved
+copy meanwhile, and swaps in the new one when it arrives).
 
 ## All-time PBs
 
@@ -263,7 +275,8 @@ The **Fitness** panel on Overview shows where you are now, with a trend line and
 **VDOT vs VO₂max:** VO₂max is your aerobic engine size (Garmin estimates it from heart rate). VDOT is worked out
 from how fast you've actually run, so it also reflects running economy and how hard you've raced. It's usually lower
 than VO₂max, and it's what the race predictions use. Garmin data (VO₂max, resting HR, HRV, fitness age) refreshes
-on Sync, or when the page opens if the saved copy is more than 12 hours old. Garmin's training status, lactate threshold and
+on a Sync that finds a new run (or 6 hours since it last did), and in the background when the page opens if the
+saved copy is more than 12 hours old. Garmin's training status, lactate threshold and
 endurance score aren't shown because Garmin returns nothing for them for this watch.
 
 ## Pace predictions
@@ -277,8 +290,7 @@ The **Predictions** page predicts what you'd run all-out *today* at 5 km, 10 km,
    it fits how much of that fitness you keep as distance grows (`ratio = 1 − c·ln(D / 10 km)`). The headline
    prediction is VDOT scaled by that ratio, so up to 10 km it equals VDOT.
    Short races run well below your fitness (a jogged parkrun) are treated as not all-out and ignored.
-3. **Comparisons:** Garmin's own race predictor (fetched on Sync, or when the page opens if the saved copy is over
-   12 hours old) and Riegel's classic formula (`T₂ = T₁ × (D₂/D₁)^1.06`).
+3. **Comparisons:** Garmin's own race predictor (fetched along with the Garmin data above) and Riegel's classic formula (`T₂ = T₁ × (D₂/D₁)^1.06`).
 
 At the bottom of the page each past race is predicted using only the runs before it, and the
 prediction is compared with your actual time. This is how the method was chosen: the headline was about 6% off on

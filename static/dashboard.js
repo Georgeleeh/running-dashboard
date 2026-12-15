@@ -3258,8 +3258,27 @@
     if (currentPage() === "routes") renderRoutes();
   }
 
+  // Opening the app: draw the copy of the data saved on this device straight away, then the fresh one when it
+  // comes. Only a copy from this version of the app: after an update its data may not be what the new code expects.
+  const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content;
+  async function savedCopy(url) {
+    try {
+      const hit = "caches" in window && await caches.match(url);
+      if (!hit || !APP_VERSION || hit.headers.get("x-app-version") !== APP_VERSION) return null;
+      const body = await hit.json();
+      return body && !body.error ? body : null;
+    } catch { return null; }
+  }
+  // the server is fetching a stale plan or fitness data from Garmin in the background: ask again in a bit
+  const askAgain = (res, fn) => {
+    if (!res.headers.get("x-refreshing")) { fn.tries = 0; return; }
+    if ((fn.tries = (fn.tries || 0) + 1) > 8) return;
+    clearTimeout(fn.timer); fn.timer = setTimeout(fn, 4000);
+  };
+
   async function load(url, opts) {
     const btn = $("#sync"); btn.classList.add("busy");
+    if (!opts && !state.data) savedCopy(url).then((b) => { if (b && !state.data) { state.data = overlay(b); render(); } });
     try {
       const res = await fetch(url, opts);
       if (!opts) state.offline = res.headers.get("x-offline") ? (res.headers.get("x-saved-at") || true) : null;
@@ -3308,13 +3327,22 @@
   load("/api/runs");
   // after a sync: your paths and route ideas are worked out again when the Routes page next shows
   const loadPathsAgain = () => { state.paths = null; state.pathsLoading = false; state.ideasKey = null; if (currentPage() === "routes") render(); };
-  const loadPlan = () => fetch("/api/plan").then((r) => r.json())
-    .then((b) => { state.plan = b.plan; state.earlier = b.earlier || []; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); })
-    .catch(() => { state.planLoaded = true; render(); });
+  const applyPlan = (b) => { state.plan = b.plan; state.earlier = b.earlier || []; state.skipped = new Set(b.skipped || []); applySkips(); state.planLoaded = true; render(); };
+  const loadPlan = () => {
+    let fresh = false;
+    if (!state.planLoaded) savedCopy("/api/plan").then((b) => { if (b && !fresh) applyPlan(b); });
+    return fetch("/api/plan").then((r) => { askAgain(r, loadPlan); return r.json(); })
+      .then((b) => { fresh = true; applyPlan(b); })
+      .catch(() => { fresh = true; state.planLoaded = true; render(); });
+  };
   loadPlan();
-  const loadPred = () => fetch("/api/predictions").then((r) => r.json())
-    .then((b) => { state.pred = b; render(); })
-    .catch((e) => { state.pred = { error: `Couldn't work out predictions: ${e.message}` }; render(); });
+  const loadPred = () => {
+    let fresh = false;
+    if (!state.pred) savedCopy("/api/predictions").then((b) => { if (b && !fresh) { state.pred = b; render(); } });
+    return fetch("/api/predictions").then((r) => { askAgain(r, loadPred); return r.json(); })
+      .then((b) => { fresh = true; state.pred = b; render(); })
+      .catch((e) => { fresh = true; state.pred = { error: `Couldn't work out predictions: ${e.message}` }; render(); });
+  };
   loadPred();
 
   // Back to the app after a while (e.g. reopening it from the home screen after a run): pick up anything the

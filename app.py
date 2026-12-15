@@ -10,13 +10,16 @@ variables: see config.py.
 from __future__ import annotations
 
 import argparse
+import gzip
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 
 import hmac
 import threading
 import time
 
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -50,6 +53,111 @@ def _static_version(endpoint, values):
         f = Path(app.static_folder) / values["filename"]
         if f.is_file():
             values["v"] = int(f.stat().st_mtime)
+
+
+# The app's version: the newest of its code files. The page compares it with the copy of the data it saved, so
+# after an update it never draws data the new code doesn't expect. (An update restarts the server, so this and the
+# caches below start afresh.)
+APP_VERSION = str(int(max(f.stat().st_mtime for f in [*Path(__file__).parent.glob("*.py"), *Path(app.static_folder).rglob("*")]
+                          if f.is_file())))
+_GZIP_TYPES = {"application/json", "text/html", "text/css", "text/javascript", "application/javascript",
+               "image/svg+xml", "application/manifest+json"}
+_gz_static: dict = {}   # static files, compressed once per version of the file
+
+
+@app.after_request
+def _compress(resp):
+    """Gzip text responses (the run data and the page's code shrink by about three quarters), and label data with
+    the app's version."""
+    if request.path.startswith("/api/"):
+        resp.headers["X-App-Version"] = APP_VERSION
+    if resp.mimetype not in _GZIP_TYPES or resp.status_code != 200 or "Content-Encoding" in resp.headers:
+        return resp
+    resp.vary.add("Accept-Encoding")
+    if "gzip" not in request.headers.get("Accept-Encoding", ""):
+        return resp
+    key = (request.path, resp.headers.get("ETag")) if request.path.startswith("/static/") and resp.headers.get("ETag") else None
+    body = _gz_static.get(key) if key else None
+    if body is None:
+        resp.direct_passthrough = False   # static files are sent straight from disk otherwise
+        raw = resp.get_data()
+        if len(raw) < 1024:
+            return resp
+        body = gzip.compress(raw, 6)
+        if key:
+            _gz_static[key] = body
+    resp.set_data(body)
+    resp.headers["Content-Encoding"] = "gzip"
+    return resp
+
+
+# Worked-out responses (the runs with everything added, predictions) are kept until a data file changes or the day
+# does, so opening the app doesn't redo them every time.
+_memo: dict = {}
+
+
+def _data_stamp() -> tuple:
+    files = []
+    for d in {garmin_sync.DATA_DIR, config.SETTINGS_DIR}:
+        try:
+            files += [(e.path, e.stat().st_mtime_ns, e.stat().st_size) for e in os.scandir(d)
+                      if e.name.endswith(".json") and e.is_file()]
+        except FileNotFoundError:
+            pass
+    try:
+        files.append((str(garmin_sync.TRACKS_DIR), garmin_sync.TRACKS_DIR.stat().st_mtime_ns))
+    except FileNotFoundError:
+        pass
+    return datetime.now().date().isoformat(), tuple(sorted(files))
+
+
+def _memoized(name: str, build) -> Response:
+    stamp = _data_stamp()        # taken first: a file changing while it's built means it's built again next time
+    hit = _memo.get(name)
+    if not hit or hit[0] != stamp:
+        hit = _memo[name] = (stamp, app.json.dumps(build()))
+    return Response(hit[1], mimetype="application/json")
+
+
+# The plan and Garmin's fitness data go stale (Coach re-plans each day). Opening the app shows what's saved and
+# fetches them in the background, so it never waits on Garmin; the page asks again until X-Refreshing goes.
+_refreshing = threading.Lock()
+_refresh_failed = [0.0]   # when it last failed: wait 10 minutes before trying again
+
+
+def _refresh_in_background() -> bool:
+    """Start fetching a stale plan or fitness data; True while that's going."""
+    if app.config["DEMO"] or not garmin_sync.TOKENSTORE.exists():
+        return False
+    if not (garmin_sync.plan_stale() or garmin_sync.fitness_stale(12)) or time.time() - _refresh_failed[0] < 600:
+        return False
+    if not _refreshing.acquire(blocking=False):
+        return True
+
+    def work():
+        try:
+            with _sync_lock:   # after any sync that's going, which may have fetched them already
+                if garmin_sync.plan_stale() or garmin_sync.fitness_stale(12):
+                    client = garmin_sync.connect()
+                    if garmin_sync.plan_stale():
+                        garmin_sync.fetch_plan(client)
+                    if garmin_sync.fitness_stale(12):
+                        garmin_sync.fetch_fitness(client)
+        except Exception:
+            _refresh_failed[0] = time.time()
+            log.exception("Background refresh of the plan and fitness data failed")
+        finally:
+            _refreshing.release()
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def _refreshing_header(resp: Response) -> Response:
+    if _refresh_in_background():
+        resp.headers["X-Refreshing"] = "1"
+    return resp
+
+
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -136,7 +244,7 @@ def healthz():
 
 @app.get("/")
 def index():
-    return render_template("index.html", demo=app.config["DEMO"], can_sign_out=bool(config.PASSWORD))
+    return render_template("index.html", demo=app.config["DEMO"], can_sign_out=bool(config.PASSWORD), app_version=APP_VERSION)
 
 
 def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
@@ -409,9 +517,8 @@ def set_all_out(run_id: str):
 def runs():
     if app.config["DEMO"]:
         return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
-    cached = garmin_sync.load_cache()
-    if cached:
-        return jsonify(_with_extras(cached))
+    if garmin_sync.CACHE_FILE.exists():
+        return _memoized("runs", lambda: _with_extras(garmin_sync.load_cache()))
     return sync()
 
 
@@ -419,14 +526,19 @@ def runs():
 def race_predictions():
     """Race predictions, training paces, easy-pace trend and how they were worked out."""
     if app.config["DEMO"]:
+        return jsonify(_predictions())
+    if not garmin_sync.CACHE_FILE.exists():
+        return jsonify({"error": "No runs yet. Sync first."}), 404
+    return _refreshing_header(_memoized("predictions", _predictions))
+
+
+def _predictions() -> dict:
+    if app.config["DEMO"]:
         payload = garmin_sync.demo_data()
         fitness = {}
     else:
-        cached = garmin_sync.load_cache()
-        if not cached:
-            return jsonify({"error": "No runs yet. Sync first."}), 404
-        payload = _with_extras(cached)
-        fitness = garmin_sync.load_fitness()
+        payload = _with_extras(garmin_sync.load_cache())
+        fitness = garmin_sync.load_fitness(refresh=False)
     runs = payload["runs"]
     overrides = _race_overrides()
     now = datetime.now()
@@ -461,7 +573,7 @@ def race_predictions():
     hr_ceiling = zones.get("zone4Floor") or (0.8 * max((r.get("max_hr") or 0) for r in runs) or None)
     plan = None
     try:
-        plan = garmin_sync.load_plan() if not app.config["DEMO"] else None
+        plan = garmin_sync.load_plan(refresh=False) if not app.config["DEMO"] else None
     except Exception:
         pass
     until = None
@@ -477,7 +589,7 @@ def race_predictions():
         if ref:
             vdot_history.append([when.strftime("%Y-%m-%d"), round(ref["vdot"], 2)])
 
-    return jsonify({
+    return {
         **result,
         "history": history,
         "vdot_history": vdot_history,
@@ -489,7 +601,7 @@ def race_predictions():
         "easy_ids": [r["id"] for r in runs if predictions.is_easy(r, hr_ceiling)],
         "easy_trend": trend,
         "race_day": plan.get("end") if plan else None,
-    })
+    }
 
 
 @app.get("/api/plan")
@@ -498,7 +610,8 @@ def plan():
     if app.config["DEMO"]:
         return jsonify({"plan": None})
     try:
-        return jsonify({"plan": garmin_sync.load_plan(), "skipped": _skipped(), "earlier": _earlier_this_week()})
+        return _refreshing_header(jsonify({"plan": garmin_sync.load_plan(refresh=False), "skipped": _skipped(),
+                                           "earlier": _earlier_this_week()}))
     except Exception as e:
         log.exception("Fetching training plan failed")
         return jsonify({"plan": None, "error": str(e)})
@@ -548,10 +661,36 @@ def sync():
 
 
 def run_sync() -> dict:
-    """Fetch runs, Strava data, best efforts, the training plan and fitness data. Call under _sync_lock."""
-    old_ids = {str(r["id"]) for r in (garmin_sync.load_cache() or {}).get("runs", [])}
-    payload = garmin_sync.sync_from_garmin()
+    """Fetch runs, Strava data, best efforts, the training plan and fitness data. Call under _sync_lock.
 
+    One sign-in for all of it, and the plan and fitness data are fetched alongside the runs rather than after
+    them: each Garmin call is quick, but one after another they took about 10 seconds."""
+    old_ids = {str(r["id"]) for r in (garmin_sync.load_cache() or {}).get("runs", [])}
+    client = garmin_sync.connect()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        later = {"training plan": pool.submit(garmin_sync.fetch_plan, client)}   # Coach adapts the week as you train
+        payload = garmin_sync.sync_from_garmin(client=client)
+        # Garmin's fitness data (VO2max, race predictions…) only moves after a run, so it's fetched when there's a
+        # new one, or every 6 hours
+        if {str(r["id"]) for r in payload["runs"]} - old_ids or garmin_sync.fitness_stale(6):
+            later["fitness data"] = pool.submit(garmin_sync.fetch_fitness, client)
+        payload = _sync_rest(payload, client)
+        for what, job in later.items():
+            try:
+                job.result()
+            except Exception:
+                log.exception("Fetching the %s failed", what)
+    # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
+    added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
+                                     garmin_sync.load_plan_history())
+    if added:
+        log.info("Sync found %d new run(s): %s", len(added), ", ".join(added))
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
+    return payload
+
+
+def _sync_rest(payload: dict, client) -> dict:
+    """Strava, then best efforts and routes for new runs (their files downloaded from Garmin)."""
     note = None
     # Once you've imported a Strava export, Sync leaves Strava alone (the API app is inactive
     # without a Strava subscription). Delete data/strava.json to go back to the API.
@@ -563,24 +702,10 @@ def run_sync() -> dict:
             note = f"Strava sync failed: {e}"
     payload = _with_extras(payload, note)
     try:  # best efforts for new runs: download their files from Garmin
-        if garmin_sync.fetch_efforts(payload["runs"]):
+        if garmin_sync.fetch_efforts(payload["runs"], client=client):
             garmin_sync.apply_efforts(payload["runs"])
     except Exception:
         log.exception("Fetching best efforts failed")
-    try:  # Coach adapts the week as you train, so refresh the plan on every sync
-        garmin_sync.fetch_plan()
-    except Exception:
-        log.exception("Fetching training plan failed")
-    try:
-        garmin_sync.fetch_fitness()
-    except Exception:
-        log.exception("Fetching Garmin race predictions failed")
-    # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
-    added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
-                                     garmin_sync.load_plan_history())
-    if added:
-        log.info("Sync found %d new run(s): %s", len(added), ", ".join(added))
-    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     return payload
 
 

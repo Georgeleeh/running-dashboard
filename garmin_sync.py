@@ -6,6 +6,7 @@ import json
 import math
 import os
 import random
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +21,29 @@ PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this
 PLAN_HISTORY_FILE = DATA_DIR / "plan_history.json" # past weeks' workouts by date (Coach only shows this week)
 TRACKS_DIR = DATA_DIR / "tracks"                    # one GPS route per run, for the map ([] = no GPS)
 FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
+
+FULL_EVERY = timedelta(days=7)   # a sync fetches the last RECENT_DAYS; the whole year again once a week
+RECENT_DAYS = 30                  # (catches runs edited or deleted on Garmin since)
+
+
+def _write(path: Path, text: str) -> None:
+    """Write a file in one go (a temp file, then renamed), so a page load or another step reading it during a
+    sync never sees half of it."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def connect():
+    """A signed-in Garmin client, from the saved tokens. Sign in once and share it: each sign-in is a round trip."""
+    from garminconnect import Garmin  # imported lazily so demo mode needs no login
+
+    if not TOKENSTORE.exists():
+        raise RuntimeError("Not signed in yet. Run `python login.py` in a terminal first.")
+    client = Garmin()
+    client.login(str(TOKENSTORE))  # loads + refreshes tokens; no password needed
+    return client
+
 
 RUN_TYPES = {"running", "trail_running", "treadmill_running", "track_running",
              "indoor_running", "street_running", "virtual_run", "ultra_run"}
@@ -68,34 +92,40 @@ def _slim_strength(a: dict) -> dict:
     }
 
 
-def sync_from_garmin(days: int = 365) -> dict:
-    """Pull the last `days` of runs using saved tokens; write and return the cache."""
-    from garminconnect import Garmin  # imported lazily so demo mode needs no login
+def sync_from_garmin(days: int = 365, client=None, full: bool | None = None) -> dict:
+    """Pull runs and strength activities using saved tokens; write and return the cache.
 
-    if not TOKENSTORE.exists():
-        raise RuntimeError("Not signed in yet. Run `python login.py` in a terminal first.")
+    Normally only the last RECENT_DAYS are fetched and merged into the saved year (a year takes several times
+    longer to fetch); the whole `days` are fetched when there's no cache yet, or once every FULL_EVERY."""
+    client = client or connect()
+    old = load_cache() or {}
+    if full is None:
+        try:
+            full = datetime.now() - datetime.fromisoformat(old["full_at"]) >= FULL_EVERY
+        except (KeyError, ValueError, TypeError):
+            full = True
+    today = date.today().isoformat()
+    first = (date.today() - timedelta(days=days)).isoformat()
+    since = first if full else (date.today() - timedelta(days=RECENT_DAYS)).isoformat()
+    activities = client.get_activities_by_date(since, today)
+    fresh_runs = [_slim(a) for a in activities if (a.get("activityType") or {}).get("typeKey") in RUN_TYPES]
+    fresh_strength = [_slim_strength(a) for a in activities if (a.get("activityType") or {}).get("typeKey") in STRENGTH_TYPES]
+    # older than the window: keep what was saved (within the year)
+    kept = lambda xs: [] if full else [x for x in xs if first <= (x.get("start") or "")[:10] < since]
+    runs = sorted(kept(old.get("runs") or []) + fresh_runs, key=lambda r: r["start"] or "")
+    strength = sorted(kept(old.get("strength") or []) + fresh_strength, key=lambda a: a["start"] or "")
 
-    client = Garmin()
-    client.login(str(TOKENSTORE))  # loads + refreshes tokens; no password needed
-
-    start = (date.today() - timedelta(days=days)).isoformat()
-    activities = client.get_activities_by_date(start, date.today().isoformat())
-    runs = [_slim(a) for a in activities
-            if (a.get("activityType") or {}).get("typeKey") in RUN_TYPES]
-    runs.sort(key=lambda r: r["start"] or "")
-    strength = sorted((_slim_strength(a) for a in activities
-                       if (a.get("activityType") or {}).get("typeKey") in STRENGTH_TYPES),
-                      key=lambda a: a["start"] or "")
-
+    now = datetime.now().isoformat(timespec="seconds")
     payload = {
-        "athlete": client.get_full_name(),
-        "synced_at": datetime.now().isoformat(timespec="seconds"),
+        "athlete": client.get_full_name() or old.get("athlete"),
+        "synced_at": now,
+        "full_at": now if full else old.get("full_at"),
         "source": "garmin",
         "runs": runs,
         "strength": strength,
     }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    CACHE_FILE.write_text(json.dumps(payload, indent=1))
+    _write(CACHE_FILE, json.dumps(payload, indent=1))
     return payload
 
 
@@ -122,7 +152,7 @@ def has_track_file(key: str) -> bool:
     return (TRACKS_DIR / f"{key}.json").exists()
 
 
-def fetch_efforts(runs: list[dict], limit: int = 60) -> int:
+def fetch_efforts(runs: list[dict], limit: int = 60, client=None) -> int:
     """Download the original file for runs with no best efforts or route yet, and work them out.
 
     Capped per sync to stay polite to Garmin; the rest are picked up on later syncs (newest first).
@@ -138,8 +168,7 @@ def fetch_efforts(runs: list[dict], limit: int = 60) -> int:
             and ((not r.get("efforts") and str(r["id"]) not in cache) or not has_track_file(str(r["id"])))][-limit:]
     if not todo:
         return 0
-    client = Garmin()
-    client.login(str(TOKENSTORE))
+    client = client or connect()
     for r in todo:
         try:
             raw = client.download_activity(str(r["id"]), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
@@ -153,7 +182,7 @@ def fetch_efforts(runs: list[dict], limit: int = 60) -> int:
             cache.setdefault(str(r["id"]), {})   # don't retry a file that can't be read
             save_track(str(r["id"]), [])
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    EFFORTS_FILE.write_text(json.dumps(cache))
+    _write(EFFORTS_FILE, json.dumps(cache))
     return len(todo)
 
 
@@ -253,16 +282,13 @@ def _workout_steps(client, uuid: str, typical: float) -> dict | None:
             "anaerobic_te": full.get("estimatedAnaerobicTrainingEffect")}
 
 
-def fetch_plan() -> dict | None:
+def fetch_plan(client=None) -> dict | None:
     """Fetch the active running plan (e.g. Garmin Coach) and its workouts for this week.
 
     Garmin Coach (adaptive) plans only publish the current Monday-Sunday week; it
     re-plans the next week from how this one went. Returns None when no plan is active.
     """
-    from garminconnect import Garmin
-
-    client = Garmin()
-    client.login(str(TOKENSTORE))
+    client = client or connect()
     active = (client.get_active_training_plans() or {}).get("trainingPlanList") or []
     running = [p for p in active
                if (p.get("trainingType") or {}).get("typeKey", "").lower() == "running"]
@@ -307,7 +333,7 @@ def fetch_plan() -> dict | None:
             "workouts": workouts,
         }
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    PLAN_FILE.write_text(json.dumps({"fetched_at": datetime.now().isoformat(timespec="seconds"), "plan": plan}, indent=1))
+    _write(PLAN_FILE, json.dumps({"fetched_at": datetime.now().isoformat(timespec="seconds"), "plan": plan}, indent=1))
     _remember_workouts((plan or {}).get("workouts") or [])
     return plan
 
@@ -321,20 +347,27 @@ def _remember_workouts(workouts: list[dict], keep_days: int = 120) -> None:
             day = [x for x in hist.get(w["date"], []) if x.get("name") != w.get("name")]
             hist[w["date"]] = day + [w]
     cutoff = (date.today() - timedelta(days=keep_days)).isoformat()
-    PLAN_HISTORY_FILE.write_text(json.dumps({d: v for d, v in sorted(hist.items()) if d >= cutoff}, indent=1))
+    _write(PLAN_HISTORY_FILE, json.dumps({d: v for d, v in sorted(hist.items()) if d >= cutoff}, indent=1))
 
 
 def load_plan_history() -> dict:
     return json.loads(PLAN_HISTORY_FILE.read_text()) if PLAN_HISTORY_FILE.exists() else {}
 
 
-def load_plan(max_age_h: float = 3) -> dict | None:
-    """Cached plan, refreshed from Garmin when older than max_age_h (Coach re-plans daily)."""
-    if PLAN_FILE.exists():
-        cached = json.loads(PLAN_FILE.read_text())
-        age = datetime.now() - datetime.fromisoformat(cached["fetched_at"])
-        if age < timedelta(hours=max_age_h) and cached.get("fetched_at", "")[:10] == date.today().isoformat():
-            return cached["plan"]
+def plan_stale(max_age_h: float = 3) -> bool:
+    """True when the saved plan is older than max_age_h or from before today (Coach re-plans daily)."""
+    try:
+        fetched = json.loads(PLAN_FILE.read_text())["fetched_at"]
+        return datetime.now() - datetime.fromisoformat(fetched) >= timedelta(hours=max_age_h) or fetched[:10] != date.today().isoformat()
+    except (OSError, KeyError, ValueError):
+        return True
+
+
+def load_plan(max_age_h: float = 3, refresh: bool = True) -> dict | None:
+    """Saved plan, fetched from Garmin when it's stale. With refresh=False, whatever is saved (the page asks for
+    that, and refreshes in the background, so it never waits on Garmin); fetched only if nothing is saved yet."""
+    if PLAN_FILE.exists() and (not refresh or not plan_stale(max_age_h)):
+        return json.loads(PLAN_FILE.read_text())["plan"]
     return fetch_plan()
 
 
@@ -347,12 +380,9 @@ def _hms(v) -> float | None:
     return None
 
 
-def fetch_fitness() -> dict:
+def fetch_fitness(client=None) -> dict:
     """Garmin's race predictions (today + monthly history) and heart-rate zones."""
-    from garminconnect import Garmin
-
-    client = Garmin()
-    client.login(str(TOKENSTORE))
+    client = client or connect()
     out: dict = {"fetched_at": datetime.now().isoformat(timespec="seconds")}
     keys = {"5k": "time5K", "10k": "time10K", "half": "timeHalfMarathon", "marathon": "timeMarathon"}
     try:
@@ -408,15 +438,23 @@ def fetch_fitness() -> dict:
     except Exception:
         pass
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    FITNESS_FILE.write_text(json.dumps(out, indent=1))
+    _write(FITNESS_FILE, json.dumps(out, indent=1))
     return out
 
 
-def load_fitness(max_age_h: float = 12) -> dict:
-    if FITNESS_FILE.exists():
-        cached = json.loads(FITNESS_FILE.read_text())
-        if datetime.now() - datetime.fromisoformat(cached["fetched_at"]) < timedelta(hours=max_age_h):
-            return cached
+def fitness_stale(max_age_h: float = 6) -> bool:
+    try:
+        fetched = json.loads(FITNESS_FILE.read_text())["fetched_at"]
+        return datetime.now() - datetime.fromisoformat(fetched) >= timedelta(hours=max_age_h)
+    except (OSError, KeyError, ValueError):
+        return True
+
+
+def load_fitness(max_age_h: float = 12, refresh: bool = True) -> dict:
+    """Saved fitness data; fetched from Garmin when older than max_age_h, unless refresh=False (then only when
+    nothing is saved yet)."""
+    if FITNESS_FILE.exists() and (not refresh or not fitness_stale(max_age_h)):
+        return json.loads(FITNESS_FILE.read_text())
     try:
         return fetch_fitness()
     except Exception:
