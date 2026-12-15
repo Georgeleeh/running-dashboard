@@ -488,11 +488,15 @@
       ${flat.length ? `<div class="profile" aria-hidden="true">${profile}</div>` : ""}
       ${list ? `<ol class="steps">${list}</ol>` : ""}
       ${steps.length ? `<p class="foot">Distances are estimates: each step's time at the average of its pace range${usedTypical ? ". *No pace target, so this uses your average pace over the last 4 weeks" : ""}.</p>` : ""}
-      ${wantIdeas ? `<section class="w-ideas" id="w-ideas"><h4>Route ideas for ≈${dist(Math.round(w.est_m / 100) * 100)} ${state.unit}</h4>
-        <p class="hint">Planning routes…</p><div class="ideas"></div>
+      ${wantIdeas ? `<section class="w-ideas" id="w-ideas">
+        <button type="button" class="w-ideas-row" id="w-ideas-toggle" aria-expanded="false" aria-controls="w-ideas-body">
+          <svg class="wr-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-8a3.5 3.5 0 0 1 0-7H12"/></svg>
+          <span class="wr-text"><b>Route ideas · ${dist(Math.round(w.est_m / 100) * 100)} ${state.unit}</b><small id="w-ideas-sub">Plan from where you are</small></span>
+          <svg class="wr-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div class="w-ideas-body" id="w-ideas-body" hidden><p class="hint" hidden></p><div class="ideas"></div>
         <div class="map" role="img" aria-label="Map of the chosen route, coloured by workout step" hidden></div>
-        <div class="step-key" hidden></div></section>` : ""}`;
-    if (wantIdeas) workoutIdeas(w);
+        <div class="step-key" hidden></div></div></section>` : ""}`;
+    if (wantIdeas) workoutIdeasBox(w);
     const m = $("#wkt"); m.hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").focus();
     $("#wkt-close").onclick = closeWorkout;
@@ -741,11 +745,22 @@
     }
   }
   const OSM_WAIT = "Fetching footpaths and streets near you from OpenStreetMap (you haven't run here). This can take a minute or two…";
-  // route ideas of about m metres from near where you are (the server picks the starts: see app.py)
+  // route ideas of about m metres from near where you are (the server picks the starts: see app.py). Near your usual
+  // start, the ideas the server saved ahead for that distance, straight away (also when the phone won't say where
+  // you are, or takes more than 3 seconds to: then the server would start from your usual start too)
+  const metresApart = (a, b) => {
+    const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos(((a[0] + b[0]) / 2) * r), y = (b[0] - a[0]) * r;
+    return 6371e3 * Math.hypot(x, y);
+  };
   async function fetchIdeas(m, seed = 0, onWait) {
-    const at = await whereAmI();
+    const home = state.homeRoutes, saved = !seed && home?.home && home.routes?.[m];
+    const at = await (saved ? Promise.race([whereAmI(), new Promise((ok) => setTimeout(() => ok(null), 3000))]) : whereAmI());
+    if (saved && (!at || metresApart(at, home.home) <= home.near_m)) return { ...structuredClone(saved), saved: true };
     return askIdeas({ m, seed, at }, onWait);
   }
+  // the saved ideas, fetched on opening and again when the plan changes (they're brought up to date with it)
+  const loadHomeRoutes = () => fetch("/api/routes/home").then((r) => { askAgain(r, loadHomeRoutes, 45); return r.json(); })
+    .then((b) => { state.homeRoutes = b?.routes ? b : null; }).catch(() => {});
   // where you haven't run enough for three ideas, more from OpenStreetMap's streets, from the same starts. Slower (the
   // streets may take a minute to fetch), so asked for after the first ideas are showing; res gains them, or an error
   async function topUpIdeas(res, m) {
@@ -777,18 +792,49 @@
           : done.length ? `you've run this ${done.length === 1 ? "once" : `${done.length} times`} · last ${dfmt(done[0].date, { day: "numeric", month: "short" })}`
           : "a new mix of your roads"}</span></div></button>`;
   }
+  // a workout pop-up's route ideas, behind Show / Hide so looking at your week away from home doesn't plan routes for
+  // wherever you are. They open by themselves near your usual start, where they're the ones saved ahead (nothing to
+  // plan); once you've tapped Show or Hide, that's how they stay for the rest of the visit.
+  async function workoutIdeasBox(w) {
+    const box = $("#w-ideas"), btn = $("#w-ideas-toggle"), body = $("#w-ideas-body"), m = Math.round(w.est_m / 100) * 100;
+    const sub = $("#w-ideas-sub");
+    const open = (on) => {
+      body.hidden = !on; btn.setAttribute("aria-expanded", on);
+      if (on && !box._loaded) { box._loaded = true; workoutIdeas(w); }
+    };
+    btn.onclick = () => { state.wIdeasOpen = body.hidden; open(state.wIdeasOpen); };
+    // the line under the title says where the ideas would come from, before you open them
+    const home = state.homeRoutes, saved = home?.home && home.routes?.[m];
+    if (state.wIdeasOpen != null) open(state.wIdeasOpen);
+    if (!saved || box._loaded) return;
+    const at = await Promise.race([whereAmI(), new Promise((ok) => setTimeout(() => ok(null), 3000))]);
+    if (!box.isConnected || box._loaded) return;
+    const near = at && metresApart(at, home.home) <= home.near_m;
+    sub.textContent = near || !at ? `${saved.routes.length} saved from home` : "Plan from where you are";
+    if (near && state.wIdeasOpen == null && body.hidden) open(true);
+  }
   // route ideas inside a workout's pop-up: three routes of about the workout's distance, and a map of the one picked
+  // where a set of ideas came from, in a few words, for the line under the title
+  const ideasSource = (res) => {
+    const n = res.routes?.length || 0, routes = `${n} route${n === 1 ? "" : "s"}`;
+    return res.saved ? `${n} saved from home` : `${routes} ${{ near: "from nearby starts", here: "from where you are",
+      osm: "on OpenStreetMap streets", usual: "from your usual start" }[res.where] || "from where you are"}`;
+  };
   async function workoutIdeas(w) {
     const box = $("#w-ideas"); if (!box) return;
+    const hint = box.querySelector(".hint"), sub = $("#w-ideas-sub");
+    const say = (text) => { hint.hidden = !text; hint.textContent = text || ""; };
+    sub.textContent = "Planning routes…";
     let res;
-    try { res = await fetchIdeas(Math.round(w.est_m / 100) * 100, 0, () => { if (box.isConnected) box.querySelector(".hint").textContent = OSM_WAIT; }); }
-    catch { if (box.isConnected) box.querySelector(".hint").textContent = "Route ideas need a connection to the server."; return; }
+    try { res = await fetchIdeas(Math.round(w.est_m / 100) * 100, 0, () => { if (box.isConnected) say(OSM_WAIT); }); }
+    catch { if (box.isConnected) { sub.textContent = "Couldn't plan routes"; say("Route ideas need a connection to the server."); } return; }
     if (!box.isConnected) return;
     const ideas = res.routes || [];
-    if (!ideas.length) { box.querySelector(".hint").textContent = res.error || "No routes of this distance near you yet."; return; }
+    if (!ideas.length) { sub.textContent = "No routes yet"; say(res.error || "No routes of this distance near you yet."); return; }
     const byTrack = new Map(allRuns().filter((r) => r.track).map((r) => [r.track, r]));
     let sel = 0;
-    box.querySelector(".hint").textContent = `${ideasFrom(res)} · pick one to see it on the map`;
+    sub.textContent = ideasSource(res);
+    say(res.top_up ? "Finding more on OpenStreetMap…" : "");
     const list = box.querySelector(".ideas"), host = box.querySelector(".map"), stretches = workoutStretches(w);
     const key = box.querySelector(".step-key");
     if (stretches) key.innerHTML = [...new Set(stretches.map((s) => s.cls))]
@@ -805,7 +851,7 @@
     if (res.top_up) {
       await topUpIdeas(res, Math.round(w.est_m / 100) * 100);
       if (!box.isConnected) return;
-      box.querySelector(".hint").textContent = `${ideasFrom(res)} · pick one to see it on the map`;
+      sub.textContent = ideasSource(res); say("");
       list.innerHTML = ideas.map((x, i) => ideaCard(x, i, sel, byTrack)).join("");
     }
   }
@@ -3270,9 +3316,9 @@
     } catch { return null; }
   }
   // the server is fetching a stale plan or fitness data from Garmin in the background: ask again in a bit
-  const askAgain = (res, fn) => {
+  const askAgain = (res, fn, most = 8) => {
     if (!res.headers.get("x-refreshing")) { fn.tries = 0; return; }
-    if ((fn.tries = (fn.tries || 0) + 1) > 8) return;
+    if ((fn.tries = (fn.tries || 0) + 1) > most) return;
     clearTimeout(fn.timer); fn.timer = setTimeout(fn, 4000);
   };
 
@@ -3332,7 +3378,7 @@
     let fresh = false;
     if (!state.planLoaded) savedCopy("/api/plan").then((b) => { if (b && !fresh) applyPlan(b); });
     return fetch("/api/plan").then((r) => { askAgain(r, loadPlan); return r.json(); })
-      .then((b) => { fresh = true; applyPlan(b); })
+      .then((b) => { fresh = true; applyPlan(b); loadHomeRoutes(); })
       .catch(() => { fresh = true; state.planLoaded = true; render(); });
   };
   loadPlan();

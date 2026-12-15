@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import json
+import math
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -141,6 +143,7 @@ def _refresh_in_background() -> bool:
                     client = garmin_sync.connect()
                     if garmin_sync.plan_stale():
                         garmin_sync.fetch_plan(client)
+                        build_home_routes_soon()   # Coach may have changed the distances
                     if garmin_sync.fitness_stale(12):
                         garmin_sync.fetch_fitness(client)
         except Exception:
@@ -302,6 +305,11 @@ KNOWN_HERE_M = 3000
 
 @app.post("/api/routes/suggest")
 def suggest_routes():
+    out, status = _suggest(request.get_json(silent=True) or {})
+    return jsonify(out), status
+
+
+def _suggest(body: dict) -> tuple[dict, int]:
     """Route ideas of about "m" metres (see planner.py). Body: {"m", "seed"?, "at"?: [lat, lon]}; "seed" gives other ideas.
     With "top_up": {"starts": [[lat, lon], ...], "n"}, only OpenStreetMap ideas from those starts (see below).
 
@@ -309,7 +317,6 @@ def suggest_routes():
     where you are on roads you've run if you've run plenty nearby, else from where you are on OpenStreetMap's footpaths
     and streets (osm.py: only a rounded point is sent). Without "at", from where you usually start. Each idea comes
     with the runs you've done that took mostly the same roads."""
-    body = request.get_json(silent=True) or {}
     try:
         target, seed = float(body.get("m", 10_000)), int(body.get("seed", 0))
         at = body.get("at")
@@ -318,9 +325,9 @@ def suggest_routes():
         top = {"starts": [[float(p[0]), float(p[1])] for p in top["starts"][:3]], "n": max(1, min(3, int(top["n"]))),
                "avoid": [[[float(a), float(b)] for a, b in line[:300]] for line in (top.get("avoid") or [])[:3]]} if top else None
     except (TypeError, ValueError, IndexError, KeyError):
-        return jsonify({"error": "m, seed and at must be numbers"}), 400
+        return {"error": "m, seed and at must be numbers"}, 400
     if not 1_000 <= target <= 60_000 or not 0 <= seed <= 50 or (at and not (-90 <= at[0] <= 90 and -180 <= at[1] <= 180)):
-        return jsonify({"error": "distance must be 1–60 km"}), 400
+        return {"error": "distance must be 1–60 km"}, 400
     cached = None if app.config["DEMO"] else garmin_sync.load_cache()
     runs = [r for r in _with_extras(cached)["runs"] if r.get("track")] if cached else []
     net = _path_network(runs) if runs else {"segments": [], "runs": {}}
@@ -353,7 +360,7 @@ def suggest_routes():
                 osm_err = "Couldn't get the streets near you from OpenStreetMap."
                 continue
             if use is None:   # still fetching: the page asks again in a few seconds
-                return jsonify({"pending": True, "routes": []})
+                return {"pending": True, "routes": []}, 200
             if not use["segments"]:
                 continue
         res = planner.suggest(use, start_at, target, seed=seed, n=want - len(got) + (2 if top else 0))
@@ -368,9 +375,9 @@ def suggest_routes():
         starts_out = starts_out or start_at
         more = more or res["more"]
     if got:
-        return jsonify({"where": used_where, "starts": starts_out, "routes": got, "more": more,
-                        "top_up": bool(at) and used_where != "osm" and len(got) < 3})
-    return jsonify({"where": plans[-1][0] if plans else "usual", "routes": [], "error": osm_err})
+        return {"where": used_where, "starts": starts_out, "routes": got, "more": more,
+                "top_up": bool(at) and used_where != "osm" and len(got) < 3}, 200
+    return {"where": plans[-1][0] if plans else "usual", "routes": [], "error": osm_err}, 200
 
 
 def _mostly_along(pts: list, line: list, within_m: float = 40) -> bool:
@@ -380,6 +387,110 @@ def _mostly_along(pts: list, line: list, within_m: float = 40) -> bool:
     sample = pts[:: max(1, len(pts) // 150)]
     near = sum(any(planner._metres(p, q) <= within_m for q in line) for p in sample)
     return near >= 0.6 * len(sample)
+
+
+# ---------- route ideas saved ahead from where you usually start ----------
+# Planning route ideas takes a few seconds on a Pi (and the phone waits to find where you are first). Ideas from your
+# usual start are worked out ahead, for each planned run's distance and the Routes page's distances, and saved; the
+# page shows them straight away when you're near that start. Coach re-plans (after a skipped day, say), so they're
+# brought up to date whenever the plan or your runs change.
+HOME_ROUTES_FILE = garmin_sync.DATA_DIR / "home_routes.json"
+HOME_NEAR_M = 2000                  # within this of your usual start, the page uses the saved ideas
+ROUTE_CHIP_M = [5000, 8000, 10000, 15000, 21100] + [math.floor(d * 1609.344 + 0.5) for d in (3, 5, 6.2, 10, 13.1)]
+_home_building = threading.Lock()
+
+
+def _home_wanted() -> list[int]:
+    """The distances to have ideas for: each planned run still to come (as its pop-up asks: to the nearest 100 m)
+    and the Routes page's choices."""
+    plan = garmin_sync.load_plan(refresh=False) if garmin_sync.PLAN_FILE.exists() else None
+    today = datetime.now().date().isoformat()
+    planned = {math.floor(w["est_m"] / 100 + 0.5) * 100 for w in (plan or {}).get("workouts") or []
+               if not w.get("rest") and (w.get("date") or "") >= today and (w.get("est_m") or 0) >= 1000}
+    return sorted(planned | set(ROUTE_CHIP_M))
+
+
+def _home_key() -> str:
+    """Changes when your routes do (a new run adds roads and starts)."""
+    tracks = sorted(f.name for f in garmin_sync.TRACKS_DIR.glob("*.json")) if garmin_sync.TRACKS_DIR.exists() else []
+    return f"{len(tracks)}:{hashlib.sha1(chr(10).join(tracks).encode()).hexdigest()[:12]}"
+
+
+def _load_home_routes() -> dict:
+    try:
+        return json.loads(HOME_ROUTES_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _home_routes_stale(saved: dict | None = None) -> bool:
+    saved = _load_home_routes() if saved is None else saved
+    return saved.get("key") != _home_key() or not set(_home_wanted()) <= set(map(int, saved.get("routes", {})))
+
+
+def _ideas_from(home: list[float], m: int) -> dict | None:
+    """What the page would get asking for ideas of m metres at home, topped up from OpenStreetMap the same way."""
+    res, _ = _suggest({"m": m, "at": home})
+    if res.get("pending") or res.get("error"):
+        return None
+    if res.get("top_up"):
+        avoid = [x["pts"][:: -(-len(x["pts"]) // 300)] for x in res["routes"]]
+        for _ in range(40):   # OpenStreetMap may take a minute or two to send the streets
+            more, _ = _suggest({"m": m, "top_up": {"starts": res["starts"], "n": 3 - len(res["routes"]), "avoid": avoid}})
+            if not more.get("pending"):
+                res["routes"] += more.get("routes") or []
+                res["topped_up"] = bool(more.get("routes"))
+                break
+            time.sleep(3)
+        res["top_up"] = False
+    return res
+
+
+def build_home_routes() -> None:
+    """Bring the saved ideas up to date: all of them again when your runs have changed, else just distances that
+    are new to the plan (and drop ones it no longer has)."""
+    if app.config["DEMO"] or not _home_building.acquire(blocking=False):
+        return
+    try:
+        cached = garmin_sync.load_cache()
+        runs = [r for r in _with_extras(cached)["runs"] if r.get("track")] if cached else []
+        home = planner.home(tuple(r["track"] for r in runs), garmin_sync.TRACKS_DIR) if runs else None
+        if not home:
+            return
+        key, wanted, saved = _home_key(), _home_wanted(), _load_home_routes()
+        keep = saved.get("routes", {}) if saved.get("key") == key and saved.get("home") == home else {}
+        out = {str(m): keep[str(m)] for m in wanted if str(m) in keep}
+        t0, new = time.time(), 0
+        for m in wanted:
+            if str(m) not in out:
+                res = _ideas_from(home, m)
+                if res:
+                    out[str(m)], new = res, new + 1
+        garmin_sync._write(HOME_ROUTES_FILE, json.dumps({"home": home, "key": key, "built_at": datetime.now().isoformat(timespec="seconds"),
+                                                         "routes": out}, separators=(",", ":")))
+        log.info("Saved route ideas from your usual start: %d distances (%d new) in %.1f s", len(out), new, time.time() - t0)
+    except Exception:
+        log.exception("Saving route ideas from your usual start failed")
+    finally:
+        _home_building.release()
+
+
+def build_home_routes_soon() -> None:
+    threading.Thread(target=build_home_routes, daemon=True).start()
+
+
+@app.get("/api/routes/home")
+def home_routes():
+    """The saved ideas from your usual start: {"home", "near_m", "routes": {metres: ideas}}. X-Refreshing while
+    they're being brought up to date (the page asks again)."""
+    if app.config["DEMO"]:
+        return jsonify({"routes": {}})
+    saved = _load_home_routes()
+    resp = jsonify({"home": saved.get("home"), "near_m": HOME_NEAR_M, "routes": saved.get("routes", {})})
+    if _home_building.locked() or _home_routes_stale(saved):
+        build_home_routes_soon()
+        resp.headers["X-Refreshing"] = "1"
+    return resp
 
 
 @app.get("/api/paths")
@@ -686,6 +797,7 @@ def run_sync() -> dict:
     if added:
         log.info("Sync found %d new run(s): %s", len(added), ", ".join(added))
     payload["new_runs"] = run_notes.pending_runs(payload["runs"])
+    build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
     return payload
 
 

@@ -333,6 +333,7 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `new_runs.json` (created by the app, not committed): runs a sync found that you haven't looked at yet, each with the planned workout it was for. They pop up one at a time (**How did it go?**) so you can set the title, description, tags and shoe; the description and tags are filled in from the workout. **Keep it as it is** or saving takes a run off the list; ✕ asks again next visit. Only runs from the day you first open this version onwards are queued
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
+- `data/home_routes.json` (created by the app, not committed): route ideas saved ahead from your usual start
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
@@ -490,7 +491,11 @@ is on roads you run often, and whether you've run it before (runs sharing at lea
 on the map; **Show other ideas** gives three more that avoid the roads of those you've seen.
 
 The same ideas appear when you open a workout on the **Workout Schedule** that's still to do: three routes of about
-the workout's estimated distance (rounded to 100 m), with a map of the one you pick. The route on that map is coloured
+the workout's estimated distance (rounded to 100 m), with a map of the one you pick. They sit behind a
+**Route ideas** row that you tap to open or close, so looking at your week away from home doesn't plan routes for
+wherever you are. Its second line says where they'd come from (*3 saved from home*, or *Plan from where you are*).
+They open by themselves only near your usual start, where they're the ones saved ahead (see below); once you've
+opened or closed them, they stay that way until you next open the app. The route on that map is coloured
 by the workout's steps: effort in blue, warm-up and cool-down in light blue, recovery in grey, with each step's
 estimated distance stretched to fit the route, so you can see roughly where each rep falls. Each direction is drawn on
 its own side of the road, so on an out-and-back the way back doesn't hide the way out. A run with one kind of step all
@@ -498,6 +503,15 @@ the way (an easy run) keeps a plain line.
 
 Your paths and ideas on them are worked out on the server from your saved routes. Your location goes only to your
 own server, and on to OpenStreetMap (rounded) only when you're somewhere you haven't run enough.
+
+**Saved ideas from your usual start.** Planning ideas takes a few seconds on a Pi, so the server works them out ahead
+from the place you start most runs, for each planned run still to come this week and each of the Routes page's
+distances, and saves them (`data/home_routes.json`). Within 2 km of that start (or when the phone won't say where you
+are), the Routes page and workout pop-ups show them straight away; further away, ideas are planned from where you are
+as before. **Show other ideas** is always planned fresh. They're brought up to date in the background after each Sync
+and whenever Garmin Coach changes the plan (it often re-plans after a skipped day): only distances that are new to the
+plan are planned again, unless your runs have changed, which redoes them all. Planning the full set takes a minute or
+so (longer on a Pi), mostly fetching OpenStreetMap streets to fill out the longest distances.
 
 ## Route maps
 
