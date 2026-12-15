@@ -1698,6 +1698,17 @@
         <div><span>Time</span><b>${timeStat(w.s)}</b></div>
         <div><span>Elevation</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div>` });
   }
+  // calories burned on runs alone (Garmin's figure for each run), a week at a time
+  const kcal = (n) => Math.round(n).toLocaleString();
+  function renderCal12(all) {
+    weekCard($("#cal12"), all, { key: "cal12Sel", label: "Calories burned running each week, last 12 weeks",
+      add: (w, r) => { w.c = (w.c || 0) + (r.calories || 0); w.s += r.duration_s || 0; },
+      v: (w) => w.c || 0, tick: (v) => v >= 1000 ? `${+(v / 1000).toFixed(1)}k` : `${v}`,
+      avg: (ws) => `avg ${kcal(ws.reduce((t, x) => t + (x.c || 0), 0) / 12)} kcal/week`,
+      stats: (w) => `<div><span>Calories</span><b>${kcal(w.c || 0)} <small>kcal</small></b></div>
+        <div><span>Runs</span><b>${w.n}</b></div>
+        <div><span>Per hour</span><b>${w.s ? kcal((w.c || 0) / (w.s / 3600)) : "–"}${w.s ? " <small>kcal</small>" : ""}</b></div>` });
+  }
   function weekCard(host, all, o) {
     if (!host || host.offsetParent === null) return;
     const mon = mondayOf(new Date());
@@ -1852,7 +1863,8 @@
   $("#glide").addEventListener("scroll", () => glideDots($("#glide"), $("#glide-dots")), { passive: true });
   $("#runs-glide").addEventListener("scroll", () => glideDots($("#runs-glide"), $("#runs-dots")), { passive: true });
 
-  // Runs' swipeable cards: weekly distance (renderW12), then race predictions, as on the predictions page
+  // Runs' swipeable cards: weekly distance (renderW12), calories a week (renderCal12), then race predictions, as on the
+  // predictions page
   function renderPredCard() {
     const host = $("#pred-card"), P = state.pred;
     if (!host || !P?.predictions?.marathon) { if (host) host.hidden = true; return; }
@@ -3239,7 +3251,7 @@
     const stravaTxt = !sv ? "" : sv.connected ? ` · Strava${sv.source === "export" ? " export" : ""}: ${sv.matched} matched${sv.added ? `, ${sv.added} Strava-only` : ""}` : " · Strava not connected";
     $("#meta").textContent = `${state.data.athlete || "Garmin"} · ${all.length} runs · ${state.data.source === "demo" ? "sample data" : "synced " + (synced ? synced.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "–")}${stravaTxt}`;
     $("#note").textContent = sv?.note || ""; $("#note").hidden = !sv?.note;
-    renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
+    renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderCal12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (sectionOf(currentPage()) === "strength") renderStrength();
     if (currentPage() === "workout") renderWorkoutPage();
     if (currentPage() === "predictions") renderPredictions();

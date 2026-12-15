@@ -357,8 +357,8 @@ with five sections; the web version keeps its usual tabs along the top.
   each day's planned distance in its circle), training load now and over the next 7 days, VO₂max on a gauge in
   Garmin's five ratings for your age, and your marathon prediction (Garmin's, with Run Log's own beside it); then the
   plan's phases, race day and this week's total, and the days of this week and next, one per line.
-- **Runs**' cards are distance a week over the last 12 weeks (tap a week for its distance, time and climb) and your
-  race predictions for 5 km to the marathon; then your runs as a feed like Strava's, each with a picture of its
+- **Runs**' cards are distance a week over the last 12 weeks (tap a week for its distance, time and climb), calories
+  burned running each week (Garmin's figure for each run; gym sessions don't count) and your race predictions for 5 km to the marathon; then your runs as a feed like Strava's, each with a picture of its
   route's map, and your shoes. The search bar looks through all your runs (titles, notes, tags, shoe, dates); the tag
   filters are behind the button beside it.
 - **Workout** logs a gym session as you do it (see "Logging workouts"). While one is going, a bar above the tab bar
