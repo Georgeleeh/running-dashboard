@@ -2958,6 +2958,96 @@
     });
   }
 
+  // ----- reordering exercises, as Hevy does: hold an exercise and every card folds to one line, drag it where it goes
+  // and let go; or open it from an exercise's menu, drag by the handles and tap Done -----
+  function reorderExercises(p, from = null, at = null) {
+    const doc = p._doc, list = doc.exercises.slice();
+    const sheet = openPanel("greorder");
+    const ssIds = [...new Set(list.map((x) => x.superset).filter((v) => v != null))];
+    const draw = () => {
+      sheet.firstElementChild.innerHTML = `<header class="gp-top"><span></span><h3>Reorder exercises</h3><button type="button" class="gp-go" data-a="done">Done</button></header>
+        <ol class="gro">${list.map((e, i) => `<li class="gro-row" data-i="${i}">${avatar(e.group)}<span class="gro-name">${escapeHtml(e.name)}${e.superset != null
+          ? `<small>Superset ${String.fromCharCode(65 + (ssIds.indexOf(e.superset) % 26))}</small>` : ""}</span><span class="gro-grip" aria-hidden="true">≡</span></li>`).join("")}</ol>`;
+    };
+    draw();
+    const ol = () => sheet.querySelector(".gro");
+    const finish = () => {
+      const moved = list.some((e, i) => e !== doc.exercises[i]);
+      closePanel(sheet);
+      if (moved) { doc.exercises = list; save(p); drawDoc(p); }
+    };
+    sheet.addEventListener("click", (e) => { if (e.target.closest('[data-a="done"]')) finish(); });
+    let drag = null;
+    const noScroll = (e) => { if (drag) e.preventDefault(); };
+    window.addEventListener("touchmove", noScroll, { passive: false });
+    const start = (i, y, once) => {
+      const rows = [...ol().children], row = rows[i]; if (!row) return;
+      const box = ol().getBoundingClientRect();
+      drag = { i, to: i, y0: y, top0: ol().scrollTop, h: row.offsetHeight + parseFloat(getComputedStyle(ol()).rowGap || 0), rows, row, once, y, box };
+      row.classList.add("lift"); ol().classList.add("dragging");
+      navigator.vibrate?.(10);
+      const scroll = () => {                      // near the top or bottom of the list, keep going that way
+        if (!drag) return;
+        const edge = 48, d = drag.y < box.top + edge ? -8 : drag.y > box.bottom - edge ? 8 : 0;
+        if (d) { ol().scrollTop += d; move(drag.y); }
+        drag.raf = requestAnimationFrame(scroll);
+      };
+      drag.raf = requestAnimationFrame(scroll);
+    };
+    const move = (y) => {
+      if (!drag) return;
+      drag.y = y;
+      const dy = y - drag.y0 + ol().scrollTop - drag.top0;
+      drag.to = Math.max(0, Math.min(list.length - 1, drag.i + Math.round(dy / drag.h)));
+      drag.row.style.transform = `translateY(${dy}px)`;
+      drag.rows.forEach((r, k) => {
+        if (k === drag.i) return;
+        const shift = drag.i < k && k <= drag.to ? -drag.h : drag.to <= k && k < drag.i ? drag.h : 0;
+        r.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+    };
+    const end = () => {
+      if (!drag) return;
+      cancelAnimationFrame(drag.raf);
+      const { i, to, once } = drag; drag = null;
+      list.splice(to, 0, list.splice(i, 1)[0]);
+      if (once) { window.removeEventListener("touchmove", noScroll); finish(); return; }
+      draw();
+    };
+    const onMove = (e) => { if (drag) move(e.clientY); };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
+    const stop = new MutationObserver(() => { if (!sheet.isConnected) {
+      window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end); window.removeEventListener("touchmove", noScroll); stop.disconnect(); } });
+    stop.observe(document.body, { childList: true });
+    sheet.addEventListener("pointerdown", (e) => {
+      const row = e.target.closest(".gro-row"); if (!row || e.button > 0) return;
+      e.preventDefault(); start(+row.dataset.i, e.clientY, false);
+    });
+    // held on an exercise in the workout: carry on with the same finger
+    if (from != null) requestAnimationFrame(() => {
+      const row = ol().children[from];
+      if (row && at != null) { row.scrollIntoView({ block: "nearest" }); start(from, at, true); }   // lifts where it is; moves as your finger does
+    });
+  }
+  // hold an exercise's header for a moment to pick it up
+  function holdToReorder(p) {
+    let t = null, x0 = 0, y0 = 0, held = 0;
+    const clear = () => { clearTimeout(t); t = null; };
+    p.addEventListener("pointerdown", (e) => {
+      const h = e.target.closest(".gx-h"); if (!h || e.target.closest(".gx-more") || e.button > 0 || p._doc.exercises.length < 2) return;
+      x0 = e.clientX; y0 = e.clientY; held = 0;
+      const i = +h.closest(".gx").dataset.i;
+      t = setTimeout(() => { t = null; held = Date.now(); reorderExercises(p, i, y0); }, 400);
+    });
+    p.addEventListener("pointermove", (e) => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 8) clear(); });
+    p.addEventListener("pointerup", () => { clear(); if (held) held = Date.now(); }); p.addEventListener("pointercancel", clear);
+    // the tap that ends a hold isn't also a tap on the exercise's name
+    p.addEventListener("click", (e) => { if (held && Date.now() - held < 400 && e.target.closest(".gx-name, .gx-av")) { e.stopPropagation(); e.preventDefault(); } held = 0; }, true);
+    p.addEventListener("contextmenu", (e) => { if (e.target.closest(".gx-h")) e.preventDefault(); });
+  }
+
   // ----- the Workout page: start a workout, your routines -----
   function routineLastDone(r) {
     const s = allSessions().filter((x) => x.routine_id === r.id || x.title === r.name).at(-1);
@@ -3071,6 +3161,7 @@
     p.addEventListener("input", (e) => docInput(p, e));
     p.addEventListener("change", (e) => docInput(p, e));
     p.addEventListener("focusin", (e) => { if (e.target.matches(".gs input")) e.target.select(); });
+    holdToReorder(p);
     renderGymMini();
   }
   function leaveDoc(p) {
@@ -3212,11 +3303,11 @@
     if (a === "ex-menu") {
       const inSs = ex.superset != null, next = doc.exercises[i + 1];
       const v = await choose(ex.name, null, [
-        i > 0 && { label: "Move up", value: "up" }, i < doc.exercises.length - 1 && { label: "Move down", value: "down" },
+        doc.exercises.length > 1 && { label: "Reorder exercises", value: "reorder" },
         { label: "Replace exercise", value: "replace" },
         inSs ? { label: "Remove from superset", value: "unss" } : next && { label: `Superset with ${next.name}`, value: "ss" },
         { label: "Remove exercise", value: "rm", danger: true }].filter(Boolean));
-      if (v === "up" || v === "down") { const k = v === "up" ? i - 1 : i + 1; [doc.exercises[i], doc.exercises[k]] = [doc.exercises[k], doc.exercises[i]]; }
+      if (v === "reorder") return reorderExercises(p);
       if (v === "rm") doc.exercises.splice(i, 1);
       if (v === "ss") { const id = next.superset ?? `s${Date.now() % 1e6}`; ex.superset = id; next.superset = id; }
       if (v === "unss") ex.superset = null;

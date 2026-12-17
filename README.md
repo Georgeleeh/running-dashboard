@@ -471,6 +471,9 @@ The **Workout** tab records gym sessions in Run Log itself, so you don't need He
   for its type or to remove it, *Previous* to copy last time, ⋯ on an exercise to reorder, replace, superset or
   remove it, and **+ Add exercise** to pick from the list (search, filter by muscle, or create your own). ⌄ minimises
   it while you look at something else.
+- To reorder exercises, as in Hevy, hold an exercise's name for a moment: the exercises fold to one line each, drag
+  the one you're holding to where it goes and let go. **Reorder exercises** in its ⋯ menu shows the same list to
+  drag at leisure, then **Done**. The same works when editing a routine or a saved workout.
 - **Finish** offers **Finish and save** or **Discard workout**. Saving keeps only the sets you ticked off (any
   unticked ones are left out), with a title and note. If you changed the
   routine's exercises or sets, it offers to update the routine. The session then shows on **Strength** like a Hevy one,
