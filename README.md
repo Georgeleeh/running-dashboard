@@ -377,12 +377,13 @@ with five sections; the web version keeps its usual tabs along the top.
 - **Workout** logs a gym session as you do it (see "Logging workouts"). While one is going, a bar above the tab bar
   shows its time and rest timer; tap it to go back.
 - **Strength** is about the gym alone. Its chips are your last session (tap to open it), sessions this week and any
-  watch sessions still waiting for their Hevy sets. Its cards are a gym streak (weeks in a row with a gym session),
-  gym time a week over the last 12 weeks (tap a week for its sessions, time and volume) and the Hevy uploader. Then
+  watch sessions still waiting for their Hevy sets (tap to go to Hevy import). Its cards are a gym streak (weeks in a
+  row with a gym session) and gym time a week over the last 12 weeks (tap a week for its sessions, time and volume). Then
   your sessions as a feed of cards: time, exercises, volume, muscle groups and the first few exercises with their
   sets; tap one for every set and your heart rate.
 - **More**: Fitness and stats, PBs, Predictions, Route ideas and Strength progress (lifts over time, muscle groups and
-  records), plus units and sign-out.
+  records) and Hevy import (where you upload Hevy's export; its row says when you last did and flags sessions
+  waiting for sets), plus units and sign-out.
 
 VO₂max ratings use men's or women's norms: the sync reads which from your Garmin profile, and until then you can
 choose in **More**.

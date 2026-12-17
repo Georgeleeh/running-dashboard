@@ -2169,12 +2169,9 @@
     const unmatched = hevyWaiting();
     $("#s-import").classList.toggle("nudge", !!unmatched);
     $("#s-import-hint").textContent += unmatched ? ` · ${plural(unmatched, "Garmin session")} with no Hevy sets yet` : "";
-    // the same, shorter, as the last of Strength's swipeable cards on a phone
-    $("#s-hevy").classList.toggle("nudge", !!unmatched);
-    $("#s-hevy").innerHTML = `<div class="g-h">Hevy</div>
-      <div class="g-sub">${h.imported_at ? `${plural(h.workouts, "workout")}, imported ${when}` : "Not imported yet"}${unmatched ? ` · <span class="down">${plural(unmatched, "session")} waiting for sets</span>` : ""}</div>
-      <p class="g-sub">In Hevy: <b>Profile → Settings → Export &amp; Import Data → Export Workouts</b>, then upload <code>workout_data.csv</code> here. Each upload replaces the last.</p>
-      <label class="sync s-upload online-only"><input type="file" accept=".csv,text/csv" class="vh s-file">Upload Hevy export</label>`;
+    // the same, shorter, on its row in More on a phone
+    $("#you-hevy-row").classList.toggle("nudge", !!unmatched);
+    $("#you-hevy").innerHTML = `${h.imported_at ? `${plural(h.workouts, "workout")}, imported ${when}` : "Not imported yet"}${unmatched ? ` · <span class="down">${plural(unmatched, "session")} waiting for sets</span>` : ""}`;
     document.querySelectorAll(".s-upload").forEach((l) => { l.hidden = demo; });
   }
   // chips at the top of Strength: your last session, this week's, and any waiting for their Hevy sets
@@ -2187,12 +2184,13 @@
     const wk = all.filter((s) => s.date >= mondayOf(new Date())).length;
     chips.push(`<button type="button" class="chip-b" data-card="1"><b>${wk}</b> session${wk === 1 ? "" : "s"} this week</button>`);
     const waiting = hevyWaiting();
-    if (waiting) chips.push(`<button type="button" class="chip-b warn" data-card="2"><b>${waiting}</b> waiting for Hevy sets</button>`);
+    if (waiting) chips.push(`<button type="button" class="chip-b warn" data-go="#/hevy"><b>${waiting}</b> waiting for Hevy sets</button>`);
     host.innerHTML = chips.join("");
   }
   $("#s-glance").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.sid) { state.lastTile = b; openSession(b.dataset.sid); return; }
+    if (b.dataset.go) { location.hash = b.dataset.go; return; }
     const g = $("#s-glide"), cards = g.querySelectorAll(".gcard");   // over to that card
     g.scrollTo({ left: cards[+b.dataset.card].offsetLeft - cards[0].offsetLeft, behavior: "smooth" });
   });
@@ -3361,10 +3359,10 @@
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", workout: "Workout", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", workout: "Workout", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
-  const sectionOf = (page) => (page === "lifts" ? "strength" : page);
+  const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page);
   // on a phone the schedule is home, and the pages other than Plan, Runs, Workout and Strength sit behind More
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
   const tabOf = (page) => page === "schedule" ? "plan" : ["runs", "strength", "workout"].includes(page) ? page : "more";

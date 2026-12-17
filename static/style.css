@@ -821,12 +821,11 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   .page[data-page="strength"] #s-kpis, #s-weekly-card, #s-sessions-card .table-wrap { display: none; }
   .page[data-page="strength"] .grid { grid-template-columns: minmax(0, 1fr); }
   #s-sessions-card { order: -2; background: none; border: 0; padding: 0; }
-  /* the uploader is the carousel's last card; lifts, muscle groups and records are Strength progress, behind More */
-  #s-import, body[data-page="strength"] .s-more { display: none; }
-  body[data-page="lifts"] :is(#s-glance, #s-glide, #s-dots, #s-sessions-card) { display: none; }
-  .s-hevy .s-upload { margin-top: auto; align-self: flex-start; }
-  .s-hevy p { margin: 4px 0 0; }
-  .s-hevy code { font-size: 12px; }
+  /* behind More: lifts, muscle groups and records are Strength progress, and the uploader is Hevy import */
+  body[data-page="strength"] :is(.s-more, #s-import), body[data-page="lifts"] #s-import { display: none; }
+  body:is([data-page="lifts"], [data-page="hevy"]) :is(#s-glance, #s-glide, #s-dots, #s-sessions-card) { display: none; }
+  body[data-page="hevy"] .s-more { display: none; }
+  .you-menu a.nudge span { color: var(--text-secondary); }
   .gcard.nudge { border-color: color-mix(in srgb, var(--series-2) 55%, var(--border)); }
   #s-sessions-card > .card-h { margin-bottom: 8px; }
   #s-streak { display: flex; }
