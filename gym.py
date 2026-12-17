@@ -70,7 +70,17 @@ def guess_kind(name: str) -> str:
         return "cardio"
     if _HOLD.search(name):
         return "time"
-    return "reps" if _BODYWEIGHT.search(name) else "weight"
+    return fix_kind(name, "reps" if _BODYWEIGHT.search(name) else "weight")
+
+
+# equipment in the name means there's a weight to log, even when Hevy has a set at 0 kg (an empty machine or a
+# warm-up), which would otherwise make it look like a bodyweight move
+_EQUIPMENT = re.compile(r"\((machine|barbell|dumbbell|cable|kettlebell|smith machine|ez bar|trap bar|plate|weighted)\)|"
+                        r"\bmachine\b|\bcable\b|\bweighted\b", re.I)
+
+
+def fix_kind(name: str, kind: str | None) -> str | None:
+    return "weight" if kind == "reps" and _EQUIPMENT.search(name or "") else kind
 
 
 def _kind_from_sets(sets: list[dict]) -> str | None:
@@ -149,7 +159,7 @@ def clean_exercise(e: dict) -> dict | None:
         return None
     sets = [clean_set(s) for s in (e.get("sets") or [])[:50] if isinstance(s, dict)]
     return {"name": name, "group": e.get("group") if e.get("group") in GROUPS else strength.muscle_group(name),
-            "kind": e.get("kind") if e.get("kind") in KINDS else (_kind_from_sets(sets) or guess_kind(name)),
+            "kind": fix_kind(name, e.get("kind") if e.get("kind") in KINDS else (_kind_from_sets(sets) or guess_kind(name))),
             "rest_s": int(_num(e.get("rest_s"), 900) or 0), "notes": _text(e.get("notes"), 500),
             "superset": e.get("superset") if isinstance(e.get("superset"), (int, str)) else None, "sets": sets}
 
@@ -238,7 +248,7 @@ def library(data: dict) -> list[dict]:
             seen[name.lower()] = {"name": name, "group": strength.muscle_group(name), "kind": guess_kind(name)}
     logged = [e for w in strength.load_hevy().get("workouts", []) + data["workouts"] for e in w["exercises"]]
     for e in logged + [e for r in data["routines"] for e in r["exercises"]]:
-        k = _kind_from_sets(e.get("sets") or []) or e.get("kind") or guess_kind(e["name"])
+        k = fix_kind(e["name"], _kind_from_sets(e.get("sets") or []) or e.get("kind") or guess_kind(e["name"]))
         seen[e["name"].lower()] = {"name": e["name"], "group": e.get("group") or strength.muscle_group(e["name"]), "kind": k}
     for e in data["custom_exercises"]:
         seen[e["name"].lower()] = {**e, "custom": True}
@@ -247,6 +257,9 @@ def library(data: dict) -> list[dict]:
 
 def payload() -> dict:
     data = load()
+    for r in data["routines"]:              # routines saved before an exercise's kind was put right
+        for e in r["exercises"]:
+            e["kind"] = fix_kind(e["name"], e.get("kind"))
     return {"routines": data["routines"], "exercises": library(data), "groups": GROUPS}
 
 

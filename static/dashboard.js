@@ -3044,7 +3044,13 @@
   // a routine's targets, filled in from last time where the routine leaves a box empty
   const pickVals = (prev, target) => Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => target[c] == null && prev[c] != null).map((c) => [c, prev[c]]));
 
-  function openLogger() { const doc = gymLive(); if (doc) openDoc(doc); }
+  // an exercise added as bodyweight that the library now knows takes a weight (a machine Hevy logged at 0 kg) gets the
+  // weight column back, keeping the reps you've put in
+  function openLogger() {
+    const doc = gymLive(); if (!doc) return;
+    for (const e of doc.exercises || []) if (e.kind === "reps" && exInfo(e.name).kind === "weight") e.kind = "weight";
+    keepLive(doc); openDoc(doc);
+  }
   function openRoutine(r) {
     openDoc({ mode: "routine", id: r?.id || newId("r"), isNew: !r, title: r?.name || "", description: r?.notes || "",
       exercises: r ? copy(r.exercises) : [] });
