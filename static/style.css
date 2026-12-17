@@ -991,3 +991,20 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
   body.gym-live main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
   .tabbar a { min-width: 0; width: 66px; padding: 7px 4px 6px; font-size: 10.5px; }   /* five tabs */
 }
+
+/* which muscles a session worked: front and back, shaded by sets (the run route's orange, deeper for more) */
+.bodymap { display: grid; grid-template-columns: 1fr 1fr minmax(0, 1.3fr); gap: 4px 12px; align-items: start; margin: 4px 0 6px; }
+.bodymap figure { margin: 0; text-align: center; }
+.bodymap svg { width: 100%; max-height: 230px; display: block; }
+.bodymap figcaption { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+.bodymap .bd { fill: var(--surface-2); }
+.bodymap .mu { fill: var(--surface-2); stroke: var(--surface-1); stroke-width: .5; }
+.bodymap .h1, .bm-list i.h1 { fill: #fc520040; background: #fc520040; }
+.bodymap .h2, .bm-list i.h2 { fill: #fc520078; background: #fc520078; }
+.bodymap .h3, .bm-list i.h3 { fill: #fc5200b8; background: #fc5200b8; }
+.bodymap .h4, .bm-list i.h4 { fill: #fc5200; background: #fc5200; }
+.bm-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 7px; font-size: 13px; }
+.bm-list li { display: flex; align-items: center; gap: 8px; }
+.bm-list i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.bm-list span { margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 700px) { .bodymap { grid-template-columns: 1fr 1fr; } .bm-list { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 6px 16px; } }

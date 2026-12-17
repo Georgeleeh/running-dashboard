@@ -15,7 +15,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
-| Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
+| Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, the muscles it worked, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
 The date-range buttons only show on the pages they affect. Units (km or mi) apply everywhere; weights follow them (kg with km, lb with mi).
 Strength sessions also show on the Overview (a purple dot per session above the weekly distance bars, a ring on the
@@ -431,6 +431,12 @@ folded into the same session rather than counted twice.
 
 Volume is weight × reps over working sets (warm-ups and gym cardio like the elliptical don't count; dumbbell moves
 count one dumbbell, as Hevy logs them). The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
+
+A session with sets also shows **Muscles worked**: a front and back body map, shaded deeper for the muscles that
+got more sets, with the most-worked ones listed. Each exercise's muscles come from its name (a Romanian deadlift
+works hamstrings fully and glutes and lower back in part, a lat pulldown works lats and some biceps), so a working
+set counts as one set for the main muscle and part of a set for the helpers. Warm-ups, cardio and balance work
+don't count.
 Muscle groups come from each exercise's name. Body-weight moves track your best reps, and holds like planks your
 longest hold.
 

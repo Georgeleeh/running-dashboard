@@ -2246,6 +2246,111 @@
     }).join("") || `<p class="empty">No strength sessions in this range.</p>`;
   }
 
+  // ---------- which muscles a session worked, on a front and back body map ----------
+  // Each exercise's muscles from its name: the main one counts a whole set per working set, helpers part of one.
+  // First rule that matches wins, so the narrower names come first (leg curl before curl, Romanian before deadlift).
+  const MUSCLE_RULES = [
+    [/leg curl|hamstring curl|nordic/, { hamstrings: 1 }],
+    [/leg extension/, { quads: 1 }],
+    [/romanian|rdl|stiff[- ]leg|good morning/, { hamstrings: 1, glutes: 0.7, lowerback: 0.4 }],
+    [/deadlift/, { hamstrings: 0.7, glutes: 0.7, lowerback: 0.7, quads: 0.5, traps: 0.3, forearms: 0.3 }],
+    [/hip thrust|glute bridge|glute kickback|abduct|band walk|clamshell|donkey kick|fire hydrant/, { glutes: 1, hamstrings: 0.3 }],
+    [/bulgarian|split squat|lunge|step ?up|step ?down/, { quads: 1, glutes: 0.8, hamstrings: 0.3 }],
+    [/squat|leg press|hack|thruster|pistol|wall sit/, { quads: 1, glutes: 0.6, hamstrings: 0.2 }],
+    [/adduct/, { adductors: 1 }],
+    [/tibialis|toe raise/, { shins: 1 }],
+    [/calf/, { calves: 1 }],
+    [/back extension|hyperextension|superman/, { lowerback: 1, glutes: 0.5, hamstrings: 0.3 }],
+    [/russian twist|wood ?chop|side plank|pallof|oblique|windmill/, { obliques: 1, abs: 0.5 }],
+    [/plank|crunch|sit ?up|leg raise|knee raise|hollow|dead bug|ab wheel|rollout|\babs?\b|v ?up|mountain climber/, { abs: 1, obliques: 0.3 }],
+    [/bird dog/, { lowerback: 0.6, abs: 0.5, glutes: 0.3 }],
+    [/reverse fly|rear delt|face pull/, { shoulders: 1, traps: 0.6 }],
+    [/shrug/, { traps: 1 }],
+    [/pulldown|pull ?up|chin ?up|pullover/, { lats: 1, biceps: 0.5, traps: 0.3 }],
+    [/row/, { lats: 0.8, traps: 0.8, biceps: 0.4, shoulders: 0.3 }],
+    [/dip/, { triceps: 1, chest: 0.6, shoulders: 0.3 }],
+    [/bench|chest press|push ?up|fly|pec deck|crossover/, { chest: 1, shoulders: 0.4, triceps: 0.4 }],
+    [/overhead press|shoulder press|military|arnold|push press|landmine press/, { shoulders: 1, triceps: 0.5, traps: 0.2 }],
+    [/lateral raise|front raise|upright row/, { shoulders: 1, traps: 0.3 }],
+    [/hammer|reverse curl|wrist/, { forearms: 1, biceps: 0.6 }],
+    [/curl/, { biceps: 1, forearms: 0.3 }],
+    [/tricep|skull|pushdown|kickback|close[- ]grip|extension/, { triceps: 1 }],
+    [/farmer|carry|dead hang/, { forearms: 1, traps: 0.5 }],
+  ];
+  const GROUP_MUSCLES = { Arms: { biceps: 0.5, triceps: 0.5 }, Back: { lats: 0.6, traps: 0.6 }, Chest: { chest: 1 }, Shoulders: { shoulders: 1 },
+    Quads: { quads: 1 }, "Hamstrings & glutes": { hamstrings: 0.8, glutes: 0.8 }, Calves: { calves: 1 }, Core: { abs: 1 } };
+  const MUSCLE_NAME = { chest: "Chest", shoulders: "Shoulders", biceps: "Biceps", triceps: "Triceps", forearms: "Forearms", abs: "Abs",
+    obliques: "Obliques", traps: "Upper back", lats: "Lats", lowerback: "Lower back", glutes: "Glutes", quads: "Quads",
+    hamstrings: "Hamstrings", adductors: "Inner thighs", calves: "Calves", shins: "Shins" };
+  function exerciseMuscles(e) {
+    if (isCardio(e) || /balance/i.test(e.name)) return {};
+    const n = e.name.toLowerCase();
+    return MUSCLE_RULES.find(([rx]) => rx.test(n))?.[1] || GROUP_MUSCLES[e.group] || {};
+  }
+  // sets per muscle (helpers counting part of a set), for one session or many
+  function muscleSets(sessions) {
+    const out = {};
+    for (const s of sessions) for (const e of s.exercises || []) {
+      const n = e.sets.filter(working).length;
+      for (const [m, w] of Object.entries(exerciseMuscles(e))) out[m] = (out[m] || 0) + n * w;
+    }
+    return out;
+  }
+  // The figure: the left half of each view, drawn once and mirrored. Each shape is [muscle or "", path].
+  const BODY_FRONT = [
+    ["", "M50 5a8.5 9.5 0 1 0 0.01 0Z"], ["", "M45.5 22h4.5v7h-5Z"],
+    ["traps", "M45.5 25.5 37 30.5 46 31Z"],
+    ["shoulders", "M37 30.5c-5 0-8.5 3.6-8.6 9.2 2.4-.6 5.2-2 7.4-4.6L36.5 31Z"],
+    ["chest", "M49.6 31.5c-6-.7-11.2.3-13.2 3.2-1.3 2.2-1.3 5.6.2 8.6 3.6 3 9 3.6 13 2.4Z"],
+    ["biceps", "M28.6 41.2c-2.4 4-3.4 9.3-2.6 14.2 1.6.8 3.6.6 5-.4 1.3-4.2 1.4-9 .4-13.2-1-.8-1.9-1-2.8-.6Z"],
+    ["forearms", "M26 57.5c-2.2 4.8-3.6 10.5-3.6 16.5 1 .6 2.4.7 3.4.2 1.8-5 3.6-10.5 4.4-16.2-1.4-.9-2.9-1-4.2-.5Z"],
+    ["", "M22.4 75.6c-1.6 1.4-2.4 4-1.6 6.6 1.8.6 3.4 0 4-1.6.4-1.8.2-3.6-.6-5Z"],
+    ["abs", "M44 48.4h5.6v28.4h-3.2c-1.7-.6-2.4-2-2.4-3.7Z"],
+    ["obliques", "M42.4 48.6c-3 2.2-4.6 6.6-4.4 12 .2 5.4 1.6 10.6 4.6 15.4l.9-.6c-.6-9-.9-18-1.1-26.8Z"],
+    ["", "M42.4 76.6c1.6 3 4.4 4.8 7.6 5.4v5.4c-4-.4-7.3-2.4-9.2-5.6Z"],
+    ["quads", "M40.4 82.6c-3.2 8-4.4 18.4-3.4 29.4.4 4.4 1.4 8.2 3 11.4h6.4c1.8-11.6 1.8-24.2-.4-35.6-1.8-1.6-3.8-3.4-5.6-5.2Z"],
+    ["adductors", "M46.6 88.4c1.6 6.6 2.4 13.6 2.2 20.6l1.2.6V88.2c-1.2.4-2.3.4-3.4-.2Z"],
+    ["", "M40.4 124.2h6.2c.6 2.4.4 4.8-.6 7h-5c-.9-2.2-1-4.6-.6-7Z"],
+    ["shins", "M40.6 132.2c-1.6 9.2-1.4 20.4.8 31.4h2.6c1.6-10.4 2.3-21 1.9-31.4Z"],
+    ["calves", "M40.4 133c-2.4 6.4-2.8 14.2-1.2 21 .6 1.8 1.4 2 1.8.4-.6-7.2-.8-14.4-.6-21.4Z"],
+    ["", "M41.4 164.4c-1.6 1.6-2.4 3.8-2 5.6h7.2c.4-2 0-3.8-1.4-5.6Z"],
+  ];
+  const BODY_BACK = [
+    ["", "M50 5a8.5 9.5 0 1 0 0.01 0Z"], ["", "M45.5 22h4.5v5h-4.5Z"],
+    ["traps", "M50 24.4c-4.4.4-8.6 2.6-12.6 6l6.6 7.4L50 45Z"],
+    ["shoulders", "M37.4 30.4c-5 .4-8.4 4-8.4 9.4 3-.4 6.2-2 8.2-4.6l1.8-3.4Z"],
+    ["lats", "M43.6 38.4c-3.4 1.8-5.6 5.4-6 9.8.6 6 2.8 11.2 6.6 15.4l5.8 2.6V45.8Z"],
+    ["triceps", "M28.8 41c-2.4 4-3.2 9.4-2.6 14.4 1.6.8 3.6.6 5-.4 1.4-4.4 1.4-9 .2-13.2-.9-.8-1.7-1-2.6-.8Z"],
+    ["forearms", "M26 57.5c-2.2 4.8-3.6 10.5-3.6 16.5 1 .6 2.4.7 3.4.2 1.8-5 3.6-10.5 4.4-16.2-1.4-.9-2.9-1-4.2-.5Z"],
+    ["", "M22.4 75.6c-1.6 1.4-2.4 4-1.6 6.6 1.8.6 3.4 0 4-1.6.4-1.8.2-3.6-.6-5Z"],
+    ["lowerback", "M44.6 64.6 50 67v12h-5.4c-1.2-2-1.6-4-1.4-6.2Z"],
+    ["", "M43 64c-1.6 4.4-2.2 9-1.6 13.6l2-.2c-.8-4.4-.6-8.8.6-12.8Z"],
+    ["glutes", "M50 79.4c-4.4-.4-8.4.4-10.4 3-1.8 2.8-2 7.4-.6 11 2.6 3.2 7 4.2 11 3.2Z"],
+    ["hamstrings", "M39.6 97.8c-2.4 8.4-2.8 17.4-1.2 25.6h8.4c1.6-8.8 1.6-17.6.2-26.2-2.4.6-5 .8-7.4.6Z"],
+    ["adductors", "M47.6 97.4c.8 4.6 1.2 9.4 1 14l1.4.4V97.2Z"],
+    ["", "M40.2 124h6.4c.4 2.2.2 4.4-.6 6.4h-5.2c-.8-2-1-4.2-.6-6.4Z"],
+    ["calves", "M40.4 131.2c-2.8 5.2-3.4 12-1.8 18.4 1.2 4 3.4 6 5.2 5.6 1.6-.4 2.4-2.6 2.6-6.4.4-6-.2-12-1.4-17.6Z"],
+    ["", "M41.4 156.4c-.6 2.8-.4 5.6.4 8h3c.6-2.6.6-5.4 0-8Z"],
+    ["", "M41.4 164.4c-1.6 1.6-2.4 3.8-2 5.6h7.2c.4-2 0-3.8-1.4-5.6Z"],
+  ];
+  const HEAT = (f) => f <= 0 ? null : f < 0.25 ? 1 : f < 0.5 ? 2 : f < 0.8 ? 3 : 4;   // how worked, against the most-worked muscle
+  function bodyView(shapes, sets, top, label) {
+    const draw = (mirror) => shapes.map(([m, d]) => {
+      const lv = m ? HEAT((sets[m] || 0) / top) : null;
+      const tip = m ? `<title>${MUSCLE_NAME[m]}: ${sets[m] ? `${+sets[m].toFixed(1)} sets` : "not worked"}</title>` : "";
+      return `<path d="${d}" class="${m ? `mu${lv ? ` h${lv}` : ""}` : "bd"}"${mirror ? ' transform="matrix(-1 0 0 1 100 0)"' : ""}>${tip}</path>`;
+    }).join("");
+    return `<figure><svg viewBox="16 2 68 172" role="img" aria-label="${label}">${draw(false)}${draw(true)}</svg><figcaption>${label}</figcaption></figure>`;
+  }
+  // the map and a short list of the most-worked muscles; nothing for a session without sets (a watch-only one)
+  function muscleMap(sessions, title = "Muscles worked") {
+    const sets = muscleSets(sessions), list = Object.entries(sets).filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]);
+    if (!list.length) return "";
+    const top = list[0][1];
+    return `<h4 class="r-h4">${title}</h4><div class="bodymap">${bodyView(BODY_FRONT, sets, top, "Front")}${bodyView(BODY_BACK, sets, top, "Back")}
+      <ul class="bm-list">${list.slice(0, 6).map(([m, v]) => `<li><i class="h${HEAT(v / top)}"></i>${MUSCLE_NAME[m]}<span>${+v.toFixed(1)} sets</span></li>`).join("")}</ul></div>`;
+  }
+
   function openSession(id) {
     const all = allSessions(), s = all.find((x) => String(x.id) === String(id));
     if (!s) return;
@@ -2290,6 +2395,7 @@
         ${stat("Calories", s.calories && Math.round(s.calories))}${stat("Training effect", te)}
       </div>
       ${prompts.map((p) => `<div class="allout s-prompt">${p}</div>`).join("")}
+      ${muscleMap([s])}
       ${zones}
       ${exHtml ? `<h4 class="r-h4">Exercises</h4><ol class="exs">${exHtml}</ol>` : ""}
       ${sessionActions(s)}
