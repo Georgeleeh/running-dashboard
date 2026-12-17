@@ -1007,3 +1007,10 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .bm-list i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .bm-list span { margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .bodymap { grid-template-columns: 1fr 1fr; } .bm-list { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 6px 16px; } }
+
+/* Strength's "Next session" card: the routine that covers what's due, and a nudge from the run plan */
+.s-next .ns-name { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; margin: 2px 0; }
+.s-next .ns-run { color: var(--text-primary); }
+.s-next .ns-acts { margin-top: auto; display: flex; align-items: center; gap: 16px; }
+.gaps { list-style: none; margin: 2px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 14px; min-width: 0; }
+.gaps li > .g-sub { line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

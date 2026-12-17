@@ -2206,10 +2206,112 @@
     renderStrengthKpis(cur, prev, weeks); renderStrengthWeekly(cur); renderProgress(hist); renderGroups(cur); renderPrs(hist);
     renderSessionsTable(cur); renderImportCard(); renderStrengthGlide(all);
   }
+  // ---------- what to do at the gym next, for a runner ----------
+  // Working sets a week each muscle is worth for running (legs, hips and core first; upper body for posture and arm
+  // drive, so a lighter target and half the weight when ranking).
+  const RUNNER_TARGET = { glutes: [6, 1], hamstrings: [6, 1], quads: [6, 1], calves: [6, 1], abs: [4, 1], obliques: [3, 0.8],
+    shins: [2, 0.8], adductors: [2, 0.6], lowerback: [2, 0.6], lats: [3, 0.5], chest: [3, 0.4], shoulders: [3, 0.5],
+    traps: [2, 0.4], biceps: [2, 0.3], triceps: [2, 0.3] };
+  const LEGS = new Set(["glutes", "hamstrings", "quads", "calves", "adductors", "shins"]);
+  const HARD_RUN = (w) => w && !w.rest && (w.key || w.long);
+  function nextSessionIdeas() {
+    const now = new Date(), day = 864e5, sessions = allSessions().filter((s) => (s.exercises || []).length);
+    const last7 = muscleSets(sessions.filter((s) => now - s.date < 7 * day));
+    const last2 = muscleSets(sessions.filter((s) => now - s.date < 2 * day));
+    const since = {};
+    for (const s of sessions) for (const m of Object.keys(muscleSets([s]))) since[m] = (now - s.date) / day;
+    // how due each muscle is: short of its weekly sets, and how long since you last worked it; nothing while it
+    // recovers from a session in the last two days
+    const need = {};
+    for (const [m, [target, weight]] of Object.entries(RUNNER_TARGET)) {
+      if ((last2[m] || 0) >= 2) { need[m] = 0; continue; }
+      const short = Math.max(0, target - (last7[m] || 0)) / target, days = Math.min(since[m] ?? 10, 10) / 10;
+      need[m] = weight * (0.7 * short + 0.3 * days);
+    }
+    // the run plan: Coach's next few days, so legs don't go in the day before a hard run
+    const today = dayKey(now), plan = (state.plan?.workouts || []).filter((w) => w.date >= today && !state.skipped?.has(w.date));
+    const on = (n) => { const x = new Date(now); x.setDate(x.getDate() + n); return plan.find((w) => w.date === dayKey(x)); };
+    const todayRun = on(0), tomorrow = on(1), nextHard = plan.find((w) => w.date > today && HARD_RUN(w));
+    const lifted = sessions.at(-1) && dayKey(sessions.at(-1).date) === today;
+    const routines = (state.gym?.routines || []).map((r) => {
+      const sets = muscleSets([r]), total = Object.values(sets).reduce((a, b) => a + b, 0) || 1;
+      const legShare = Object.entries(sets).filter(([m]) => LEGS.has(m)).reduce((a, [, v]) => a + v, 0) / total;
+      let score = Object.entries(sets).reduce((a, [m, v]) => a + (need[m] || 0) * Math.min(v, 4), 0);
+      const lastS = sessions.filter((s) => s.routine_id === r.id || s.title === r.name).at(-1);
+      const ago = lastS ? (now - lastS.date) / day : 30;
+      score *= 0.8 + 0.2 * Math.min(ago, 14) / 14;                  // a little for one you've not done in a while
+      if (HARD_RUN(tomorrow) && legShare > 0.4) score *= 0.35;      // heavy legs the day before a hard run
+      const hits = Object.keys(sets).filter((m) => need[m] > 0.35 && sets[m] >= 1).sort((a, b) => need[b] - need[a]);
+      return { r, score, legShare, ago: lastS ? Math.round(ago) : null, hits };
+    }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
+    const due = Object.keys(need).filter((m) => need[m] > 0.35).sort((a, b) => need[b] - need[a]);
+    const resting = Object.keys(need).filter((m) => need[m] === 0 && LEGS.has(m));
+    return { routines, due, resting, todayRun, tomorrow, nextHard, lifted };
+  }
+  function nextSessionCard() {
+    const host = $("#s-next"); if (!host) return;
+    const x = nextSessionIdeas(), names = (ms) => ms.slice(0, 3).map((m) => MUSCLE_NAME[m].toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1");
+    const pick = x.routines[(state.nextPick || 0) % Math.max(1, x.routines.length)];
+    const runName = (w) => w.long ? "long run" : w.name;
+    const runNote = HARD_RUN(x.tomorrow) ? (pick && pick.legShare > 0.4 ? `${runName(x.tomorrow)} tomorrow: go easy on the legs today, or lift after it`
+        : `${runName(x.tomorrow)} tomorrow, so this one's light on legs`)
+      : HARD_RUN(x.todayRun) ? `After today's ${runName(x.todayRun).toLowerCase()} is a good time: keep hard days hard and easy days easy`
+      : x.nextHard ? `Next hard run ${dfmt(new Date(x.nextHard.date + "T00:00"), { weekday: "short" })}: legs are fine today` : "";
+    if (!pick) {
+      host.innerHTML = `<div class="g-h">Next session</div><div class="g-sub">${x.due.length ? `Due: ${names(x.due)}. Make a routine on the Workout tab that covers them.` : "Everything's had its sets this week. Rest, or keep it light."}</div>`;
+      return;
+    }
+    const why = pick.hits.length ? `Covers ${names(pick.hits)}` : "Nothing's very due: an easy one to keep the habit";
+    host.innerHTML = `<div class="g-h">${x.lifted ? "Next time at the gym" : "Next session"}</div>
+      <div class="ns-name">${escapeHtml(pick.r.name)}</div>
+      <div class="g-sub">${why}${pick.ago != null ? ` · last done ${pick.ago === 0 ? "today" : pick.ago === 1 ? "yesterday" : `${pick.ago} days ago`}` : " · not done yet"}</div>
+      ${runNote ? `<div class="g-sub ns-run">${runNote}</div>` : ""}
+      ${x.resting.length ? `<div class="g-sub">Still recovering: ${names(x.resting)}</div>` : ""}
+      <div class="ns-acts"><button type="button" class="sync" data-ns="start">Start</button>
+        ${x.routines.length > 1 ? `<button type="button" class="linkish" data-ns="other">Another idea</button>` : ""}</div>`;
+    host.dataset.rid = pick.r.id;
+  }
+  $("#s-next").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ns]"); if (!b) return;
+    if (b.dataset.ns === "other") { state.nextPick = (state.nextPick || 0) + 1; nextSessionCard(); return; }
+    const r = state.gym?.routines.find((x) => x.id === $("#s-next").dataset.rid);
+    if (r) { location.hash = "#/workout"; startWorkout(r); }
+  });
+  // Muscles that matter for running that none of your routines covers, or that you've skipped for a fortnight while
+  // still going to the gym (a break from the gym altogether isn't a gap), with an exercise that would cover it. The
+  // card only shows when there's one.
+  const GAP_FIX = { glutes: ["hip thrusts or glute bridges", "power every stride"], hamstrings: ["Romanian deadlifts or leg curls", "guard against strains"],
+    quads: ["split squats or step-ups", "absorb each landing"], calves: ["calf raises", "do the most work each stride"],
+    abs: ["dead bugs or planks", "keep your trunk steady"], obliques: ["side planks or Pallof presses", "stop your trunk twisting"],
+    shins: ["tibialis raises", "help prevent shin splints"], adductors: ["Copenhagen planks or cable adductions", "steady your hips and knees"],
+    lowerback: ["back extensions or bird dogs", "hold your posture late on"] };
+  function muscleGaps() {
+    const now = new Date(), day = 864e5, since = {}, ss = allSessions().filter((s) => (s.exercises || []).length);
+    for (const s of ss) for (const m of Object.keys(muscleSets([s]))) since[m] = (now - s.date) / day;
+    const lifting = ss.filter((s) => now - s.date < 14 * day).length >= 2;
+    const covers = {};
+    for (const r of state.gym?.routines || []) for (const [m, v] of Object.entries(muscleSets([r]))) if (v >= 1 && (!covers[m] || v > covers[m].v)) covers[m] = { r, v };
+    return Object.keys(GAP_FIX).map((m) => ({ m, days: since[m] == null ? null : Math.floor(since[m]), by: covers[m]?.r }))
+      .filter((g) => !g.by || (lifting && (g.days == null || g.days >= 14)))
+      .sort((a, b) => !b.by - !a.by || RUNNER_TARGET[b.m][1] - RUNNER_TARGET[a.m][1] || (b.days ?? 999) - (a.days ?? 999));
+  }
+  function gapsCard() {
+    const host = $("#s-gaps"); if (!host) return;
+    const gaps = state.gym ? muscleGaps() : [];
+    host.hidden = !gaps.length;
+    if (!gaps.length) return;
+    const ago = (d) => d == null ? "never worked" : d < 28 ? `${d} days` : `${Math.floor(d / 7)} weeks`;
+    host.innerHTML = `<div class="g-h">Muscles you're missing</div>
+      <ul class="gaps">${gaps.slice(0, 3).map((g) => `<li><div><b>${MUSCLE_NAME[g.m]}</b> <span class="g-sub">· ${ago(g.days)}${g.by
+        ? `, it's in ${escapeHtml(g.by.name)}` : `, <span class="down">no routine has it</span>`}</span></div>
+        <div class="g-sub">${g.by ? "They" : `Add ${GAP_FIX[g.m][0]}: they`} ${GAP_FIX[g.m][1]}</div></li>`).join("")}</ul>
+      ${gaps.length > 3 ? `<div class="g-sub">Also ${gaps.slice(3).map((g) => MUSCLE_NAME[g.m].toLowerCase()).join(", ")}</div>` : ""}`;
+  }
   // Strength's swipeable cards: the same streak as Plan's, then gym time a week over the last 12 weeks
   function renderStrengthGlide(all) {
     const host = $("#s-glide"); if (!host || host.offsetParent === null) return;
     $("#s-streak").innerHTML = streakCard(allRuns(), true, true);
+    gapsCard(); nextSessionCard();
     renderSGlance(all);
     weekCard($("#s-w12"), all, { key: "sw12Sel", label: "Gym time each week, last 12 weeks",
       add: (w, x) => { w.s += x.duration_s || 0; w.e += x.volume_kg || 0; },

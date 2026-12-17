@@ -378,9 +378,25 @@ with five sections; the web version keeps its usual tabs along the top.
   shows its time and rest timer; tap it to go back.
 - **Strength** is about the gym alone. Its chips are your last session (tap to open it), sessions this week and any
   watch sessions still waiting for their Hevy sets (tap to go to Hevy import). Its cards are a gym streak (weeks in a
-  row with a gym session) and gym time a week over the last 12 weeks (tap a week for its sessions, time and volume). Then
+  row with a gym session), gym time a week over the last 12 weeks (tap a week for its sessions, time and volume),
+  **Next session** and **Muscles you're missing** (only when there are some). Then
   your sessions as a feed of cards: time, exercises, volume, muscle groups and the first few exercises with their
   sets; tap one for every set and your heart rate.
+
+  **Next session** suggests one of your routines. It gives each muscle a weekly target of working sets that suits a
+  runner (6 for glutes, hamstrings, quads and calves, 4 for abs, 2–3 for hips, shins, lower back and the upper body,
+  which also counts for less), then works out how due each one is: how far short of its target it is over the last
+  7 days, and how long since you last worked it. A muscle with 2 or more sets in the last 48 hours is left to
+  recover. Each routine scores for the due muscles it covers, a little more if you haven't done it in a while, and
+  much less if it's mostly legs and Coach has a key or long run tomorrow: the usual advice is to lift legs on hard
+  days (after the run) or well before one, and keep the day before a hard run easy. The card says what it covers,
+  when you last did it and how it fits your runs; **Start** opens it in the logger and **Another idea** shows the
+  next best.
+
+  **Muscles you're missing** looks at the muscles that matter most for running (glutes, hamstrings, quads, calves,
+  abs, obliques, shins, inner thighs and lower back). It lists any that none of your routines covers, and any you've
+  skipped for 14 days or more while still going to the gym (a break from the gym altogether doesn't count), with an
+  exercise that would cover it and why it helps. It shows up to three and is hidden when there's nothing to flag.
 - **More**: Fitness and stats, PBs, Predictions, Route ideas and Strength progress (lifts over time, muscle groups and
   records) and Hevy import (where you upload Hevy's export; its row says when you last did and flags sessions
   waiting for sets), plus units and sign-out.
