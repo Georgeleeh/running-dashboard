@@ -1198,6 +1198,16 @@
     $("#shoes-hint").textContent = def ? `new runs go on ${shoeName(def)} unless you pick another` : "pick a default to fill in new runs";
     box.innerHTML = (active.map(card).join("") || `<p class="empty">No shoes yet.</p>`)
       + (retired.length ? `<details class="shoes-retired"><summary>${retired.length} retired</summary>${retired.map(card).join("")}</details>` : "");
+    // on a phone, the last of Runs' swipeable cards: the shoes in use and how worn they are; tap for the full list
+    const g = $("#shoes-g");
+    if (g) g.innerHTML = `<div class="g-h">Shoes <span class="g-go">Manage ›</span></div>
+      ${active.length ? `<ul class="g-shoe-list">${active.slice(0, 3).map((s) => {
+        const pct = Math.min(100, (s.km / s.limit_km) * 100), warn = pct >= 100 ? "over" : pct >= 85 ? "near" : "";
+        return `<li class="${warn}"><div><b>${escapeHtml(s.name)}</b>${s.id === def ? ' <span class="pill">Default</span>' : ""}
+          <span class="shoe-km"><b>${dist(s.km * 1000, 0)}</b> / ${dist(s.limit_km * 1000, 0)} ${state.unit}</span></div>
+          <div class="shoe-bar"><i style="width:${pct}%"></i></div></li>`; }).join("")}</ul>
+        ${active.length > 3 ? `<div class="g-sub">and ${plural(active.length - 3, "more pair")}</div>` : ""}`
+      : `<div class="g-sub">No shoes yet. Add a pair to track how far they've gone.</div>`}`;
   }
   $("#shoes-card").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]");
@@ -3691,13 +3701,13 @@
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", photos: "Photos from Strava", workout: "Workout", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
-  const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page);
+  const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page === "shoes" ? "runs" : page);
   // on a phone the schedule is home, and the pages other than Plan, Runs, Workout and Strength sit behind More
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
-  const tabOf = (page) => page === "schedule" ? "plan" : ["runs", "strength", "workout"].includes(page) ? page : "more";
+  const tabOf = (page) => page === "schedule" ? "plan" : page === "shoes" ? "runs" : ["runs", "strength", "workout"].includes(page) ? page : "more";
   function showPage() {
     const page = currentPage();
     document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== sectionOf(page); });
@@ -3708,7 +3718,9 @@
     document.querySelectorAll(".tabbar a").forEach((a) => {
       if (a.dataset.tab === tabOf(page)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    $("#back").hidden = !phone() || tabOf(page) !== "more" || page === "more";
+    const fromRuns = page === "shoes";            // Shoes opens from Runs' cards, so it goes back there
+    $("#back").hidden = !phone() || (tabOf(page) !== "more" && !fromRuns) || page === "more";
+    $("#back").href = fromRuns ? "#/runs" : "#/more"; $("#back").textContent = fromRuns ? "‹ Runs" : "‹ More";
     // on a phone the tabs are one swipeable row: keep the current one in view
     const cur = document.querySelector(".tabs a[aria-current]"), row = cur?.parentElement;
     if (row && row.scrollWidth > row.clientWidth) row.scrollTo({ left: cur.offsetLeft - row.offsetLeft - 16, behavior: "smooth" });
