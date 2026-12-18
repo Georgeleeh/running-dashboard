@@ -202,24 +202,32 @@ def fetch_efforts(runs: list[dict], limit: int = 60, client=None) -> int:
 
 def fetch_walk_tracks(walks: list[dict], limit: int = 30, client=None) -> int:
     """The route of each walk or hike that has none yet, from its original file, for its map."""
-    import io
-    import zipfile
-    from garminconnect import Garmin
-    import efforts
-
     todo = [w for w in walks if not w.get("manual") and (w.get("distance_m") or 0) >= 200 and not has_track_file(str(w["id"]))][-limit:]
     if not todo:
         return 0
     client = client or connect()
     for w in todo:
         try:
-            raw = client.download_activity(str(w["id"]), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
-                save_track(str(w["id"]), efforts.track_from_file(name, z.read(name)))
+            refresh_track(str(w["id"]), client)
         except Exception:
             save_track(str(w["id"]), [])           # don't retry a file that can't be read
     return len(todo)
+
+
+def refresh_track(activity_id: str, client=None) -> list:
+    """Download an activity's original file from Garmin and save its route, times included. Returns the points."""
+    import io
+    import zipfile
+    from garminconnect import Garmin
+    import efforts
+
+    client = client or connect()
+    raw = client.download_activity(str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
+        pts = efforts.track_from_file(name, z.read(name))
+    save_track(str(activity_id), pts)
+    return pts
 
 
 def apply_efforts(runs: list[dict]) -> None:

@@ -91,8 +91,9 @@ def _shoe_for_gear(shoes: list[dict], gear: str | None) -> str | None:
     return None
 
 
-def apply(runs: list[dict]) -> None:
-    """Put your edits and each run's shoe onto the runs (in place)."""
+def apply(runs: list[dict], with_shoes: bool = True) -> None:
+    """Put your edits and each run's shoe onto the runs (in place). Walks (with_shoes=False) take titles and
+    descriptions only."""
     notes, data = load_notes(), load_shoes()
     shoes = data["shoes"]
     ids = {s["id"] for s in shoes}
@@ -104,6 +105,10 @@ def apply(runs: list[dict]) -> None:
             r["title"] = n["title"]; edited.append("title")
         if "description" in n:
             r["description"] = n["description"]; edited.append("description")
+        if not with_shoes:
+            if edited:
+                r["edited"] = edited
+            continue
         if "tags" in n:
             r["tags"] = list(n["tags"]); r["tags_source"] = "you"; edited.append("tags")
         if "shoe" in n:

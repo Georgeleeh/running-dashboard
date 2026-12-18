@@ -563,7 +563,8 @@
       } catch { /* layer without that property */ }
     }
   }
-  async function drawRoute(host, key) {
+  // mkey: the run or walk whose photos are pinned on the map ("run:<id>"), if any
+  async function drawRoute(host, key, mkey) {
     let pts = host._pts;
     if (!pts) try {
       const res = await fetch(`/api/tracks/${encodeURIComponent(key)}`);
@@ -638,6 +639,48 @@
       <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${zoom}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
         ${skin.vector ? `<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` : ""}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>`);
     host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish chequered`);
+    host._toXY = toXY; host._mkey = mkey;
+    drawPins(host);
+  }
+  // photos pinned where they were taken, as small round pictures on the route; tap one to see it
+  function drawPins(host) {
+    host.querySelectorAll(".m-pin").forEach((x) => x.remove());
+    if (!host._toXY || !host._mkey) return;
+    const W = host.clientWidth, H = host.clientHeight;
+    mediaOf(host._mkey).forEach((m, i) => {
+      if (!m.pin) return;
+      const [x, y] = host._toXY([m.pin[0], m.pin[1]]);
+      if (x < 0 || y < 0 || x > W || y > H) return;
+      host.insertAdjacentHTML("beforeend", `<button type="button" class="m-pin" data-media="${escapeHtml(host._mkey)}" data-mi="${i}"
+        style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px" aria-label="${m.kind === "video" ? "Video" : "Photo"} ${i + 1}, taken here">${m.kind === "video"
+          ? `<video src="${mediaSrc(m)}#t=0.1" muted playsinline preload="metadata"></video>` : `<img src="${mediaSrc(m)}" alt="">`}</button>`);
+    });
+  }
+  // Pin a photo by hand (Strava's copies don't say where they were taken): tap the route where you took it
+  async function pinOnRoute(key, m, done) {
+    const act = findAct(key.split(":").slice(1).join(":"));
+    if (!act?.track) return;
+    const p = openPanel("gpin");
+    p.firstElementChild.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Cancel</button><h3>Where was it taken?</h3><span></span></header>
+      <div class="pin-body"><p class="hint pin-help">Tap the route where you took it.</p>
+        <div class="map" role="application" aria-label="Map of the route: tap where it was taken" style="height:min(62vh,560px)"></div></div>`;
+    const host = p.querySelector(".map"), help = p.querySelector(".pin-help");
+    p.addEventListener("click", (e) => { if (e.target.closest("[data-a=close]")) closePanel(p); });
+    await drawRoute(host, act.track);
+    host.addEventListener("click", async (e) => {
+      if (!host._toXY || e.target.closest("a")) return;
+      const b = host.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+      let best = null, bd = Infinity;
+      for (const pt of host._pts) { const [px, py] = host._toXY(pt), d = (px - x) ** 2 + (py - y) ** 2; if (d < bd) { bd = d; best = pt; } }
+      if (!best || bd > 50 * 50) { help.textContent = "Tap on the route line itself."; return; }
+      help.textContent = "Saving…";
+      try {
+        const res = await fetch(`/api/media/${encodeURIComponent(key)}/${m.id}/pin`, { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: [best[0], best[1]] }) });
+        const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText);
+        state.media = out; refreshMedia(key); closePanel(p); done?.();
+      } catch (err) { help.textContent = `Couldn't save it: ${err.message}`; }
+    });
   }
 
   // ---------- routes: ideas for a run of a given distance (planned on the server, planner.py) ----------
@@ -1011,7 +1054,9 @@
   const kmIn = (u) => (u * perUnit()) / 1000;        // a distance typed in your units -> km
 
   // Title / description / tags / shoe fields, filled with `v` (the run's current values, or suggestions).
-  function runFields(v) {
+  function runFields(v, walk = false) {
+    if (walk) return `<label>Title<input name="title" value="${escapeHtml(v.title || "")}" maxlength="200"></label>
+        <label>Description<textarea name="description" rows="${Math.min(8, Math.max(3, (v.description || "").split("\n").length + 1))}" maxlength="5000">${escapeHtml(v.description || "")}</textarea></label>`;
     const tags = new Set(v.tags || []);
     const opts = shoes().filter((s) => !s.retired || s.id === v.shoe)
       .map((s) => `<option value="${escapeHtml(s.id)}" ${s.id === v.shoe ? "selected" : ""}>${escapeHtml(s.name)}${s.retired ? " (retired)" : ""}</option>`).join("");
@@ -1024,15 +1069,17 @@
   // What the form changes compared with the run as it is now.
   function formChanges(form, r) {
     const f = new FormData(form), changes = {};
-    const title = f.get("title").trim(), desc = f.get("description").trim(), shoe = f.get("shoe");
-    const tags = [...form.querySelectorAll("#r-tags .on")].map((b) => b.dataset.t);
+    const title = f.get("title").trim(), desc = f.get("description").trim();
     if (title !== (r.title || r.name || "")) changes.title = title;
     if (desc !== (r.description || "").trim()) changes.description = desc;
+    if (!form.querySelector("#r-tags")) return changes;                // a walk: no tags or shoe
+    const shoe = f.get("shoe"), tags = [...form.querySelectorAll("#r-tags .on")].map((b) => b.dataset.t);
     if (tags.slice().sort().join() !== (r.tags || []).slice().sort().join()) changes.tags = tags;
     if (shoe !== (r.shoe || "")) changes.shoe = shoe;
     return changes;
   }
   function wireTagChips() {
+    if (!$("#r-tags")) return;
     $("#r-tags").onclick = (e) => {
       const b = e.target.closest("button[data-t]"); if (!b) return;
       b.classList.toggle("on"); b.setAttribute("aria-pressed", b.classList.contains("on"));
@@ -1040,12 +1087,12 @@
   }
   function runEditForm(r) {
     const recent = Date.now() - r.date < 2 * 864e5;   // just-finished runs open ready to edit
-    return `<details class="r-edit" ${recent ? "open" : ""}><summary>Edit title, description, tags and shoe</summary>
+    return `<details class="r-edit" ${recent ? "open" : ""}><summary>Edit title${r.walk ? " and description" : ", description, tags and shoe"}</summary>
       <form id="r-edit">
-        ${runFields({ title: r.title || r.name, description: r.description, tags: r.tags, shoe: r.shoe })}
+        ${runFields({ title: r.title || r.name, description: r.description, tags: r.tags, shoe: r.shoe }, r.walk)}
         <div class="r-actions"><button class="sync" type="submit">Save</button>
           ${r.edited?.length ? `<button type="button" class="linkish online-only" id="r-reset">Undo my edits (back to ${r.strava_id ? "Strava" : "Garmin"})</button>` : ""}</div>
-        ${shoes().length ? "" : `<p class="src">No shoes yet: add them in the Shoes card on the Runs page.</p>`}
+        ${shoes().length || r.walk ? "" : `<p class="src">No shoes yet: add them in the Shoes card on the Runs page.</p>`}
       </form></details>`;
   }
   async function saveRun(r, changes, reopen = true) {
@@ -1056,7 +1103,7 @@
       if (!reopen) closeWorkout(true);
       if (how === "queued") showQueued();                 // offline: kept on this device for now
       else await Promise.all([load("/api/runs"), "tags" in changes ? loadPred() : null]);
-      if (reopen) openRun(r.id);
+      if (reopen) (r.walk ? openWalk : openRun)(r.id);
     } catch (e) {
       alert(`Couldn't save: ${e.message}`);
     } finally { $("#wkt-body").classList.remove("busy"); }
@@ -1070,7 +1117,7 @@
       if (!Object.keys(changes).length) { form.closest("details").open = false; return; }
       saveRun(r, changes);
     };
-    if ($("#r-reset")) $("#r-reset").onclick = () => saveRun(r, { title: null, description: null, tags: null, shoe: null });
+    if ($("#r-reset")) $("#r-reset").onclick = () => saveRun(r, r.walk ? { title: null, description: null } : { title: null, description: null, tags: null, shoe: null });
   }
 
   // ---------- new-run pop-up (like Strava's "how did it go?" after an upload) ----------
@@ -1100,27 +1147,30 @@
     if (phone() && !state.nameNext) return;
     state.nameNext = false;
     state.newRunsLater ||= new Set();
-    const queue = (state.data?.new_runs || []).filter((n) => !state.newRunsLater.has(n.id) && allRuns().some((r) => String(r.id) === n.id));
+    const queue = (state.data?.new_runs || []).filter((n) => !state.newRunsLater.has(n.id) && findAct(n.id));
     if (queue.length) openNewRun(queue[0], queue.length);
   }
   function openNewRun(n, left) {
-    const r = allRuns().find((x) => String(x.id) === n.id), w = n.workout;
+    const r = findAct(n.id), w = r.walk ? null : n.workout, what = r.walk ? (isHike(r) ? "hike" : "walk") : "run";
     // Suggestions fill in only what the run doesn't already have.
-    const v = { title: r.title || r.name, description: r.description || (w ? workoutDescription(w) : ""),
-      tags: r.tags?.length ? r.tags : suggestTags(r, w), shoe: r.shoe || state.data?.shoes?.default || "" };
+    const v = r.walk ? { title: r.title || r.name, description: r.description }
+      : { title: r.title || r.name, description: r.description || (w ? workoutDescription(w) : ""),
+        tags: r.tags?.length ? r.tags : suggestTags(r, w), shoe: r.shoe || state.data?.shoes?.default || "" };
     state.promptId = n.id;
     $("#wkt-body").innerHTML = `
-      <div class="w-h"><div><div class="hint">New run${left > 1 ? ` · ${left - 1} more after this` : ""} · ${dfmt(r.date, { weekday: "long", day: "numeric", month: "long" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
+      <div class="w-h"><div><div class="hint">New ${what}${left > 1 ? ` · ${left - 1} more after this` : ""} · ${dfmt(r.date, { weekday: "long", day: "numeric", month: "long" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
         <h3 id="wkt-title">How did it go?</h3></div>
         <button class="close" id="wkt-close" aria-label="Ask me later">✕</button></div>
       <div class="w-stats r-stats nr-stats">
         <div><span>Distance</span><b>${dist(r.distance_m, 2)} ${state.unit}</b></div><div><span>Time</span><b>${fmtDur(r.duration_s)}</b></div>
-        <div><span>Pace</span><b>${noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`}</b></div>${r.avg_hr ? `<div><span>Avg HR</span><b>${Math.round(r.avg_hr)} bpm</b></div>` : ""}
+        ${r.walk ? `<div><span>Elevation</span><b>${elev(r.elevation_m || 0)}</b></div>`
+          : `<div><span>Pace</span><b>${noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`}</b></div>`}${r.avg_hr ? `<div><span>Avg HR</span><b>${Math.round(r.avg_hr)} bpm</b></div>` : ""}
       </div>
-      <p class="nr-plan">${w ? `Planned workout: <b>${escapeHtml(w.name)}</b>${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}. Description and tags are filled in from it: change anything you like.`
-        : "No planned workout found for this day."}</p>
+      ${r.walk ? "" : `<p class="nr-plan">${w ? `Planned workout: <b>${escapeHtml(w.name)}</b>${w.est_m ? ` · ≈${dist(w.est_m)} ${state.unit}` : ""}. Description and tags are filled in from it: change anything you like.`
+        : "No planned workout found for this day."}</p>`}
       <form id="r-edit" class="r-edit-form">
-        ${runFields(v)}
+        ${runFields(v, r.walk)}
+        ${mediaSection(`${r.walk ? "walk" : "run"}:${r.id}`)}
         <div class="r-actions"><button class="sync" type="submit">Save</button>
           <button type="button" class="linkish" id="nr-skip">Keep it as it is</button></div>
       </form>`;
@@ -1132,7 +1182,7 @@
       e.preventDefault();
       if (phone()) state.nameNext = true;              // on a phone the next one opens after this one's saved
       const changes = formChanges(e.target, r);
-      if (!("shoe" in changes) && v.shoe) changes.shoe = v.shoe;   // pin the shoe, so changing the default later doesn't move it
+      if (!r.walk && !("shoe" in changes) && v.shoe) changes.shoe = v.shoe;   // pin the shoe, so changing the default later doesn't move it
       saveRun(r, changes, false);                                  // saving also takes it off the list
     };
     $("#nr-skip").onclick = async () => {
@@ -1274,7 +1324,7 @@
       } finally { $("#wkt-body").classList.remove("busy"); }
     };
     wireRunEdit(r);
-    if (r.track) drawRoute($("#r-map"), r.track);
+    if (r.track) drawRoute($("#r-map"), r.track, `run:${r.id}`);
     $("#allout").onchange = (e) => save(e.target.checked);
     if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
     if ($("#allout-force")) $("#allout-force").onclick = () => save(true);
@@ -1609,8 +1659,10 @@
   }
 
   // ---------- photos and videos on runs and gym sessions, like Strava's (media.py) ----------
-  const mediaOf = (key) => state.media?.items?.[key] || [];
-  const mediaSrc = (m, big) => `/media/${big || m.kind === "video" ? m.file : m.thumb || m.file}`;
+  // a run's photos: those on the server, then any picked offline and waiting to upload
+  const mediaOf = (key) => [...(state.media?.items?.[key] || []), ...(state.mediaQueue || []).filter((x) => x.key === key)
+    .map((x) => ({ id: `q${x.id}`, qid: x.id, kind: (x.type || "").startsWith("video") ? "video" : "photo", url: x.url, pending: true }))];
+  const mediaSrc = (m, big) => m.url || `/media/${big || m.kind === "video" ? m.file : m.thumb || m.file}`;
   function loadMedia() {
     return fetch("/api/media").then((r) => (r.ok ? r.json() : null)).then((b) => {
       if (!b) return;
@@ -1618,9 +1670,9 @@
       if (b.importing?.state === "running") setTimeout(loadMedia, 2000);
     }).catch(() => {});
   }
-  const mediaTile = (key, m, i, more) => `<button type="button" class="m-tile" data-media="${escapeHtml(key)}" data-mi="${i}" aria-label="${m.kind === "video" ? "Video" : "Photo"} ${i + 1}">${
+  const mediaTile = (key, m, i, more) => `<button type="button" class="m-tile${m.pending ? " pend" : ""}" data-media="${escapeHtml(key)}" data-mi="${i}" aria-label="${m.kind === "video" ? "Video" : "Photo"} ${i + 1}">${
     m.kind === "video" ? `<video src="${mediaSrc(m)}#t=0.1" muted playsinline preload="metadata"></video><i class="m-play" aria-hidden="true">▶</i>`
-      : `<img src="${mediaSrc(m)}" alt="" loading="lazy">`}${more ? `<span class="m-more">+${more}</span>` : ""}</button>`;
+      : `<img src="${mediaSrc(m)}" alt="" loading="lazy">`}${more ? `<span class="m-more">+${more}</span>` : ""}${m.pending ? `<span class="m-wait">Waiting to upload</span>` : ""}</button>`;
   // on a feed card: the route map and the first photo side by side, as Strava does, or the photos alone
   function feedMedia(key, map) {
     const ms = mediaOf(key);
@@ -1632,17 +1684,25 @@
   function mediaSection(key) {
     const ms = mediaOf(key);
     return `<section class="m-sec" data-key="${escapeHtml(key)}">
-      <div class="m-h"><h4 class="r-h4">Photos</h4>${ms.length ? `<label class="linkish online-only m-add">Add<input type="file" class="vh" multiple accept="image/*,video/*"></label>` : ""}</div>
+      <div class="m-h"><h4 class="r-h4">Photos</h4>${ms.length ? `<label class="linkish m-add">Add<input type="file" class="vh" multiple accept="image/*,video/*"></label>` : ""}</div>
       ${ms.length ? `<div class="m-grid">${ms.map((m, i) => mediaTile(key, m, i)).join("")}</div>`
-        : `<label class="m-empty online-only"><input type="file" class="vh" multiple accept="image/*,video/*"><span aria-hidden="true">+</span> Add photos or videos</label>`}
+        : `<label class="m-empty"><input type="file" class="vh" multiple accept="image/*,video/*"><span aria-hidden="true">+</span> Add photos or videos</label>`}
       <p class="hint m-msg" hidden></p></section>`;
   }
   function refreshMedia(key) {
     document.querySelectorAll(".m-sec").forEach((s) => { if (s.dataset.key === key) s.outerHTML = mediaSection(key); });
+    document.querySelectorAll(".map").forEach((h) => { if (h._mkey === key) drawPins(h); });
     render();
   }
   function uploadMedia(key, files, sec) {
     const msg = sec.querySelector(".m-msg"), say = (t) => { msg.hidden = !t; msg.textContent = t || ""; };
+    const later = (lost) => {                                          // no connection: keep them here for now
+      if (lost) { state.offline ||= true; renderOffline(); }             // and keep checking, to upload them when it's back
+      return queueMedia(key, files).then(() => {
+      const s = document.querySelector(`.m-sec[data-key="${CSS.escape(key)}"] .m-msg`);
+      if (s) { s.hidden = false; s.textContent = `Kept on this phone: ${files.length === 1 ? "it uploads" : "they upload"} when you're back online.`; }
+    }).catch((e) => say(`Couldn't keep ${files.length === 1 ? "it" : "them"} on this phone: ${e.message}`)); };
+    if (isOff()) { later(); return; }
     const fd = new FormData(); for (const f of files) fd.append("files", f, f.name);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/api/media/${encodeURIComponent(key)}`);
@@ -1650,11 +1710,12 @@
     xhr.upload.onload = () => say("Making small copies…");
     xhr.onload = () => {
       let b = {}; try { b = JSON.parse(xhr.responseText); } catch { /* not JSON: a proxy's error page */ }
+      if ([502, 503, 504].includes(xhr.status)) { later(true); return; }  // the Pi can't be reached
       if (xhr.status !== 200) { say(b.error || (xhr.status === 413 ? "Too big to upload in one go: try fewer at a time." : `Couldn't upload (${xhr.status}).`)); return; }
       state.media = b; refreshMedia(key);
       if (b.errors?.length) { const s = document.querySelector(`.m-sec[data-key="${CSS.escape(key)}"] .m-msg`); if (s) { s.hidden = false; s.textContent = `Skipped: ${b.errors.join("; ")}`; } }
     };
-    xhr.onerror = () => say("Couldn't reach the server: check your connection and try again.");
+    xhr.onerror = () => later(true);
     say(`Uploading ${plural(files.length, "file")}…`);
     xhr.send(fd);
   }
@@ -1672,7 +1733,7 @@
     const draw = (i) => {
       const ms = mediaOf(key); if (!ms.length) { closePanel(p); return; }
       p.firstElementChild.innerHTML = `<header class="gv-top"><button type="button" data-a="close" aria-label="Close">✕</button>
-          <span class="gv-n"></span><button type="button" data-a="more" class="online-only" aria-label="Options">⋯</button></header>
+          <span class="gv-n"></span><button type="button" data-a="more" aria-label="Options">⋯</button></header>
         <div class="gv-strip">${ms.map((m) => `<figure>${m.kind === "video" ? `<video src="${mediaSrc(m, true)}" controls playsinline preload="metadata"></video>`
           : `<img src="${mediaSrc(m, true)}" alt="">`}</figure>`).join("")}</div>`;
       const strip = p.querySelector(".gv-strip"), n = p.querySelector(".gv-n");
@@ -1695,8 +1756,27 @@
       if (a === "close" || e.target === p) return close();
       if (a !== "more") return;
       const i = p._cur(), m = mediaOf(key)[i], what = m.kind === "video" ? "video" : "photo";
+      if (m.pending) {
+        if (await choose(`This ${what} hasn't uploaded yet`, "It's kept on this phone and uploads when you're back online.", [{ label: "Don't upload it", value: true, danger: true }])) {
+          await dropQueued(m.qid); refreshMedia(key); renderOffline(); draw(Math.min(i, mediaOf(key).length - 1));
+        }
+        return;
+      }
+      if (isOff()) { await choose(`This ${what}`, "Photos can be changed when you're back online.", []); return; }
+      const mappable = /^(run|walk):/.test(key) && findAct(key.split(":").slice(1).join(":"))?.track;
       const v = await choose(`This ${what}`, null, [i > 0 && { label: "Show it first on the card", value: "first" },
+        mappable && { label: m.pin ? "Move it on the map" : "Pin it on the map", value: "pin" },
+        mappable && m.pin && { label: "Take it off the map", value: "unpin" },
         { label: `Delete ${what}`, value: "del", danger: true }].filter(Boolean));
+      if (v === "pin") { pinOnRoute(key, m); return; }
+      if (v === "unpin") {
+        try {
+          const res = await fetch(`/api/media/${encodeURIComponent(key)}/${m.id}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: null }) });
+          const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText);
+          state.media = out; refreshMedia(key);
+        } catch (err) { alert(`Couldn't change it: ${err.message}`); }
+        return;
+      }
       if (v === "del" && !await choose(`Delete this ${what}?`, "It's removed from Run Log. Any copy in Strava or on your phone stays.", [{ label: `Delete ${what}`, value: true, danger: true }])) return;
       if (!v) return;
       try {
@@ -1706,6 +1786,60 @@
         draw(v === "first" ? 0 : Math.min(i, mediaOf(key).length - 1));
       } catch (err) { alert(`Couldn't change it: ${err.message}`); }
     });
+  }
+
+  // ----- photos picked while offline: kept on this device (IndexedDB holds the files) and uploaded once back online --
+  state.mediaQueue = [];                    // [{id, key, name, type, blob, url}]
+  const mqDb = () => (mqDb.p ||= new Promise((ok, no) => {
+    const r = indexedDB.open("runlog-media-queue", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files", { keyPath: "id", autoIncrement: true });
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  }));
+  async function mqRun(mode, fn) {
+    const db = await mqDb();
+    return new Promise((ok, no) => {
+      const tx = db.transaction("files", mode), req = fn(tx.objectStore("files"));
+      tx.oncomplete = () => ok(req?.result); tx.onerror = () => no(tx.error);
+    });
+  }
+  const mqItem = (x) => ({ ...x, url: URL.createObjectURL(x.blob) });
+  async function loadMediaQueue() {
+    try { state.mediaQueue = ((await mqRun("readonly", (s) => s.getAll())) || []).map(mqItem); } catch { state.mediaQueue = []; }
+    if (state.mediaQueue.length) { render(); renderOffline(); flushMedia(); }
+  }
+  async function queueMedia(key, files) {
+    for (const f of files) {
+      const x = { key, name: f.name, type: f.type, at: new Date().toISOString(), blob: new Blob([await f.arrayBuffer()], { type: f.type }) };
+      x.id = await mqRun("readwrite", (s) => s.add(x));
+      state.mediaQueue.push(mqItem(x));
+    }
+    refreshMedia(key); renderOffline();
+  }
+  async function dropQueued(id) {
+    const x = state.mediaQueue.find((q) => q.id === id); if (!x) return;
+    await mqRun("readwrite", (s) => s.delete(id)).catch(() => {});
+    URL.revokeObjectURL(x.url); state.mediaQueue = state.mediaQueue.filter((q) => q !== x);
+  }
+  let mqFlushing = false;
+  async function flushMedia() {
+    if (mqFlushing || isOff() || isDemo() || !state.mediaQueue.length) return;
+    mqFlushing = true;
+    const keys = new Set();
+    try {
+      for (const x of [...state.mediaQueue]) {
+        const fd = new FormData(); fd.append("files", x.blob, x.name || "photo.jpg");
+        let res;
+        try { res = await fetch(`/api/media/${encodeURIComponent(x.key)}`, { method: "POST", body: fd }); } catch { break; }   // still offline
+        if ([502, 503, 504].includes(res.status)) break;
+        const b = await res.json().catch(() => ({}));
+        if (res.ok) state.media = b;
+        else if (res.status !== 413) alert(`A photo picked offline couldn't be added: ${b.error || res.statusText}`);
+        await dropQueued(x.id); keys.add(x.key);       // added, or one the server will never take
+      }
+    } finally {
+      mqFlushing = false;
+      keys.forEach(refreshMedia); renderOffline();
+    }
   }
   // ----- More → Photos from Strava: upload the export zip; its photos go onto your runs and sessions -----
   function mediaImportView() {
@@ -1839,7 +1973,7 @@
   // ---------- phone home: at a glance, the last 12 weeks, runs to name, You ----------
   const phone = () => matchMedia("(max-width: 700px)").matches;
   function toName() {
-    return (state.data?.new_runs || []).map((n) => ({ n, r: allRuns().find((x) => String(x.id) === n.id) })).filter((x) => x.r);
+    return (state.data?.new_runs || []).map((n) => ({ n, r: findAct(n.id) })).filter((x) => x.r);
   }
   // a row of chips at the top of Plan and Runs: the next workout, runs waiting for a title, race day
   function renderGlance() {
@@ -1850,8 +1984,9 @@
       const x = days[ni], when = x.k === today ? "today" : dfmt(new Date(x.k + "T00:00"), { weekday: "short" });
       chips.push(`<button type="button" class="chip-b" data-go="day" data-i="${ni}"><b>${escapeHtml(x.w.name)}</b> ${when}${x.w.est_m ? ` · ≈${dist(x.w.est_m)} ${state.unit}` : ""}</button>`);
     }
-    const n = toName().length;
-    if (n) chips.push(`<button type="button" class="chip-b warn" data-go="name"><b>${n}</b> run${n === 1 ? "" : "s"} to name</button>`);
+    const q = toName(), n = q.length, walks = q.filter((x) => x.r.walk).length;
+    const what = !walks ? (n === 1 ? "run" : "runs") : walks === n ? (n === 1 ? "walk" : "walks") : "runs and walks";
+    if (n) chips.push(`<button type="button" class="chip-b warn" data-go="name"><b>${n}</b> ${what} to name</button>`);
     const p = state.plan;
     if (p?.end) {
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
@@ -2715,7 +2850,7 @@
     if (!data?.runs) return data;
     if (withOutbox) for (const it of outbox) if (it.kind === "gym" && it.op.endsWith("workout")) sessionLocal(data, it.op, it.body);   // logged offline
     const demoSaved = data.source === "demo" ? readList(sessionStorage, DEMO_SAVED) : [];
-    const byId = new Map(data.runs.map((r) => [String(r.id), r]));
+    const byId = new Map([...data.runs, ...(data.walks || [])].map((r) => [String(r.id), r]));
     for (const it of [...demoSaved, ...(withOutbox ? outbox : [])]) {
       if (it.kind !== "run" && it.kind !== "reviewed") continue;
       data.new_runs = (data.new_runs || []).filter((n) => n.id !== String(it.run));   // saving counts as reviewed
@@ -2791,6 +2926,7 @@
   // Send what's queued. Run edits are compared with the server's values now, field by field.
   let flushing = false;
   async function flush() {
+    flushMedia();
     if (flushing || isOff() || !outbox.some((x) => !x.conflict)) return;
     flushing = true;
     let failed = [];
@@ -2799,7 +2935,7 @@
       if (!res.ok || res.headers.get("x-offline")) return;
       const fresh = await res.json();
       if (fresh.source === "demo") overlay(fresh, false);      // the demo's "server" is what was saved in this tab
-      const now = new Map(fresh.runs.map((r) => [String(r.id), runValues(r)]));
+      const now = new Map([...fresh.runs, ...(fresh.walks || [])].map((r) => [String(r.id), runValues(r)]));
       for (const it of outbox.filter((x) => !x.conflict)) {
         try {
           if (it.kind !== "run") { await send(it); outbox = outbox.filter((x) => x !== it); continue; }
@@ -2846,14 +2982,14 @@
   function maybeShowConflict() {
     if (!$("#wkt").hidden) return true;
     state.conflictsLater ||= new Set();
-    const list = conflicts().filter((x) => !state.conflictsLater.has(x.run) && allRuns().some((r) => String(r.id) === x.run));
+    const list = conflicts().filter((x) => !state.conflictsLater.has(x.run) && findAct(x.run));
     if (!list.length) return false;
     openConflict(list[0], list.length);
     return true;
   }
 
   function openConflict(it, left = 1) {
-    const r = allRuns().find((x) => String(x.id) === it.run);
+    const r = findAct(it.run);
     const fields = Object.keys(it.conflict);
     state.conflictId = it.run;
     // Each field starts merged: both sets of tags, both descriptions; otherwise this device's (the newer edit, most
@@ -2914,7 +3050,8 @@
     const saved = typeof state.offline === "string" ? new Date(state.offline) : null;
     const bits = [];
     if (off) bits.push(`<b>Offline</b>${state.pretendOffline ? " (pretend)" : ""} · showing what was saved on this device${saved && !isNaN(saved) ? ` at ${saved.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}. Edits are kept here and sync when you're back.`);
-    if (waiting) bits.push(`${plural(waiting, "change")} waiting to sync${off ? "" : ` <button class="linkish" id="off-sync">Sync now</button>`}`);
+    const photos = state.mediaQueue?.length || 0;
+    if (waiting || photos) bits.push(`${[waiting && plural(waiting, "change"), photos && plural(photos, "photo")].filter(Boolean).join(" and ")} waiting to sync${off ? "" : ` <button class="linkish" id="off-sync">Sync now</button>`}`);
     if (state.offline && !state.pretendOffline) bits.push(`<button class="linkish" id="off-retry">Try again</button>`);
     if (clash) bits.push(`${clash === 1 ? "1 run was" : `${clash} runs were`} changed in two places <button class="linkish" id="off-fix">Sort it out</button>`);
     box.innerHTML = bits.join(" · ");
@@ -3699,12 +3836,13 @@
       gymSave("delete-workout", { id: s.id });
   });
   loadGym();
-  loadMedia();
+  loadMedia(); loadMediaQueue();
 
   // ---------- orchestration ----------
   // ---------- Walks: walks and hikes from Garmin (and those only on Strava), like Runs ----------
   const allWalks = () => (state.data?.walks || []).filter((w) => w.start)
-    .map((w) => ({ ...w, date: parseDate(w.start), label: escapeHtml(w.title || w.name) }));
+    .map((w) => ({ ...w, walk: true, date: parseDate(w.start), label: escapeHtml(w.title || w.name) }));
+  const findAct = (id) => allRuns().find((x) => String(x.id) === String(id)) || allWalks().find((x) => String(x.id) === String(id));
   const isHike = (w) => /hik/.test(w.type || "");
   const WALK_KINDS = [["all", "All", () => true], ["walk", "Walks", (w) => !isHike(w)], ["hike", "Hikes", isHike]];
   const daysAgo = (d) => { const n = Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(d) + "T00:00")) / 864e5);
@@ -3713,6 +3851,8 @@
     const all = allWalks(), now = new Date();
     // chips: the last walk, this month and this year
     const chips = [], last = all.at(-1);
+    const unnamed = toName().filter((x) => x.r.walk);
+    if (unnamed.length) chips.push(`<button type="button" class="chip-b warn" data-name="1"><b>${unnamed.length}</b> ${unnamed.length === 1 ? "walk" : "walks"} to name</button>`);
     if (last) chips.push(`<button type="button" class="chip-b" data-wid="${escapeHtml(last.id)}"><b>${last.label}</b> ${daysAgo(last.date)}</button>`);
     const month = all.filter((w) => w.date >= new Date(now.getFullYear(), now.getMonth(), 1)).length;
     chips.push(`<button type="button" class="chip-b" data-card="0"><b>${month}</b> walk${month === 1 ? "" : "s"} this month</button>`);
@@ -3759,6 +3899,7 @@
         <div><b>${escapeHtml(who)}</b><span>${dfmt(w.date, { day: "numeric", month: "long", year: "numeric" })} at ${w.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · ${isHike(w) ? "Hike" : "Walk"}${w.source === "strava" ? " · from Strava" : ""}</span></div></div>
       <h3 class="fc-t">${w.label}</h3>
       ${w.description ? `<p class="fc-d">${escapeHtml(w.description)}</p>` : ""}
+      ${w.pending ? `<div class="fc-foot"><span class="pend">${w.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span></div>` : ""}
       <div class="fc-stats"><div><span>Distance</span><b>${dist(w.distance_m, 2)} ${state.unit}</b></div>
         <div><span>Elev gain</span><b>${elev(w.elevation_m || 0)}</b></div>
         <div><span>Time</span><b>${stravaTime(w.duration_s)}</b></div></div>
@@ -3777,6 +3918,7 @@
         <h3 id="wkt-title">${w.label}</h3>
         <div class="pills"><span class="pill">${isHike(w) ? "Hike" : "Walk"}</span></div></div>
         <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      ${w.pending ? `<p class="src pend">${w.pending === "conflict" ? "Changed here and somewhere else while you were offline: use <b>Sort it out</b> at the top of the page." : "Your changes are saved on this device and will sync when you're back online."}</p>` : ""}
       ${w.description ? `<p class="r-desc">${escapeHtml(w.description)}</p>` : ""}
       <div class="w-stats r-stats">
         ${stat("Distance", `${dist(w.distance_m, 2)} ${state.unit}`)}${stat(stopped ? "Moving time" : "Time", fmtDur(w.duration_s))}
@@ -3787,10 +3929,12 @@
       </div>
       ${w.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
       ${mediaSection(`walk:${w.id}`)}
+      ${runEditForm(w)}
       <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
-    if (w.track) drawRoute($("#r-map"), w.track);
+    wireRunEdit(w);
+    if (w.track) drawRoute($("#r-map"), w.track, `walk:${w.id}`);
   }
   const walkOpen = (e) => {
     const c = e.target.closest("[data-wid]"); if (!c || e.target.closest("a")) return;
@@ -3799,6 +3943,7 @@
   };
   ["#w-feed", "#w-best", "#w-glance"].forEach((s) => { $(s).addEventListener("click", walkOpen); $(s).addEventListener("keydown", walkOpen); });
   $("#w-glance").addEventListener("click", (e) => {
+    if (e.target.closest("[data-name]")) { const q = toName().filter((x) => x.r.walk); if (q.length) openNewRun(q[0].n, q.length); return; }
     const b = e.target.closest("[data-card]"); if (!b) return;
     const g = $("#w-glide"), cards = g.querySelectorAll(".gcard");
     g.scrollTo({ left: cards[+b.dataset.card].offsetLeft - cards[0].offsetLeft, behavior: "smooth" });

@@ -12,7 +12,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
-| Runs | `#/runs` | After a sync finds new runs, a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout). Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
+| Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, the muscles it worked, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
@@ -316,7 +316,17 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 Runs and gym sessions can have photos and videos, as on Strava. On a phone, a run's card shows its route with the
 first photo beside it (a session's card shows its photos); tap a photo to see them all full screen and swipe between
 them. A run or session's own page lists every photo, with **Add** to upload more from your phone (photos or videos,
-several at once). In the full-screen view, ⋯ can make a photo the one shown on the card, or delete it from Run Log.
+several at once), and **How did it go?** has the same Photos section, so you can add them as you name a new run or
+walk. In the full-screen view, ⋯ can make a photo the one shown on the card, pin it on the map, or delete it from Run
+Log.
+
+**On the map:** a run or walk's map shows each pinned photo as a small round picture where it was taken; tap it to see
+it full screen. A photo uploaded from your phone pins itself: by the place it was taken, if the photo says (within
+1 km of the route), or else by the time it was taken, matched to that moment of the run (up to 10 minutes before the
+start or after the finish counts as the start or finish). Routes saved before routes kept their times are fetched
+again from Garmin the first time this is needed. Strava's export strips both, so its photos are pinned by hand: ⋯ →
+**Pin it on the map**, then tap the route where you took it (**Move it on the map** and **Take it off the map**
+change it later).
 
 **Photos from Strava** (in **More**) takes the `export_….zip` Strava emails you (see "Option A" above for how to ask
 for it) and puts every photo and video in it onto the run, walk or gym session it belongs to: runs and walks by their Strava
@@ -326,7 +336,9 @@ newer export any time: photos already there aren't added twice. On a computer th
 
 Photos are kept on the server in `data/media/`, as a phone-sized copy (1600 px) and a thumbnail, turned the way
 the camera was held; the full-size original isn't kept. Videos are kept as they are. Thumbnails stay on your phone
-for offline use. Adding or deleting photos needs a connection.
+for offline use. Photos picked offline (or when the Pi can't be reached) are kept on the phone, shown with
+*Waiting to upload*, and upload when you're back online; ⋯ → **Don't upload it** drops one. Deleting, pinning or
+reordering photos needs a connection.
 
 If uploads fail with "too big" behind a reverse proxy, raise its upload limit (in nginx, `client_max_body_size`).
 
@@ -400,7 +412,9 @@ with six sections; the web version keeps its usual tabs along the top.
   only on Strava (from its export). The chips are your last walk, walks this month and distance this year; the cards
   are distance a month over the last 12 months, this year's totals (walks, hikes, time, climb and steps) and your three
   longest walks. Below them, search, an All / Walks / Hikes filter and the walks as a feed with their maps and photos;
-  tap one for its stats (moving and total time, pace, climb, steps, heart rate), map and photos. On the web page the
+  tap one for its stats (moving and total time, pace, climb, steps, heart rate), map and photos, and to edit its title
+  and description (kept in `run_notes.json` with the runs' edits, and editable offline). New walks join the runs in
+  **How did it go?** (a **walks to name** chip on Walks too). On the web page the
   cards sit in a row and the feed is a grid.
 - **Workout** logs a gym session as you do it (see "Logging workouts"). While one is going, a bar above the tab bar
   shows its time and rest timer; tap it to go back.
@@ -437,8 +451,8 @@ choose in **More**.
 Once you've opened the dashboard with a connection, it keeps a copy of the page and your latest data on the device, so
 it still opens with no signal (or when the Pi is off). A bar at the top says you're offline and when the data is from.
 
-- **Works offline:** everything you can look at, plus editing a run's title, description, tags and shoe, the all-out
-  switch, **How did it go?**, marking a planned workout as skipped, and logging, editing or deleting a gym
+- **Works offline:** everything you can look at, plus editing a run's title, description, tags and shoe (or a walk's
+  title and description), the all-out switch, **How did it go?**, adding photos, marking a planned workout as skipped, and logging, editing or deleting a gym
   workout. A workout in progress is kept on the phone, so closing the app or losing signal doesn't lose it; it's saved
   to the server when you finish (or when you're next online). Edits show straight away, marked
   *waiting to sync*.

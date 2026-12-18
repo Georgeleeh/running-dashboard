@@ -211,13 +211,15 @@ def _positions(name: str, data: bytes) -> list[tuple[float, float, float]]:
 
 
 def track_from_file(name: str, data: bytes, step_m: float = 8.0, max_points: int = 2000) -> list[list[float]]:
-    """The route, slimmed down for drawing: [[lat, lon, metres so far], ...] with a point every
-    ~step_m metres (GPS glitches dropped). Empty for runs without GPS, e.g. on a treadmill."""
+    """The route, slimmed down for drawing: [[lat, lon, metres so far, seconds since the start], ...] with a point
+    every ~step_m metres (GPS glitches dropped). Empty for runs without GPS, e.g. on a treadmill. The seconds place
+    photos on the route by when they were taken (older saved routes have only the first three)."""
     try:
         pts = _positions(name, data)
     except Exception:
         return []
     out, total, prev = [], 0.0, None
+    t0 = pts[0][0] if pts else 0
     for t, lat, lon in pts:
         if prev:
             step = _haversine(prev[1], prev[2], lat, lon)
@@ -227,9 +229,9 @@ def track_from_file(name: str, data: bytes, step_m: float = 8.0, max_points: int
             total += step
         prev = (t, lat, lon)
         if not out or total - out[-1][2] >= step_m:
-            out.append([round(lat, 5), round(lon, 5), round(total, 1)])
+            out.append([round(lat, 5), round(lon, 5), round(total, 1), round(t - t0)])
     if prev and out and out[-1][2] != round(total, 1):
-        out.append([round(prev[1], 5), round(prev[2], 5), round(total, 1)])   # always keep the finish
+        out.append([round(prev[1], 5), round(prev[2], 5), round(total, 1), round(prev[0] - t0)])   # always keep the finish
     if len(out) > max_points:
         k = math.ceil(len(out) / max_points)
         out = out[::k] + ([out[-1]] if (len(out) - 1) % k else [])

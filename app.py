@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
+import efforts
 import garmin_sync
 import osm
 import paths
@@ -272,11 +273,11 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
         r["all_out"], r["all_out_source"] = predictions.all_out_status(r, overrides)
     payload["tag_labels"] = strava_sync.TAG_LABELS
     payload["shoes"] = run_notes.shoe_stats(payload["runs"])
-    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     payload["strength"] = strength.payload(payload.get("strength") if isinstance(payload.get("strength"), list) else [])
     payload["strava"] = info
     media.follow_ids("run", payload["runs"])
     payload["walks"] = _walks(payload.get("walks") or [], cache)
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"] + payload["walks"])   # runs and walks to name
     return payload
 
 
@@ -292,6 +293,7 @@ def _walks(garmin: list[dict], cache: dict) -> list[dict]:
     for w in extra:
         w.pop("tags", None); w.pop("strava_gear", None); w.pop("efforts", None); w.pop("cadence", None)
     walks = sorted(walks + extra, key=lambda w: w.get("start") or "")
+    run_notes.apply(walks, with_shoes=False)     # your titles and descriptions
     _attach_tracks(walks)
     media.follow_ids("walk", walks)
     return walks
@@ -618,9 +620,63 @@ def media_file(name: str):
 def media_add(key: str):
     files = [(f.filename or "upload", f.read()) for f in request.files.getlist("files")]
     try:
-        return jsonify(media.add(key, files))
+        out = media.add(key, files)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    try:                                            # photos that say when or where: onto the route map
+        media.auto_pin(key, _photo_place(key))
+        out.update(media.payload())
+    except Exception:
+        log.exception("Pinning photos on %s failed", key)
+    return jsonify(out)
+
+
+@app.post("/api/media/<key>/<mid>/pin")
+def media_pin(key: str, mid: str):
+    """Put a photo at a spot on the route ({"pin": [lat, lon]}), or off the map ({"pin": null})."""
+    try:
+        return jsonify(media.set_pin(key, mid, (request.get_json(silent=True) or {}).get("pin")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+PIN_NEAR_M = 1000          # a photo's own location counts if it's this close to the route
+PIN_SLACK_S = 10 * 60      # taken this long before the start or after the finish: pinned at that end
+
+
+def _photo_place(key: str):
+    """place(entry) for media.auto_pin: where on this run or walk's route a photo was taken."""
+    kind, _, aid = key.partition(":")
+    if kind not in ("run", "walk") or not garmin_sync.CACHE_FILE.exists():
+        return lambda e: None
+    acts = _with_extras(garmin_sync.load_cache()).get(kind + "s") or []
+    act = next((a for a in acts if str(a.get("id")) == aid), None)
+    if not act or not act.get("track"):
+        return lambda e: None
+    got = {}
+
+    def points(timed: bool) -> list:
+        if "pts" not in got:
+            got["pts"] = json.loads((garmin_sync.TRACKS_DIR / f"{act['track']}.json").read_text())
+        if timed and got["pts"] and len(got["pts"][0]) < 4 and str(act["track"]).isdigit():
+            got["pts"] = garmin_sync.refresh_track(act["track"])      # saved before routes kept their times
+        return got["pts"]
+
+    def place(e: dict):
+        if e.get("gps"):
+            lat, lon = e["gps"]
+            near = min(efforts._haversine(lat, lon, p[0], p[1]) for p in points(False))
+            return [lat, lon] if near <= PIN_NEAR_M else None
+        pts = points(True)
+        if not pts or len(pts[0]) < 4 or not e.get("taken"):
+            return None
+        offset = (datetime.fromisoformat(e["taken"]) - datetime.fromisoformat(act["start"].replace(" ", "T")[:19])).total_seconds()
+        if not -PIN_SLACK_S <= offset <= pts[-1][3] + PIN_SLACK_S:
+            return None                              # not taken on this run
+        p = min(pts, key=lambda p: abs(p[3] - offset))
+        return [p[0], p[1]]
+
+    return place
 
 
 @app.delete("/api/media/<key>/<mid>")
@@ -853,7 +909,10 @@ def run_sync() -> dict:
 
     One sign-in for all of it, and the plan and fitness data are fetched alongside the runs rather than after
     them: each Garmin call is quick, but one after another they took about 10 seconds."""
-    old_ids = {str(r["id"]) for r in (garmin_sync.load_cache() or {}).get("runs", [])}
+    old = garmin_sync.load_cache() or {}
+    old_ids = {str(r["id"]) for r in old.get("runs", [])}
+    # walks only count as new once a sync has kept walks before (else every past walk would be "new")
+    old_walks = {str(w["id"]) for w in old.get("walks", [])} if "walks" in old else None
     client = garmin_sync.connect()
     with ThreadPoolExecutor(max_workers=2) as pool:
         later = {"training plan": pool.submit(garmin_sync.fetch_plan, client)}   # Coach adapts the week as you train
@@ -871,9 +930,11 @@ def run_sync() -> dict:
     # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
     added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
                                      garmin_sync.load_plan_history())
+    if old_walks is not None:
+        added += run_notes.queue_new_runs(old_walks, [w for w in payload.get("walks") or [] if w.get("source") != "strava"], {})
     if added:
-        log.info("Sync found %d new run(s): %s", len(added), ", ".join(added))
-    payload["new_runs"] = run_notes.pending_runs(payload["runs"])
+        log.info("Sync found %d new run(s) or walk(s): %s", len(added), ", ".join(added))
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"] + (payload.get("walks") or []))
     build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
     return payload
 

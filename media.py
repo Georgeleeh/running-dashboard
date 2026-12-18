@@ -83,6 +83,7 @@ def _store(raw: bytes, name: str, src: str) -> dict:
         raise ValueError(f"{name} is too big (photos up to {MAX_PHOTO // 2**20} MB)")
     try:
         img = Image.open(io.BytesIO(raw))
+        info = _taken(img)
         img = ImageOps.exif_transpose(img)            # the way the camera was held
     except (UnidentifiedImageError, OSError) as e:
         raise ValueError(f"{name or 'That file'} isn't a photo this can read (JPEG, PNG, WebP or GIF)") from e
@@ -93,7 +94,28 @@ def _store(raw: bytes, name: str, src: str) -> dict:
     big.save(MEDIA_DIR / f"{mid}.jpg", "JPEG", quality=82, optimize=True, progressive=True)
     small.save(MEDIA_DIR / f"{mid}-t.jpg", "JPEG", quality=78, optimize=True)
     return {"id": mid, "kind": "photo", "file": f"{mid}.jpg", "thumb": f"{mid}-t.jpg", "w": big.width, "h": big.height,
-            "src": src, "added": added}
+            "src": src, "added": added, **info}
+
+
+def _taken(img) -> dict:
+    """When (camera time, local) and where a photo was taken, if it says: {"taken": iso, "gps": [lat, lon]}.
+    Used to pin it on the route. Phones keep the time; most leave the place out when sharing a photo."""
+    out = {}
+    try:
+        ex = img.getexif()
+        when = ex.get_ifd(0x8769).get(36867) or ex.get(306)            # DateTimeOriginal, else DateTime
+        if when:
+            out["taken"] = datetime.strptime(str(when).strip()[:19], "%Y:%m:%d %H:%M:%S").isoformat()
+        gps = ex.get_ifd(0x8825)
+        if gps.get(2) and gps.get(4):
+            dms = lambda v: float(v[0]) + float(v[1]) / 60 + float(v[2]) / 3600
+            lat = dms(gps[2]) * (-1 if str(gps.get(1)).upper().startswith("S") else 1)
+            lon = dms(gps[4]) * (-1 if str(gps.get(3)).upper().startswith("W") else 1)
+            if lat or lon:
+                out["gps"] = [round(lat, 6), round(lon, 6)]
+    except Exception:
+        pass
+    return out
 
 
 def _attach(data: dict, key: str, entry: dict) -> bool:
@@ -158,6 +180,50 @@ def follow_ids(kind: str, items: list[dict]) -> None:
         for old, new in moves.items():
             for e in data["items"].pop(old, []):
                 _attach(data, new, e)
+        _write(data)
+
+
+def set_pin(key: str, mid: str, pin) -> dict:
+    """Put a photo at a spot on its route ([lat, lon]), or take it off the map (None)."""
+    if pin is not None:
+        try:
+            lat, lon = float(pin[0]), float(pin[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            raise ValueError("that isn't a place on the map")
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("that isn't a place on the map")
+    with _lock:
+        data = _read()
+        e = next((x for x in data["items"].get(key, []) if x["id"] == mid), None)
+        if not e:
+            raise ValueError("that photo has gone")
+        if pin is None:
+            e.pop("pin", None)
+        else:
+            e["pin"] = [round(lat, 6), round(lon, 6)]
+        e["pin_tried"] = True                       # yours now: don't place it again
+        _write(data)
+    return payload()
+
+
+def auto_pin(key: str, place) -> None:
+    """Pin photos that say when or where they were taken. place(entry) gives [lat, lon] or None."""
+    todo = [e for e in _read()["items"].get(key, []) if "pin" not in e and not e.get("pin_tried") and (e.get("taken") or e.get("gps"))]
+    if not todo:
+        return
+    pins = {}
+    for e in todo:
+        try:
+            pins[e["id"]] = place(e)
+        except Exception:
+            pins[e["id"]] = None
+    with _lock:
+        data = _read()
+        for e in data["items"].get(key, []):
+            if e["id"] in pins:
+                e["pin_tried"] = True
+                if pins[e["id"]]:
+                    e["pin"] = pins[e["id"]]
         _write(data)
 
 
