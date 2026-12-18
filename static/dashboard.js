@@ -1871,11 +1871,14 @@
     say(`Uploading ${f.name}…`); xhr.send(fd);
   });
 
+  // photos on a run or walk with a route that aren't on its map yet
+  const toPin = (key, act) => (act.track ? (state.media?.items?.[key] || []).filter((m) => !m.pin).length : 0);
+  const PIN_DONE = "Every photo is on its map.";
   // ---------- table ----------
   const TAG_FILTERS = [["all", "All", () => true], ["race", "Race", (r) => r.tags?.includes("race")],
     ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
     ["easy", "Easy run", (r) => r.tags?.includes("easy")], ["recovery", "Recovery", (r) => r.tags?.includes("recovery")], ["none", "No tag", (r) => !r.tags?.length],
-    ["all_out", "All-out efforts", (r) => r.all_out]];
+    ["all_out", "All-out efforts", (r) => r.all_out], ["unpinned", "Unpinned photos", (r) => toPin(`run:${r.id}`, r)]];
   // ---------- the Runs feed (phones): a card a run, like Strava's, each with a picture of its route ----------
   const stravaTime = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
     return h ? `${h}h ${m}m` : `${m}m ${s % 60}s`; };
@@ -1893,7 +1896,7 @@
         <div><span>Time</span><b>${stravaTime(r.duration_s)}</b></div></div>
       ${tagPills(r) || r.shoe || r.pending ? `<div class="fc-foot">${tagPills(r)}${r.shoe ? `<span class="fc-shoe">${escapeHtml(shoeName(r.shoe))}</span>` : ""}${r.pending ? `<span class="pend">${r.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span>` : ""}</div>` : ""}
       ${feedMedia(`run:${r.id}`, r.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(r.track)}"${snaps.get(r.track) ? ` src="${snaps.get(r.track)}" class="in"` : ""}></div>` : "")}
-    </article>`).join("") || `<p class="empty">No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs ${q ? "match that" : "in this range"}.</p>`;
+    </article>`).join("") || `<p class="empty">${f[0] === "unpinned" ? PIN_DONE : `No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs ${q ? "match that" : "in this range"}.`}</p>`;
     host.querySelectorAll(".fc-map img:not([src])").forEach((img) => snapSeen.observe(img));
   }
   const feedOpen = (e) => {
@@ -2215,16 +2218,20 @@
     r.type?.replace(/_/g, " "), dfmt(r.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })].filter(Boolean).join(" ").toLowerCase();
   function renderTable(inRange) {
     const q = (state.runQuery || "").trim().toLowerCase();
-    const runs = q ? allRuns().filter((r) => q.split(/\s+/).every((w) => searchText(r).includes(w))) : inRange;
-    const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0];
+    const found = q ? allRuns().filter((r) => q.split(/\s+/).every((w) => searchText(r).includes(w))) : inRange;
+    // photos to pin are looked for in all your runs, not just the date range
+    const pool = (k) => (k === "unpinned" && !q ? allRuns() : found);
+    const f = TAG_FILTERS.find(([k]) => k === state.tagFilter) || TAG_FILTERS[0], runs = pool(f[0]);
     $("#tag-filter").innerHTML = TAG_FILTERS.map(([k, name, test]) => {
-      const n = runs.filter(test).length;
+      const n = pool(k).filter(test).length;
       return `<button data-tag="${k}" class="${k === f[0] ? "on" : ""}" ${n || k === f[0] ? "" : "disabled"}>${name} <span>${n}</span></button>`;
     }).join("");
     $("#filt-n").hidden = f[0] === "all"; $("#filt-n").textContent = "1";
     $("#filt-btn").classList.toggle("on", f[0] !== "all");
     const rows = runs.filter(f[2]).reverse();
-    $("#runs-hint").textContent = `${rows.length} run${rows.length === 1 ? "" : "s"} ${q ? `matching “${state.runQuery.trim()}”` : "in range"}${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first`;
+    const pins = f[0] === "unpinned" && rows.reduce((t, r) => t + toPin(`run:${r.id}`, r), 0);
+    $("#runs-hint").textContent = pins !== false ? `${plural(pins, "photo")} to pin on ${plural(rows.length, "run")}${q ? ` matching “${state.runQuery.trim()}”` : ""}, newest first`
+      : `${rows.length} run${rows.length === 1 ? "" : "s"} ${q ? `matching “${state.runQuery.trim()}”` : "in range"}${f[0] === "all" ? "" : ` tagged ${f[1].toLowerCase()}`}, newest first`;
     renderFeed(rows, f, q);
     $("#runs tbody").innerHTML = rows.map((r) => `<tr data-id="${escapeHtml(r.id)}" tabindex="0" class="clickable">
       <td>${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })}</td>
@@ -2233,7 +2240,7 @@
       <td class="n">${fmtDur(r.duration_s)}</td>
       <td class="n">${fmtPace(paceSec(r))} /${state.unit}</td>
       <td class="n">${r.avg_hr ? Math.round(r.avg_hr) + " bpm" : "–"}</td>
-      <td class="n">${elev(r.elevation_m || 0)}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs in this range.</td></tr>`;
+      <td class="n">${elev(r.elevation_m || 0)}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">${f[0] === "unpinned" ? PIN_DONE : `No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs in this range.`}</td></tr>`;
   }
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -3844,7 +3851,7 @@
     .map((w) => ({ ...w, walk: true, date: parseDate(w.start), label: escapeHtml(w.title || w.name) }));
   const findAct = (id) => allRuns().find((x) => String(x.id) === String(id)) || allWalks().find((x) => String(x.id) === String(id));
   const isHike = (w) => /hik/.test(w.type || "");
-  const WALK_KINDS = [["all", "All", () => true], ["walk", "Walks", (w) => !isHike(w)], ["hike", "Hikes", isHike]];
+  const WALK_KINDS = [["all", "All", () => true], ["walk", "Walks", (w) => !isHike(w)], ["hike", "Hikes", isHike], ["unpinned", "Unpinned photos", (w) => toPin(`walk:${w.id}`, w)]];
   const daysAgo = (d) => { const n = Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(d) + "T00:00")) / 864e5);
     return n === 0 ? "today" : n === 1 ? "yesterday" : n < 60 ? `${n} days ago` : dfmt(d, { day: "numeric", month: "short" }); };
   function renderWalks() {
@@ -3904,7 +3911,7 @@
         <div><span>Elev gain</span><b>${elev(w.elevation_m || 0)}</b></div>
         <div><span>Time</span><b>${stravaTime(w.duration_s)}</b></div></div>
       ${feedMedia(`walk:${w.id}`, w.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(w.track)}"${snaps.get(w.track) ? ` src="${snaps.get(w.track)}" class="in"` : ""}></div>` : "")}
-    </article>`).join("") || `<p class="empty">${all.length ? `No ${kind[0] === "all" ? "walks" : kind[1].toLowerCase()} ${q ? "match that" : "yet"}.`
+    </article>`).join("") || `<p class="empty">${kind[0] === "unpinned" && all.length && !q ? PIN_DONE : all.length ? `No ${kind[0] === "all" ? "walks" : kind[1].toLowerCase()} ${q ? "match that" : "yet"}.`
       : "No walks or hikes yet. Record one on your watch as a Walk or Hike and it shows up here after a sync."}</p>`;
     $("#w-feed").querySelectorAll(".fc-map img:not([src])").forEach((img) => snapSeen.observe(img));
   }

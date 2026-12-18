@@ -326,7 +326,8 @@ it full screen. A photo uploaded from your phone pins itself: by the place it wa
 start or after the finish counts as the start or finish). Routes saved before routes kept their times are fetched
 again from Garmin the first time this is needed. Strava's export strips both, so its photos are pinned by hand: ⋯ →
 **Pin it on the map**, then tap the route where you took it (**Move it on the map** and **Take it off the map**
-change it later).
+change it later). To find them, the **Unpinned photos** filter on Runs and on Walks lists every run or walk with
+a map and photos not on it yet, across all dates (the date range doesn't apply), and says how many photos are left.
 
 **Photos from Strava** (in **More**) takes the `export_….zip` Strava emails you (see "Option A" above for how to ask
 for it) and puts every photo and video in it onto the run, walk or gym session it belongs to: runs and walks by their Strava
