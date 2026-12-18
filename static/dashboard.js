@@ -4325,8 +4325,11 @@
       if (D.bestWeek) { c.kicker("BIGGEST WEEK", 1580); c.line(`${day(new Date(D.bestWeek[0] + "T00:00"), { day: "numeric", month: "long" })} · ${km(D.bestWeek[1], 1)}`, 1660, 64, 800); } } });
     if (D.goalsSet.length) add({ alt: `Goals: ${D.goalsHit.length} hit`, draw: (c) => {
       c.kicker("YOUR GOALS", 300); c.big(`${D.goalsHit.length} hit`, 470, 150);
-      let y = 600;
-      for (const g of D.goalsSet.slice(0, 6)) { y = c.row(g.hit ? "✓" : "○", g.label, g.hit ? `Hit ${day(parseDate(g.hit.start), { day: "numeric", month: "short" })}` : "Still to come", y, !!g.hit); }
+      // a trophy for each, filling one after another: full for a goal hit, part-full for the one you're on
+      const cur = currentGoal();
+      c.trophies(D.goalsSet.slice(0, 6).map((g) => ({ label: g.label, hit: !!g.hit,
+        p: g.hit ? 1 : g === cur ? Math.min(0.99, goalCloseness(g, goalProgress(g))) : 0,
+        sub: g.hit ? `Hit ${day(parseDate(g.hit.start), { day: "numeric", month: "short" })}` : g === cur ? "Still to come" : "Not yet" })), 620);
     } });
     for (const g of D.goalsHit) add({ alt: `Goal hit: ${g.label}`, track: g.hit.track, draw: (c, a) => {
       c.kicker("GOAL HIT", 260); let y = c.para(g.label, 340, 86, 800);
@@ -4450,6 +4453,33 @@
         if (box > 0) dot(0, "#1fa45a", 18 * box);
         const end = t === Infinity ? 1 : easeOut(Math.min(1, Math.max(0, (t - start - 200 - ROUTE_LEN) / 300)));
         if (end > 0) dot(xs.length - 1, "#e5384f", 18 * end); },
+      // trophies in rows of three, coming in together, then filling with gold one after another
+      trophies: (list, y) => { const n = list.length, cols = Math.min(3, n), cw = (RW - 2 * RM) / 3, sc = n > 3 ? 2.9 : 3.4, tw = 64 * sc, th = 72 * sc;
+        const rowH = th + 230, inAt = at(), fill0 = inAt + 500, FILL = 900;
+        y += Math.max(0, (RH - 260 - y - Math.ceil(n / 3) * rowH) / 3);   // sit a little lower when there's room
+        list.forEach((g, i) => {
+          const row = Math.floor(i / 3), inRow = Math.min(3, n - row * 3), x0 = RM + ((3 - inRow) * cw) / 2 + (i % 3) * cw, yy = y + row * rowH;
+          const p = prog(inAt + i * 80), f = g.p * prog(fill0 + i * FILL, FILL), pop = g.hit ? prog(fill0 + (i + 1) * FILL - 120, 400) : 0;
+          enter(p, () => {
+            ctx.save(); ctx.translate(x0 + (cw - tw) / 2, yy); ctx.scale(sc, sc);
+            const shape = new Path2D("M14 6H50V22C50 34 42 42 32 42S14 34 14 22Z M28 41H36V53H28Z"), stand = new Path2D(); stand.roundRect(18, 52, 28, 8, 2); stand.roundRect(14, 59, 36, 9, 2.5);
+            const all = new Path2D(); all.addPath(shape); all.addPath(stand);
+            ctx.lineCap = "round"; ctx.lineWidth = 4; ctx.strokeStyle = f > 0 ? "#e9ad00" : "rgba(255,255,255,.35)";
+            ctx.stroke(new Path2D("M15 11H7V16C7 23 11 28 17 29M49 11H57V16C57 23 53 28 47 29"));
+            ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fill(all);
+            const gold = ctx.createLinearGradient(0, 0, 64, 72); gold.addColorStop(0, "#ffe27a"); gold.addColorStop(0.55, "#f7b500"); gold.addColorStop(1, "#d98a00");
+            if (f > 0) { ctx.save(); ctx.beginPath(); ctx.rect(0, 42 - f * 36, 64, 72); ctx.rect(0, 42, 64, 30); ctx.clip(); ctx.fillStyle = gold; ctx.fill(all); ctx.restore(); }
+            ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke(new Path2D("M20 11V21C20 27 23 32 27 35"));
+            if (pop > 0) { ctx.fillStyle = "#fff3b0"; for (const [sx, sy, r] of [[3, 4, 5], [58, 30, 3.5], [60, 2, 3.5]]) { const k = r * pop;
+              ctx.beginPath(); ctx.moveTo(sx, sy - k); ctx.lineTo(sx + k * 0.3, sy - k * 0.3); ctx.lineTo(sx + k, sy); ctx.lineTo(sx + k * 0.3, sy + k * 0.3); ctx.lineTo(sx, sy + k);
+              ctx.lineTo(sx - k * 0.3, sy + k * 0.3); ctx.lineTo(sx - k, sy); ctx.lineTo(sx - k * 0.3, sy - k * 0.3); ctx.closePath(); ctx.fill(); } }
+            ctx.restore();
+            const cx = x0 + cw / 2; let ly = yy + th + 56; set(n > 3 ? 34 : 38, 800); ctx.textAlign = "center";
+            for (const l of wrap(g.label, cw - 24).slice(0, 3)) { ctx.fillText(l, cx, ly); ly += n > 3 ? 40 : 46; }
+            set(30, 600, 0.8); ctx.textAlign = "center"; ctx.fillText(g.hit || g.p <= 0 ? g.sub : `${g.sub} · ${Math.floor(f * 100)}%`, cx, ly + 6); ctx.textAlign = "left";
+          });
+        });
+        slot += Math.ceil((500 + n * FILL) / ANIM_STEP); },
       // the photos, one after another, growing a little as they come in
       grid: (imgs, y) => { const gap = 16, w = (RW - 2 * RM - gap) / 2, h = (RH - y - 220 - 2 * gap) / 3;
         imgs.slice(0, 6).forEach((img, i) => { const x = RM + (i % 2) * (w + gap), yy = y + Math.floor(i / 2) * (h + gap), p = prog(at(), 700);
