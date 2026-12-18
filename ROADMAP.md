@@ -4,12 +4,6 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 
 ## Up next
 
-- [ ] **Marathon pace check**
-  A card comparing recent long runs and tempo sessions with goal marathon pace for Paris (4 Apr 2027), saying
-  whether you're on track, ahead or behind. Builds on the VDOT and race predictions already there. Things to settle:
-  where the goal pace comes from (a target time you set, or the current prediction), and which runs count (long
-  runs and key sessions from the Coach plan, over the last 4–6 weeks).
-
 - [ ] **Progress nudges in the logger**
   When every working set of an exercise hit its reps last time, suggest a bit more weight, shown in that set's
   placeholder (with a small "↑" so it's clear it's a suggestion, not last time's number).
@@ -29,12 +23,14 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
   share sheet (Web Share API with a file), or downloaded. Can use the run's photos (now in Run Log) for the "over a photo"
   version; the transparent sticker version can come first.
 
-- [ ] **Year in review**
-  A Strava-style look back at the year: distance, time, runs and gym sessions, biggest weeks and months, PBs set,
-  most-run routes, favourite routine and lifts that went up most, streaks, a map of everywhere you ran. Swipeable
-  cards on the phone, each one shareable (reuses the overlay work).
-
 ## Done
 
+- [x] **Marathon pace check**: a card on Plan's carousel with your goal time against the prediction, recent long runs,
+  faster sessions and what the goal needs; the goal is set in its pop-up.
+- [x] **Year in review**: each year counted from your first run, as full-screen pages like Spotify Wrapped, each
+  shareable as a 1080×1920 picture, with a notification on the anniversary (Web Push to the Home Screen app).
+  Still to come: a map of everywhere you ran.
+- [x] **Goals**: one after another (16 km, then a marathon, then a marathon under 4:30), the current one on Plan's
+  carousel, ticked off by the run that hits it (with a notification), and a page for each in the year in review.
 - [x] **Photos on runs and strength sessions, like Strava**: cards, pop-ups, full-screen viewer, uploads from the
   phone, and import from a Strava export.

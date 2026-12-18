@@ -76,3 +76,22 @@ self.addEventListener("fetch", (e) => {
   else if (/^\/media\/[0-9a-f]+-t\.jpg$/.test(u.pathname)) e.respondWith(cacheFirst(req));   // photo thumbnails never change: keep them for offline
   else if (req.mode === "navigate" || u.pathname === "/" || u.pathname.startsWith("/api/") || u.pathname === "/manifest.webmanifest") e.respondWith(networkFirst(req));
 });
+
+// Notifications (push.py): show what the Pi sent, and open the page it points to when tapped
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data?.json() || {}; } catch { d = { body: e.data?.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || "Run Log", {
+    body: d.body || "", data: { url: d.url || "/" }, icon: "/static/icons/icon-192.png",
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
+  e.waitUntil((async () => {
+    for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+      if (new URL(c.url).origin === self.location.origin) { await c.focus(); return c.navigate(url); }
+    }
+    return self.clients.openWindow(url);
+  })());
+});

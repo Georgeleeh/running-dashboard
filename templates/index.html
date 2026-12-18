@@ -211,13 +211,20 @@
       <a href="#/routes"><b>Route ideas</b><span>Runs of any distance on roads you like</span></a>
       <a href="#/lifts"><b>Strength progress</b><span>Lifts over time, muscle groups and records</span></a>
       <a href="#/hevy" id="you-hevy-row"><b>Hevy import</b><span id="you-hevy">Bring your sets in from Hevy's export</span></a>
+      <a href="#/more" id="you-goals"><b>Goals</b><span>What you're aiming for next, and the ones you've hit</span></a>
+      <a href="#/review"><b>Year in review</b><span id="you-review">Each year of your running, counted from your first run</span></a>
       <a href="#/photos"><b>Photos from Strava</b><span>Bring in the photos from your Strava export</span></a>
     </nav>
     <div class="you-settings">
       <div class="you-row" id="sex-row"><span>VO₂max ratings</span><div class="seg" role="group" aria-label="VO₂max ratings for" id="vo2sex"><button data-s="MALE">Men's</button><button data-s="FEMALE">Women's</button></div></div>
+      <div class="you-row push-row" id="push-row"><span>Notifications<small id="push-note"></small></span>
+        <span class="push-btns"><button class="linkish" type="button" id="push-test" hidden>Send a test</button><button class="linkish" type="button" id="push-btn" hidden></button></span></div>
       <div class="you-row"><span>Units</span><div class="seg" role="group" aria-label="Units" id="units2"><button data-u="km">km</button><button data-u="mi">mi</button></div></div>
       {% if can_sign_out %}<form method="post" action="/logout" class="you-row online-only"><span>Signed in</span><button class="linkish" type="submit">Sign out</button></form>{% endif %}
     </div>
+  </section>
+  <section class="page" data-page="review" aria-label="Year in review" hidden>
+    <div class="rv" id="review"></div>
   </section>
   <section class="page" data-page="routes" aria-label="Routes" hidden>
     <article class="card wide">

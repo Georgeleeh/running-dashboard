@@ -33,10 +33,13 @@ from pathlib import Path
 import config
 import efforts
 import garmin_sync
+import goals
 import osm
 import paths
 import planner
 import predictions
+import push
+import review
 import run_notes
 import gym
 import media
@@ -861,6 +864,78 @@ def plan():
         return jsonify({"plan": None, "error": str(e)})
 
 
+@app.get("/api/goals")
+def goals_list():
+    """Your running goals in order, each with the run that hit it (if one has)."""
+    return jsonify({"goals": goals.status(_all_runs())})
+
+
+@app.post("/api/goals/<op>")
+def goals_change(op: str):
+    if op not in ("add", "update", "remove"):
+        abort(404)
+    try:
+        goals.change(op, request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"goals": goals.status(_all_runs())})
+
+
+def _all_runs() -> list[dict]:
+    return (garmin_sync.demo_data() if app.config["DEMO"] else _with_extras(garmin_sync.load_cache() or {"runs": []}))["runs"]
+
+
+@app.get("/api/review")
+def review_years():
+    """Your years of running, counted from your first run: those finished (with a review ready) and the current one."""
+    return jsonify(review.years(_all_runs()))
+
+
+@app.post("/api/push")
+def push_state():
+    """The key to subscribe with, and whether the browser whose endpoint is sent is subscribed."""
+    if not push.available():
+        return jsonify({"available": False})
+    endpoint = (request.get_json(silent=True) or {}).get("endpoint")
+    return jsonify({"available": True, "key": push.public_key(), "subscribed": push.subscribed(endpoint)})
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe():
+    body = request.get_json(silent=True) or {}
+    try:
+        # the site's own address is the contact push services ask for
+        push.subscribe(body.get("sub"), request.host_url.rstrip("/"), str(body.get("device") or ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"subscribed": True})
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe():
+    push.unsubscribe(str((request.get_json(silent=True) or {}).get("endpoint") or ""))
+    return jsonify({"subscribed": False})
+
+
+@app.post("/api/push/test")
+def push_test():
+    endpoint = (request.get_json(silent=True) or {}).get("endpoint")
+    sent = push.notify("Run Log", "Notifications are on. You'll hear from Run Log when your year in review is ready.",
+                       url="/#/more", only=endpoint)
+    return jsonify({"sent": sent}), (200 if sent else 502)
+
+
+def _review_loop() -> None:
+    """Once an hour: is a year of running just finished? Then its review is ready, and your phone hears about it."""
+    time.sleep(90)
+    while True:
+        try:
+            review.check(_all_runs())
+        except Exception:
+            log.exception("Year in review check failed")
+        time.sleep(3600)
+
+
 def _earlier_this_week() -> list[dict]:
     """What Coach had planned for the days of this week (from Monday) that have gone: Coach only lists today
     onwards, so these come from the plan history saved at each sync (its latest version of each day)."""
@@ -935,6 +1010,12 @@ def run_sync() -> dict:
     if added:
         log.info("Sync found %d new run(s) or walk(s): %s", len(added), ", ".join(added))
     payload["new_runs"] = run_notes.pending_runs(payload["runs"] + (payload.get("walks") or []))
+    try:
+        hit = goals.check(_all_runs())          # a run that's just hit your goal: your phone hears about it
+        if hit:
+            log.info("Goal hit: %s", ", ".join(hit))
+    except Exception:
+        log.exception("Checking goals failed")
     build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
     return payload
 
@@ -986,6 +1067,8 @@ def _scheduled_sync_loop(hours: float) -> None:
 
 
 def start_scheduler() -> None:
+    if not app.config["DEMO"]:
+        threading.Thread(target=_review_loop, daemon=True).start()
     if config.SYNC_EVERY_HOURS > 0 and not app.config["DEMO"]:
         log.info("Syncing from Garmin every %s hours", config.SYNC_EVERY_HOURS)
         threading.Thread(target=_scheduled_sync_loop, args=(config.SYNC_EVERY_HOURS,), daemon=True).start()

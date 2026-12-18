@@ -13,6 +13,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
 | Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
+| Year in review | `#/review` | A look back at each year of your running, counted from your first run: distance, time, climb, month by month, fastest efforts and PBs, races, habits, the gym, walks, shoes and photos (see "Year in review") |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, the muscles it worked, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
@@ -245,6 +246,62 @@ Monday–Sunday week. Next week's workouts appear once it starts. The plan refre
 when the dashboard opens if the saved copy is more than 3 hours old or from yesterday (the page shows the saved
 copy meanwhile, and swaps in the new one when it arrives).
 
+### Goals
+
+Goals come one after another: say, run 16 km, then finish a marathon, then a marathon in under 4:30. The second card
+on Plan's carousel shows the current goal (the earliest one not yet hit) and how you're doing: for a distance, your
+longest run since you set it; for a time, the prediction for that distance and your best time since. Tap it for
+**Goals**, to add one (a distance, an optional time to beat, and the date runs count from: today, a date in the past,
+or **When I hit my last goal**), change or remove one, and see when and on which run each was hit.
+
+A goal is hit by the first run after its date that goes the distance (98% of it, as GPS measures a little short) and,
+for a time goal, does it in under the time: the whole run, or your best stretch of that distance in a longer one.
+The run is worked out again each time, so changing a goal's date or target finds the right one. When a sync finds a
+run that has just hit your goal, your phone gets a notification (if they're on: see "Year in review"). Goals are kept
+in `goals.json`.
+
+### Marathon pace check
+
+When one of your goals is a marathon under a time, the last card on Plan's carousel compares that time with the current
+prediction (Garmin's, as on the Marathon prediction card) and says **Ahead of goal**, **On track** or **Behind goal**.
+Fitness usually keeps improving through a build, so a gap of up to 0.3% of your goal for each week left to race day
+(at most 4%) counts as on track. Tap the card to change the goal time and for the detail:
+- the goal, the prediction and the weeks to race day
+- your long runs in the last 6 weeks (tagged long run, "long" in the title, or 16 km and over) and how their pace compares
+  with goal pace. Long runs are usually 10–20% slower than marathon pace. It also shows your longest run in 6 weeks, against
+  the 29–32 km most plans build to
+- your faster sessions in the last 6 weeks (tagged workout or race, all-out, or tempo, intervals, threshold and the like
+  in the title), with the fastest 5 km (or mile) in each, against goal pace and the goal's threshold pace
+- what the goal needs at 5 km, 10 km and the half (Daniels' tables), against your fastest stretch of each in 6 weeks
+
+## Year in review
+
+A look back at each year of your running, like Spotify Wrapped: full-screen pages, one after another. Years are
+counted from your first run (one that started on 9 January runs to 8 January the next year). Until a year ends,
+**Year in review** (in More) shows that year so far. On the anniversary the year is ready: the Pi checks once an hour,
+and from 9am that day it sends a notification to each phone that has them turned on. Tapping it (or the
+**Your year one in review** chip on Plan, there for 4 weeks) opens the pages straight away.
+
+The page shows each page of the year as a thumbnail; **Watch** or a thumbnail opens them full screen. Tap the right
+of the screen for the next page, the left to go back, and hold to pause; each page moves on by itself after 7 seconds.
+Each page animates as it opens: words fade and slide in one after another, numbers count up, the months' bars grow,
+and a goal's route draws itself from start to finish (none of this if your phone is set to reduce motion).
+**Share** sends the page you're on as a picture (1080×1920, the size Instagram Stories uses) through your phone's
+share sheet: Instagram Stories, WhatsApp, Messages and the rest. It's always the finished page, even mid-animation. Where a browser can't share pictures it saves one. The pages:
+- the year, then distance, runs, time and climb; and, for year one, your first run against your longest since
+- distance month by month, the biggest month and the biggest week
+- your goals that year, then a page for each goal hit: when, on which run, its distance and time, and its route
+- your fastest 1 km, mile, 5 km, 10 km, half and marathon that year (PBs marked), and your races
+- habits: the time of day you usually run, favourite day, and the longest streak of weeks with a run or gym session
+- the gym: sessions, time, weight lifted and the biggest gains in estimated 1-rep max
+- walks and hikes, distance on each pair of shoes, 6 of the year's photos, and the year in numbers
+
+**Notifications:** in More, **Notifications → Turn on**. On an iPhone this only works in the Run Log app on your
+Home Screen (iOS 16.4 or later), not in Safari: add it first (see "On your phone"), open it from there, then turn
+them on and allow them. **Send a test** checks it works. The Pi signs each message with its own key
+(`data/vapid.pem`, made the first time) and sends it through your phone's push service (Apple's, for an iPhone).
+That service only sees the site's address and the message.
+
 ## All-time PBs
 
 The **All-time PBs** panel shows your fastest 1 km, mile, 5 km, 10 km, half marathon and marathon
@@ -367,6 +424,12 @@ If uploads fail with "too big" behind a reverse proxy, raise its upload limit (i
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
 - `data/home_routes.json` (created by the app, not committed): route ideas saved ahead from your usual start
 - `data/media/` and `data/media.json` (created by the app, not committed): photos and videos on runs and gym sessions
+- `goals.py`: your running goals, the run that hit each one, and the notification when a run does
+- `goals.json` (created by the app, not committed): your goals, in the order you set them
+- `review.py`: works out your years of running from your first run, and marks each ready (and notifies) on its anniversary
+- `push.py`: notifications on your phone (Web Push): the signing key, the phones that turned them on, and sending
+- `data/vapid.pem`, `data/push.json`, `data/reviews.json` (created by the app, not committed): the notification signing key (private),
+  the phones that turned notifications on, and which years in review are ready
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run

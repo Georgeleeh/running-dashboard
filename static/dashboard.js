@@ -1995,10 +1995,15 @@
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
       if (togo >= 0) chips.push(`<button type="button" class="chip-b" data-go="plan"><b>${togo}</b> days to race day</button>`);
     }
+    // a year in review that's ready: for its first 4 weeks
+    const ry = (state.review?.years || []).filter((y) => y.ready).at(-1);
+    if (ry && (new Date(today + "T00:00") - new Date(ry.ready_on + "T00:00")) / 864e5 < 28)
+      chips.push(`<button type="button" class="chip-b warn" data-go="review" data-n="${ry.n}">Your <b>${ry.name.toLowerCase()}</b> in review</button>`);
     document.querySelectorAll(".glance:not(#s-glance):not(#w-glance)").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
   }
   document.querySelectorAll(".glance:not(#s-glance):not(#w-glance)").forEach((host) => host.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]"); if (!b) return;
+    if (b.dataset.go === "review") { location.hash = `#/review/${b.dataset.n}`; return; }
     if (b.dataset.go === "name") {                       // the runs waiting for a title, oldest first, in the naming pop-up
       const q = toName(); if (q.length) openNewRun(q[0].n, q.length);
       return;
@@ -2143,7 +2148,7 @@
   function renderGlide(all) {
     const host = $("#glide"); if (!host || host.offsetParent === null) return;
     const today = dayKey(new Date()), mon = mondayOf(new Date());
-    const cards = [streakCard(all)];
+    const cards = [streakCard(all), goalCard()];
     // training load: now, and over the next 7 days as planned
     const L = state.weekLoads || {};
     if (L.now) cards.push(`<div class="gcard"><div class="g-h">Training load now</div>
@@ -2172,11 +2177,243 @@
         <div class="g-sub">${fmtPace(t / (42195 / perUnit()))} /${state.unit}${garmin && own ? ` · Run Log's own estimate ${fmtDur(Math.round(own))}` : ""}</div>
         <div class="g-sub">${d == null || Math.abs(d) < 60 ? "About the same as 3 months ago" : `<span class="${d < 0 ? "up" : "down"}">${fmtDur(Math.round(Math.abs(d)))} ${d < 0 ? "faster" : "slower"}</span> than 3 months ago`}${race ? ` · race day ${dfmt(new Date(race + "T00:00"), { day: "numeric", month: "short" })}` : ""}</div></a>`);
     }
+    // marathon pace check: your goal time against the prediction
+    const pc = paceCheck(), race = raceName();
+    if (pc) cards.push(`<div class="gcard g-pc" role="button" tabindex="0" data-pace="1"><div class="g-h">Marathon pace check</div>
+      ${pc.status ? `<div class="g-big pc-${pc.status[0]}">${pc.status[1]}</div>` : `<div class="g-big">${fmtDur(pc.G)}</div>`}
+      <div class="g-sub">Goal ${fmtDur(pc.G)} · ${fmtPace(pc.gp)} /${state.unit}</div>
+      ${pc.t ? `<div class="g-sub">Predicted ${fmtDur(Math.round(pc.t))}${pc.garmin ? " (Garmin)" : ""} · ${gapText(pc)}</div>` : ""}</div>`);
     const x = host.scrollLeft;
     host.innerHTML = cards.join("");
     host.scrollLeft = x;
     glideDots(host, $("#glide-dots"));
   }
+
+  // ---------- goals (goals.py): one after another, e.g. run 16 km, then finish a marathon, then a marathon under 4:30 ----------
+  const GOAL_DISTANCES = [[5000, "5 km"], [10000, "10 km"], [16000, "16 km"], [21097.5, "Half marathon"], [42195, "Marathon"]];
+  const EFFORT_AT = { 1609.344: "1mi", 5000: "5k", 10000: "10k", 21097.5: "half", 42195: "marathon" };
+  function loadGoals() {
+    return fetch("/api/goals").then((r) => (r.ok ? r.json() : null)).then((b) => { if (b) { state.goals = b.goals; render(); } }).catch(() => {});
+  }
+  const goalPost = async (op, body) => {
+    if (isOff()) throw new Error("Goals can be changed when you're back online");
+    const res = await fetch(`/api/goals/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText);
+    state.goals = out.goals; render(); return out.goals;
+  };
+  const currentGoal = () => (state.goals || []).find((g) => !g.hit) || null;
+  const goalSince = (g) => new Date(g.since);
+  // your time for a goal's distance on a run: its best effort at that distance, or the whole run when it's about that long
+  const timeAt = (r, d) => { const ts = [], k = EFFORT_AT[d];
+    if (noPace(r)) return null;                                   // hand-entered, or left out of pace stats (bad GPS)
+    if (k && r.efforts?.[k]) ts.push(r.efforts[k]);
+    if (Math.abs(r.distance_m / d - 1.01) <= 0.04 && r.duration_s) ts.push(r.duration_s);   // a race: its finish time
+    return ts.length ? Math.min(...ts) : null; };
+  // where you are with a goal: the longest run since you set it, or your best time at the distance and the prediction
+  function goalProgress(g) {
+    const since = goalSince(g), runs = allRuns().filter((r) => r.date > since && !r.manual);
+    const longest = runs.reduce((m, r) => (!m || r.distance_m > m.distance_m ? r : m), null);
+    let best = null;
+    if (g.time_s) for (const r of runs) { const t = timeAt(r, g.distance_m); if (t && (!best || t < best.t)) best = { t, r }; }
+    const k = EFFORT_AT[g.distance_m], P = state.pred;
+    const pred = !g.time_s ? null : g.distance_m === 42195 ? marathonMain(P)?.t : k && P?.predictions?.[k] ? P.predictions[k].personal ?? P.predictions[k].vdot : null;
+    return { longest, best, pred, days: Math.round((Date.now() - since) / 864e5) };
+  }
+  function goalCard() {
+    const g = currentGoal(), last = (state.goals || []).filter((x) => x.hit).at(-1);
+    const recent = last && (Date.now() - parseDate(last.hit.start)) / 864e5 < 14 ? last : null;
+    const hitLine = recent ? `<div class="g-sub"><span class="up">Hit ${dfmt(parseDate(recent.hit.start), { day: "numeric", month: "short" })}:</span> ${escapeHtml(recent.label)}</div>` : "";
+    if (!g) return `<div class="gcard g-goal" role="button" tabindex="0" data-goals="1"><div class="g-h">Goal</div>
+      <div class="g-big">${recent ? "Goal hit" : "Set a goal"}</div>${hitLine}
+      <div class="g-sub">${recent ? "What's next? Tap to set your next goal." : "Pick something to aim for, like 10 km, a half or a marathon under a time."}</div></div>`;
+    const p = goalProgress(g), u = state.unit;
+    let body;
+    if (!g.time_s) {
+      const got = p.longest?.distance_m || 0, pct = Math.min(100, (got / g.distance_m) * 100);
+      body = `<div class="g-sub">Longest since you set it: <b>${dist(got)} ${u}</b> of ${dist(g.distance_m)}</div>
+        <div class="goal-bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+    } else {
+      body = `<div class="g-sub">Target ${fmtDur(g.time_s)} · ${fmtPace(g.time_s / (g.distance_m / perUnit()))} /${u}</div>
+        ${p.pred ? `<div class="g-sub">Predicted ${fmtDur(Math.round(p.pred))} · <span class="${p.pred <= g.time_s ? "up" : "down"}">${fmtDur(Math.round(Math.abs(p.pred - g.time_s)))} ${p.pred <= g.time_s ? "inside it" : "to find"}</span></div>` : ""}
+        ${p.best ? `<div class="g-sub">Best since you set it: ${fmtDur(Math.round(p.best.t))}</div>` : ""}`;
+    }
+    return `<div class="gcard g-goal" role="button" tabindex="0" data-goals="1"><div class="g-h">Goal · set ${p.days === 0 ? "today" : plural(p.days, "day") + " ago"}</div>
+      <div class="g-goal-t">${escapeHtml(g.label)}</div>${body}${hitLine}</div>`;
+  }
+  function openGoals() {
+    const p = openPanel("ggoals"), sheet = p.firstElementChild;
+    let editing = null, msg = "";
+    const draw = () => {
+      const gs = state.goals || [], cur = currentGoal(), u = state.unit;
+      const lastHit = gs.filter((g) => g.hit).at(-1);
+      const item = (g) => `<button type="button" class="gl-item${g === cur ? " cur" : ""}${g.hit ? " hit" : ""}" data-edit="${g.id}">
+          <span class="gl-dot" aria-hidden="true">${g.hit ? "✓" : g === cur ? "●" : "○"}</span>
+          <span><b>${escapeHtml(g.label)}</b><small>${g.hit ? `Hit ${dfmt(parseDate(g.hit.start), { day: "numeric", month: "short", year: "numeric" })} · ${escapeHtml(g.hit.title || "Run")} · ${dist(g.hit.distance_m, 1)} ${u}${g.hit.time_s ? ` in ${fmtDur(g.hit.time_s)}` : g.hit.duration_s ? ` in ${fmtDur(g.hit.duration_s)}` : ""}`
+            : `${g === cur ? "Current goal · " : "Next · "}set ${dfmt(goalSince(g), { day: "numeric", month: "short", year: "numeric" })}`}</small></span></button>`;
+      const e = editing && editing !== "new" ? gs.find((g) => g.id === editing) : null;
+      const d0 = e ? e.distance_m : 10000, known = GOAL_DISTANCES.some(([d]) => d === d0);
+      const form = !editing ? "" : `<form class="gl-form"${e ? ` data-since="${escapeHtml(e.since)}"` : ""}>
+          <h4 class="r-h4">${e ? "Change this goal" : "New goal"}</h4>
+          <label>Distance</label>
+          <div class="seg gl-dist" role="group">${GOAL_DISTANCES.map(([d, n]) => `<button type="button" data-d="${d}" class="${d === d0 ? "on" : ""}">${n}</button>`).join("")}<button type="button" data-d="other" class="${known ? "" : "on"}">Other</button></div>
+          <div class="gl-other"${known ? " hidden" : ""}><input id="gl-km" inputmode="decimal" placeholder="km" value="${known ? "" : +(d0 / 1000).toFixed(2)}"> km</div>
+          <label for="gl-time">In under <small>(optional: leave empty to just finish it)</small></label>
+          <input id="gl-time" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" value="${e?.time_s ? fmtDur(e.time_s) : ""}">
+          <label for="gl-since">Counting runs from</label>
+          <div class="gl-since"><input id="gl-since" type="date" value="${e ? e.since.slice(0, 10) : dayKey(new Date())}">
+            ${!e && lastHit ? `<button type="button" class="linkish" data-a="after">When I hit my last goal</button>` : ""}</div>
+          <div class="gl-btns"><button type="submit" class="primary">${e ? "Save" : "Add goal"}</button><button type="button" class="linkish" data-a="cancel">Cancel</button>
+            ${e ? `<button type="button" class="linkish danger" data-a="remove">Remove goal</button>` : ""}</div>
+        </form>`;
+      sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Goals</h3><button type="button" data-a="new">Add</button></header>
+        <div class="gl-body">${msg ? `<p class="hint gl-msg">${escapeHtml(msg)}</p>` : ""}
+          ${editing === "new" ? form : ""}
+          ${gs.length ? `<div class="gl-list">${gs.map((g) => item(g) + (editing === g.id ? form : "")).join("")}</div>`
+            : editing ? "" : `<p class="hint">No goals yet. Add one, like running 16 km, finishing a marathon, or a marathon under 4:30. When a run hits it, it's ticked off and the next one becomes your goal.</p>`}
+          <p class="hint">A goal is hit by the first run after the date it counts from that goes the distance (and, with a time, does it in under that time: the whole run, or your best stretch of that distance in a longer one).</p></div>`;
+      sheet._after = lastHit ? lastHit.hit.start.replace(" ", "T") : null;
+    };
+    const formValues = () => {
+      const f = sheet.querySelector(".gl-form"), on = f.querySelector(".gl-dist .on").dataset.d;
+      const d = on === "other" ? parseFloat($("#gl-km").value) * 1000 : +on;
+      const tv = $("#gl-time").value.trim(), t = tv ? parseGoal(tv) : null;
+      if (!d || !(d >= 400)) throw new Error("Choose a distance");
+      if (tv && !t) throw new Error("Type a time like 4:29:59 or 55:00");
+      const since = f.dataset.since || $("#gl-since").value;
+      return { distance_m: d, time_s: t, since };
+    };
+    p.addEventListener("click", async (ev) => {
+      const a = ev.target.closest("[data-a]")?.dataset.a, dd = ev.target.closest("[data-d]"), ed = ev.target.closest("[data-edit]");
+      if (a === "close" || ev.target === p) return closePanel(p);
+      if (dd) { sheet.querySelectorAll(".gl-dist button").forEach((b) => b.classList.toggle("on", b === dd)); sheet.querySelector(".gl-other").hidden = dd.dataset.d !== "other"; return; }
+      if (a === "new") { editing = "new"; msg = ""; return draw(); }
+      if (a === "cancel") { editing = null; return draw(); }
+      if (a === "after") { const f = sheet.querySelector(".gl-form"); f.dataset.since = sheet._after; $("#gl-since").value = sheet._after.slice(0, 10); return; }
+      if (a === "remove") { try { await goalPost("remove", { id: editing }); editing = null; msg = ""; } catch (err) { msg = err.message; } return draw(); }
+      if (ed) { editing = editing === ed.dataset.edit ? null : ed.dataset.edit; msg = ""; draw(); }
+    });
+    p.addEventListener("input", (ev) => { if (ev.target.id === "gl-since") delete sheet.querySelector(".gl-form").dataset.since; });
+    p.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        const v = formValues();
+        await goalPost(editing === "new" ? "add" : "update", editing === "new" ? v : { id: editing, ...v });
+        editing = null; msg = "";
+      } catch (err) { msg = err.message; }
+      draw();
+    });
+    draw();
+  }
+  const goalsOpen = (e) => {
+    if (!e.target.closest("[data-goals]")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); openGoals();
+  };
+  $("#glide").addEventListener("click", goalsOpen); $("#glide").addEventListener("keydown", goalsOpen);
+  $("#you-goals").addEventListener("click", (e) => { e.preventDefault(); openGoals(); });
+
+  // ---------- marathon pace check: your goal time against the prediction and how recent training compares ----------
+  const raceName = () => (state.plan?.name || "").replace(/\s*(training\s*)?plan$/i, "").trim();
+  const SESSION_RE = /tempo|interval|threshold|vo2|fartlek|marathon pace|\bmp\b|progression|race|parkrun/i;
+  const paceGoal = () => { const g = (state.goals || []).find((x) => !x.hit && x.time_s && Math.abs(x.distance_m - 42195) < 1);
+    return g && { ...g, marathon_s: g.time_s }; };
+  function paceCheck() {
+    const g = paceGoal(); if (!g) return null;
+    const G = g.marathon_s, gp = G / (42195 / perUnit()), mm = marathonMain(state.pred), race = state.plan?.end;
+    const today = new Date(dayKey(new Date()) + "T00:00"), raceDay = race ? new Date(race + "T00:00") : null;
+    const weeks = raceDay && raceDay > today ? Math.round((raceDay - today) / 6048e5) : 0;
+    const t = mm?.t || null, gap = t ? t - G : null;
+    // fitness usually keeps improving through a build: a gap of up to 0.3% of the goal a week left (at most 4%) is within reach
+    const reach = G * Math.min(0.04, 0.003 * weeks);
+    const status = gap == null ? null : gap <= 0 ? ["up", "Ahead of goal"] : gap <= reach ? ["ok", "On track"] : ["down", "Behind goal"];
+    const since = new Date(today); since.setDate(since.getDate() - 42);
+    const recent = allRuns().filter((r) => r.date >= since && !noPace(r)), name = (r) => r.title || r.name || "";
+    const long = recent.filter((r) => r.tags?.includes("long_run") || /long/i.test(name(r)) || r.distance_m >= 16000).slice(-4).reverse();
+    // a session's own best: its fastest 5 km, or mile when it's shorter
+    const fast = (r) => (r.efforts?.["5k"] ? [r.efforts["5k"] / (5000 / perUnit()), "5 km"] : r.efforts?.["1mi"] ? [r.efforts["1mi"] / (MI / perUnit()), "mile"] : null);
+    const sessions = recent.filter((r) => (r.tags?.some((x) => x === "workout" || x === "race") || r.all_out || SESSION_RE.test(name(r))) && fast(r))
+      .slice(-4).reverse().map((r) => ({ r, pace: fast(r)[0], over: fast(r)[1] }));
+    const best = {};
+    for (const k of ["5k", "10k", "half"]) for (const r of recent) {
+      const s = r.efforts?.[k]; if (s && (!best[k] || s < best[k].s)) best[k] = { s, r };
+    }
+    const longest = recent.reduce((m, r) => (!m || r.distance_m > m.distance_m ? r : m), null);
+    return { G, gp, t, gap, weeks, status, garmin: mm?.garmin, long, sessions, best, longest, goal: g, raceDay };
+  }
+  const gapText = (pc) => (pc.gap <= 0 ? `${fmtDur(Math.round(-pc.gap))} faster than your goal`
+    : `${fmtDur(Math.round(pc.gap))} to find${pc.weeks ? ` in ${plural(pc.weeks, "week")}` : ""}`);
+  const paceOf = (mps) => perUnit() / mps;                         // m/s to seconds a km (or mile)
+  const vsGoal = (pace, gp) => { const d = Math.round(pace - gp);
+    return Math.abs(d) < 3 ? "at goal pace" : `${Math.abs(d)} s/${state.unit} ${d < 0 ? "faster" : "slower"}`; };
+  const parseGoal = (v) => {                                      // 3:59:59, 3:59 or 4h05
+    const m = String(v).trim().match(/^(\d{1,2})\s*[:h.]\s*(\d{1,2})(?:\s*[:m.]\s*(\d{1,2}))?\s*s?$/i) || String(v).trim().match(/^(\d{1,2})\s*h?$/i);
+    return m ? +m[1] * 3600 + +(m[2] || 0) * 60 + +(m[3] || 0) : null;
+  };
+  function openPaceCheck() {
+    const p = openPanel("gpace"), sheet = p.firstElementChild;
+    const draw = (msg = "") => {
+      const pc = paceCheck(), race = raceName(), u = state.unit;
+      const row = (a, b, c = "") => `<div class="pc-row"><div>${a}</div><div class="n">${b}${c ? `<small>${c}</small>` : ""}</div></div>`;
+      const runLine = (r) => `${dfmt(r.date, { weekday: "short", day: "numeric", month: "short" })} · ${escapeHtml(r.title || r.name || "Run")}`;
+      let body = "";
+      if (pc) {
+        const [lo, hi] = [pc.gp * 1.1, pc.gp * 1.2], th = pc.goal.paces?.threshold;
+        body = `<section class="pc-sec">
+            ${pc.status ? `<div class="pc-big pc-${pc.status[0]}">${pc.status[1]}</div>` : ""}
+            ${row("Goal", fmtDur(pc.G), `${fmtPace(pc.gp)} /${u}`)}
+            ${pc.t ? row(`Predicted now${pc.garmin ? " · Garmin" : ""}`, fmtDur(Math.round(pc.t)), `${fmtPace(pc.t / (42195 / perUnit()))} /${u}`) : ""}
+            ${pc.raceDay ? row("Race day", dfmt(pc.raceDay, { weekday: "short", day: "numeric", month: "short", year: "numeric" }), pc.weeks ? plural(pc.weeks, "week") + " to go" : "") : ""}
+            <p class="hint">${pc.t ? `${pc.gap <= 0 ? "The prediction is already faster than your goal." : `${gapText(pc)}.`} Fitness usually keeps improving through a build, so a gap of up to 0.3% of your goal for each week left (at most 4%) counts as on track.` : "There's no marathon prediction yet: it needs a few recent runs."}</p></section>
+          <section class="pc-sec"><h4 class="r-h4">Long runs, last 6 weeks</h4>
+            ${pc.long.map((r) => row(runLine(r), `${dist(r.distance_m)} ${u} · ${fmtPace(paceSec(r))} /${u}`, vsGoal(paceSec(r), pc.gp))).join("") || `<p class="hint">No long runs in the last 6 weeks.</p>`}
+            <p class="hint">Long runs are usually 10–20% slower than marathon pace: ${fmtPace(lo)}–${fmtPace(hi)} /${u} for your goal.
+              ${pc.longest ? `Your longest in 6 weeks is ${dist(pc.longest.distance_m)} ${u}; most plans build to 29–32 km (18–20 miles) by 3 to 5 weeks before race day.` : ""}</p></section>
+          <section class="pc-sec"><h4 class="r-h4">Faster sessions, last 6 weeks</h4>
+            ${pc.sessions.map((x) => row(runLine(x.r), `${fmtPace(x.pace)} /${u}`, `fastest ${x.over} · ${vsGoal(x.pace, pc.gp)}`)).join("") || `<p class="hint">No tempo, interval or race sessions in the last 6 weeks.</p>`}
+            ${th ? `<p class="hint">Threshold (tempo) pace for your goal is ${fmtPace(paceOf(th[1]))}–${fmtPace(paceOf(th[0]))} /${u}, and marathon pace ${fmtPace(pc.gp)} /${u}.</p>` : ""}</section>
+          <section class="pc-sec"><h4 class="r-h4">What the goal needs</h4>
+            ${[["5k", "5 km"], ["10k", "10 km"], ["half", "Half marathon"]].map(([k, n]) => pc.goal.equiv?.[k] ? row(n, fmtDur(pc.goal.equiv[k]),
+              pc.best[k] ? `your fastest in 6 weeks ${fmtDur(Math.round(pc.best[k].s))}` : "none in 6 weeks") : "").join("")}
+            <p class="hint">The times a ${fmtDur(pc.G)} marathon matches at other distances (Daniels' tables), against your fastest stretch of each in the last 6 weeks. Those come from training runs rather than all-out races, so being slower here isn't a worry on its own.</p></section>`;
+      }
+      sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Marathon pace check</h3><span></span></header>
+        <div class="pc-body"><form class="pc-goal">
+          <label for="pc-in">Your goal time${race ? ` for ${escapeHtml(race)}` : ""}</label>
+          <div><input id="pc-in" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" value="${paceGoal() ? fmtDur(paceGoal().time_s) : ""}">
+            <button type="submit" class="primary">Save</button>${paceGoal() ? `<button type="button" class="linkish" data-a="clear">Remove</button>` : ""}</div>
+          <p class="hint pc-msg"${msg ? "" : " hidden"}>${escapeHtml(msg)}</p></form>${body}</div>`;
+    };
+    const save = async (t) => {
+      if (isOff()) return draw("Goals can be changed when you're back online.");
+      // it's one of your goals (see Goals): this changes or removes it, or adds it after your others
+      try {
+        const g = paceGoal();
+        if (t == null) await goalPost("remove", { id: g.id });
+        else if (g) await goalPost("update", { id: g.id, time_s: t });
+        else await goalPost("add", { distance_m: 42195, time_s: t });
+        draw();
+      } catch (err) { draw(`Couldn't save it: ${err.message}`); }
+    };
+    p.addEventListener("click", (e) => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "close" || e.target === p) closePanel(p);
+      else if (a === "clear") save(null);
+    });
+    p.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const t = parseGoal($("#pc-in").value);
+      if (!t) draw("Type a time like 3:59:59 or 4:15.");
+      else save(t);
+    });
+    draw();
+  }
+  const paceOpen = (e) => {
+    if (!e.target.closest("[data-pace]")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); openPaceCheck();
+  };
+  $("#glide").addEventListener("click", paceOpen); $("#glide").addEventListener("keydown", paceOpen);
+
   // the dots under a swipeable row: one a card, the one in view filled
   function glideDots(host, dots) {
     const cards = [...host.querySelectorAll(".gcard")].filter((c) => c.offsetParent !== null), c = cards[0];
@@ -3959,13 +4196,391 @@
   let wq; $("#walk-q").addEventListener("input", (e) => { clearTimeout(wq); wq = setTimeout(() => { state.walkQuery = e.target.value; renderWalks(); }, 150); });
   $("#w-glide").addEventListener("scroll", () => glideDots($("#w-glide"), $("#w-dots")), { passive: true });
 
+  // ---------- Year in review: each year of your running, counted from your first run (review.py) ----------
+  function loadReview() {
+    return fetch("/api/review").then((r) => (r.ok ? r.json() : null)).then((b) => { if (b) { state.review = b; render(); } }).catch(() => {});
+  }
+  const EFFORT_NAMES = [["1k", "1 km"], ["1mi", "1 mile"], ["5k", "5 km"], ["10k", "10 km"], ["half", "Half marathon"], ["marathon", "Marathon"]];
+  const UNIT_WORD = () => (state.unit === "km" ? "kilometres" : "miles");
+  // a year's numbers (one year counted from your first run, see review.py)
+  function reviewData(y) {
+    const start = new Date(y.start + "T00:00"), last = new Date(y.end + "T00:00"), end = new Date(last); end.setDate(end.getDate() + 1);
+    const inYear = (x) => x.date >= start && x.date < end;
+    const runs = allRuns().filter(inYear), walks = allWalks().filter(inYear), gym = allSessions().filter(inYear);
+    const sum = (xs, k) => xs.reduce((t, x) => t + (x[k] || 0), 0);
+    const D = { y, start, last, end, runs, walks, gym, sum };
+    D.dist = sum(runs, "distance_m"); D.time = sum(runs, "duration_s"); D.climb = sum(runs, "elevation_m");
+    D.active = new Set([...runs, ...walks, ...gym].map((x) => dayKey(x.date))).size;
+    D.first = allRuns().reduce((m, r) => (!m || r.date < m.date ? r : m), null);
+    D.longest = runs.reduce((m, r) => (!m || r.distance_m > m.distance_m ? r : m), null);
+    D.months = [...Array(12)].map((_, i) => { const a = new Date(start.getFullYear(), start.getMonth() + i, 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1);
+      return { a, m: sum(runs.filter((r) => r.date >= a && r.date < b), "distance_m") }; });
+    D.bestMonth = D.months.reduce((m, x) => (x.m > m.m ? x : m));
+    const weeks = new Map(); runs.forEach((r) => { const k = dayKey(mondayOf(r.date)); weeks.set(k, (weeks.get(k) || 0) + r.distance_m); });
+    D.bestWeek = [...weeks].reduce((m, x) => (x[1] > (m?.[1] || 0) ? x : m), null);
+    // a run's time for a distance: its best effort, or the whole run when it's about that long (an effort's time can
+    // include stops that the run's own moving time leaves out)
+    const ED = { "1k": 1000, "1mi": 1609.344, "5k": 5000, "10k": 10000, half: 21097.5, marathon: 42195 };
+    const at = (r, k) => { if (noPace(r)) return null;          // hand-entered, or left out of pace stats (bad GPS)
+      const ts = [r.efforts?.[k], Math.abs(r.distance_m / ED[k] - 1.01) <= 0.04 && r.duration_s].filter(Boolean);
+      return ts.length ? Math.min(...ts) : null; };
+    const bestOf = (rs, k) => rs.reduce((m, r) => { const s = at(r, k); return s && (!m || s < m.s) ? { s, r } : m; }, null);
+    const before = allRuns().filter((r) => r.date < start);
+    D.fast = EFFORT_NAMES.map(([k, n]) => { const b = bestOf(runs, k), was = bestOf(before, k); return b && { n, b, pb: !was || b.s < was.s }; }).filter(Boolean);
+    D.races = runs.filter((r) => r.all_out);
+    const wk = new Set([...runs, ...gym].map((x) => dayKey(mondayOf(x.date))));
+    let going = 0; D.streak = 0;
+    for (const d = mondayOf(start); d < end; d.setDate(d.getDate() + 7)) { going = wk.has(dayKey(d)) ? going + 1 : 0; D.streak = Math.max(D.streak, going); }
+    const most = (f) => { const m = new Map(); runs.forEach((r) => m.set(f(r), (m.get(f(r)) || 0) + 1)); return [...m].sort((a, b) => b[1] - a[1])[0]; };
+    if (runs.length) {
+      D.favDay = most((r) => r.date.getDay());
+      D.when = most((r) => { const h = r.date.getHours(); return h < 11 ? "morning" : h < 14 ? "lunchtime" : h < 17 ? "afternoon" : "evening"; });
+    }
+    D.hist = gym.length ? exerciseHistory(gym) : [];
+    D.gains = D.hist.filter((h) => h.weighted && h.log.length >= 3 && h.log[0].best > 0).map((h) => ({ h, a: h.log[0].best, b: Math.max(...h.log.map((l) => l.best)) }))
+      .filter((x) => x.b > x.a).sort((p, q) => q.b / q.a - p.b / p.a).slice(0, 3);
+    D.longWalk = walks.reduce((m, w) => (!m || w.distance_m > m.distance_m ? w : m), null);
+    const shoes = new Map(); runs.forEach((r) => { if (r.shoe) shoes.set(r.shoe, (shoes.get(r.shoe) || 0) + r.distance_m); });
+    D.shoes = [...shoes].sort((a, b) => b[1] - a[1]);
+    D.photos = [...runs.map((r) => [`run:${r.id}`, r]), ...walks.map((w) => [`walk:${w.id}`, w]), ...gym.map((g) => [`gym:${g.id}`, g])]
+      .sort((a, b) => a[1].date - b[1].date).flatMap(([k]) => mediaOf(k).filter((m) => !m.pending && m.kind !== "video"));
+    // goals: those hit this year, and those set this year
+    D.goalsHit = (state.goals || []).filter((g) => g.hit && inYear({ date: parseDate(g.hit.start) }));
+    D.goalsSet = (state.goals || []).filter((g) => inYear({ date: new Date(g.since) }) || D.goalsHit.includes(g));
+    return D;
+  }
+
+  // ----- the pages: each is drawn on a 1080×1920 canvas, so what you see is exactly the picture you share -----
+  const RW = 1080, RH = 1920, RM = 96, FONT = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif';
+  const PALETTES = [["#fc5200", "#d4246b"], ["#2b59ff", "#8b3bd6"], ["#0f9d74", "#1d5fbf"], ["#ff8a00", "#e5384f"], ["#7b2ff7", "#f107a3"],
+    ["#00a3c4", "#3a47d5"], ["#e8453c", "#7a1fa2"], ["#1c8c5e", "#b3a300"], ["#ff4f7b", "#ff9a3c"], ["#4458f5", "#14b8a6"]];
+  const plainText = (s) => String(s ?? "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const runName = (r) => r.title || r.name || "Run";
+  const short = (name) => name.replace(/\s*\([^)]*\)\s*$/, "");      // "Bench Press (Dumbbell)" → "Bench Press"
+  function reviewPages(D) {
+    const P = [], u = state.unit, Y = D.y.name, n = (x) => Math.round(x).toLocaleString();
+    const km = (m, dp = 0) => `${(+dist(m, dp)).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp })} ${u}`;
+    const hrs = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : `${Math.round(s / 60)} min`);
+    const day = (d, o = { day: "numeric", month: "long" }) => dfmt(d, o);
+    const add = (p) => P.push({ ...p, pal: PALETTES[P.length % PALETTES.length] });
+    add({ alt: `${Y}: your running year in review`, draw: (c) => {
+      c.kicker("RUN LOG", 360); c.big(Y, 560, 190); c.line("Your running year in review", 700, 56, 600);
+      c.line(`${day(D.start, { day: "numeric", month: "short", year: "numeric" })} – ${day(D.last, { day: "numeric", month: "short", year: "numeric" })}`, 790, 44, 400, 0.85);
+      c.line("Tap to start", 1560, 40, 600, 0.75); } });
+    if (D.runs.length) add({ alt: `You ran ${km(D.dist)} in ${D.runs.length} runs`, draw: (c) => {
+      c.kicker("THIS YEAR YOU RAN", 420); c.big((+dist(D.dist, 0)).toLocaleString(), 640, 260); c.line(UNIT_WORD(), 740, 64, 700);
+      let y = c.para(`in ${plural(D.runs.length, "run")}. That's ${hrs(D.time)} on your feet.`, 900, 58, 500);
+      if (D.climb > 200) c.para(`You climbed ${n(D.climb)} m on the way: ${(D.climb / 1345).toFixed(1)} times up Ben Nevis.`, y + 60, 46, 500, 0.9); } });
+    if (D.y.n === 1 && D.first && D.longest && D.runs.length > 1) add({ alt: "Where it started", draw: (c) => {
+      c.kicker("WHERE IT STARTED", 360);
+      let y = c.para(`${day(D.first.date)}: ${runName(D.first)}.`, 470, 60, 700);
+      c.big(km(D.first.distance_m, 2), y + 170, 130); c.line(`at ${fmtPace(paceSec(D.first))} /${u}`, y + 250, 48, 500, 0.85);
+      c.kicker("YOUR LONGEST SINCE", y + 440); c.big(km(D.longest.distance_m, 1), y + 620, 130);
+      y = c.para(`${runName(D.longest)}, ${day(D.longest.date)}.`, y + 720, 48, 500, 0.9);
+      const x = D.longest.distance_m / D.first.distance_m; if (x >= 2) c.para(`${x.toFixed(0)} times further than where you started.`, y + 40, 48, 700); } });
+    if (D.runs.length) add({ alt: `Month by month: biggest month ${day(D.bestMonth.a, { month: "long" })}`, draw: (c) => {
+      c.kicker("MONTH BY MONTH", 300); c.bars(D.months, 420, 760);
+      c.kicker("BIGGEST MONTH", 1360); c.line(`${day(D.bestMonth.a, { month: "long" })} · ${km(D.bestMonth.m)}`, 1440, 64, 800);
+      if (D.bestWeek) { c.kicker("BIGGEST WEEK", 1580); c.line(`${day(new Date(D.bestWeek[0] + "T00:00"), { day: "numeric", month: "long" })} · ${km(D.bestWeek[1], 1)}`, 1660, 64, 800); } } });
+    if (D.goalsSet.length) add({ alt: `Goals: ${D.goalsHit.length} hit`, draw: (c) => {
+      c.kicker("YOUR GOALS", 300); c.big(`${D.goalsHit.length} hit`, 470, 150);
+      let y = 600;
+      for (const g of D.goalsSet.slice(0, 6)) { y = c.row(g.hit ? "✓" : "○", g.label, g.hit ? `Hit ${day(parseDate(g.hit.start), { day: "numeric", month: "short" })}` : "Still to come", y, !!g.hit); }
+    } });
+    for (const g of D.goalsHit) add({ alt: `Goal hit: ${g.label}`, track: g.hit.track, draw: (c, a) => {
+      c.kicker("GOAL HIT", 260); let y = c.para(g.label, 340, 86, 800);
+      y = c.para(`${day(parseDate(g.hit.start), { weekday: "long", day: "numeric", month: "long" })} · ${g.hit.title || "Run"}`, y + 20, 46, 500, 0.9);
+      c.stats([["Distance", km(g.hit.distance_m, 2)], ["Time", fmtDur(g.hit.time_s || g.hit.duration_s || 0)]], y + 60);
+      if (a.track) c.route(a.track, RM, y + 260, RW - 2 * RM, RH - (y + 260) - 220); } });
+    if (D.fast.length) add({ alt: "Your fastest this year", draw: (c) => {
+      c.kicker("YOUR FASTEST THIS YEAR", 300); let y = 420;
+      for (const f of D.fast) y = c.row(f.pb ? "PB" : "", f.n, fmtDur(Math.round(f.b.s)), y, f.pb, `${runName(f.b.r)} · ${day(f.b.r.date, { day: "numeric", month: "short" })}`);
+    } });
+    if (D.races.length) add({ alt: `${plural(D.races.length, "race")}`, draw: (c) => {
+      c.kicker(D.races.length === 1 ? "YOUR RACE" : "YOUR RACES", 300); c.big(String(D.races.length), 470, 170); let y = 560;
+      for (const r of D.races.slice(0, 6)) y = c.row("", runName(r), fmtDur(r.duration_s), y, false, `${day(r.date, { day: "numeric", month: "short" })} · ${km(r.distance_m, 2)}`);
+    } });
+    if (D.when) add({ alt: `You're a ${D.when[0]} runner`, draw: (c) => {
+      c.kicker("YOUR HABITS", 300); let y = c.para(`You're a ${D.when[0]} runner`, 400, 100, 800);
+      y = c.para(`${Math.round((D.when[1] / D.runs.length) * 100)}% of your runs.`, y + 10, 52, 500, 0.9);
+      c.kicker("FAVOURITE DAY", y + 140); c.line(new Date(2024, 0, 7 + D.favDay[0]).toLocaleDateString(undefined, { weekday: "long" }), y + 240, 84, 800);
+      c.kicker("LONGEST STREAK", y + 400); c.line(`${plural(D.streak, "week")} in a row`, y + 500, 84, 800);
+      c.line("with a run or a gym session", y + 570, 40, 500, 0.8); } });
+    if (D.gym.length) add({ alt: `In the gym: ${D.gym.length} sessions`, draw: (c) => {
+      c.kicker("IN THE GYM", 300); c.big(String(D.gym.length), 470, 170); c.line(D.gym.length === 1 ? "session" : "sessions", 550, 56, 600);
+      const vol = D.sum(D.gym, "volume_kg");
+      c.stats([["Time", hrs(D.sum(D.gym, "duration_s"))], vol ? ["Lifted", `${(wt(vol) / 1000).toFixed(1)} ${u === "km" ? "tonnes" : "k lb"}`] : null].filter(Boolean), 640);
+      let y = 900;
+      if (D.gains.length) { c.kicker("BIGGEST GAINS", y); y += 70; for (const x of D.gains) y = c.row("↑", short(x.h.name), `${Math.round(wt(x.a))} → ${wtTxt(x.b, 0)}`, y, true); }
+      else if (D.hist.length) { c.kicker("MOST DONE", y); y += 70; for (const h of D.hist.slice(0, 3)) y = c.row("", short(h.name), plural(h.log.length, "session"), y); }
+    } });
+    if (D.walks.length) add({ alt: `Walks and hikes: ${D.walks.length}`, draw: (c) => {
+      c.kicker("WALKS AND HIKES", 300); c.big(km(D.sum(D.walks, "distance_m")), 500, 170);
+      c.line(`on ${plural(D.walks.length, "walk")}`, 590, 56, 600);
+      c.stats([["Climb", elev(D.sum(D.walks, "elevation_m"))], ["Longest", km(D.longWalk.distance_m, 1)]], 680);
+      c.para(`Longest: ${plainText(D.longWalk.label)}, ${day(D.longWalk.date)}.`, 940, 46, 500, 0.9); } });
+    if (D.shoes.length) add({ alt: "Your shoes", draw: (c) => {
+      c.kicker("YOUR SHOES", 300); let y = 420;
+      for (const [id, m] of D.shoes.slice(0, 6)) y = c.row("", shoeName(id) || "Shoe", km(m), y);
+    } });
+    if (D.photos.length) {
+      const pick = D.photos.length <= 6 ? D.photos : [...Array(6)].map((_, i) => D.photos[Math.round((i * (D.photos.length - 1)) / 5)]);
+      add({ alt: `${plural(D.photos.length, "photo")}`, photos: pick, draw: (c, a) => {
+        c.kicker("YOUR YEAR IN PHOTOS", 260); c.line(plural(D.photos.length, "photo"), 340, 56, 700); c.grid(a.photos || [], 420); } });
+    }
+    add({ alt: `${Y} in numbers`, summary: true, draw: (c) => {
+      c.kicker(`${Y.toUpperCase()} IN NUMBERS`, 260);
+      c.tiles([["Distance", km(D.dist)], ["Runs", String(D.runs.length)], ["Time", hrs(D.time)], ["Longest run", D.longest ? km(D.longest.distance_m, 1) : "–"],
+        ["Biggest month", D.runs.length ? day(D.bestMonth.a, { month: "long" }) : "–"], ["Streak", `${D.streak} weeks`],
+        ["Goals hit", String(D.goalsHit.length)], ["Gym sessions", String(D.gym.length)]], 340); } });
+    return P;
+  }
+  // the drawing kit a page uses, on a 1080×1920 canvas. `t` is how long the page has been showing (ms): each thing
+  // drawn takes the next place in line and comes in after the one before (fading and sliding up, numbers counting,
+  // bars growing, the route drawing itself). Infinity draws the finished page: thumbnails and shared pictures.
+  const ANIM_STEP = 110, ANIM_LEN = 560, ANIM_START = 120, ROUTE_LEN = 1500;
+  const easeOut = (x) => 1 - (1 - x) ** 3;
+  // "1,138" at 40% is "455": the number in a string, counted up (times like 5:37:03 aren't counted)
+  const countUp = (s, p) => (p >= 1 || /\d:\d/.test(s) ? s : s.replace(/\d[\d,]*(\.\d+)?/, (m) => {
+    const dp = (m.split(".")[1] || "").length;
+    return (parseFloat(m.replace(/,/g, "")) * p).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp, useGrouping: m.includes(",") });
+  }));
+  function painter(ctx, pal, t = Infinity) {
+    let slot = 0;
+    const at = () => ANIM_START + slot++ * ANIM_STEP;                       // when the next thing starts
+    const prog = (start, len = ANIM_LEN) => (t === Infinity ? 1 : easeOut(Math.min(1, Math.max(0, (t - start) / len))));
+    // draw with this much of the way in: faded and lower (or further right) until it's there
+    const enter = (p, fn, dx = 0, dy = 46) => { if (p <= 0) return; ctx.save(); ctx.globalAlpha = p; ctx.translate((1 - p) * dx, (1 - p) * dy); fn(); ctx.restore(); };
+    const set = (size, weight = 700, alpha = 1) => { ctx.font = `${weight} ${size}px ${FONT}`; ctx.fillStyle = `rgba(255,255,255,${alpha})`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; };
+    const wrap = (s, maxW) => { const words = String(s).split(/\s+/), lines = []; let cur = "";
+      for (const w of words) { const x = cur ? `${cur} ${w}` : w; if (ctx.measureText(x).width > maxW && cur) { lines.push(cur); cur = w; } else cur = x; }
+      if (cur) lines.push(cur); return lines; };
+    const fit = (s, size, weight, maxW) => { let z = size; set(z, weight); while (z > 24 && ctx.measureText(s).width > maxW) { z -= 4; set(z, weight); } return z; };
+    function round(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+    const c = {
+      kicker: (s, y) => enter(prog(at()), () => { set(34, 800, 0.85); ctx.letterSpacing = "4px"; ctx.fillText(s, RM, y); ctx.letterSpacing = "0px"; }),
+      // a big number: in quickly, then counting up to its value
+      big: (s, y, size) => { const start = at(), p = prog(start, 260), n = prog(start, 1100);
+        enter(p, () => { fit(s, size, 900, RW - 2 * RM); ctx.fillText(countUp(s, n), RM, y); }); },
+      line: (s, y, size, weight = 700, a = 1) => enter(prog(at()), () => { fit(s, size, weight, RW - 2 * RM); ctx.fillStyle = `rgba(255,255,255,${a})`; ctx.fillText(s, RM, y); }),
+      para: (s, y, size, weight = 700, a = 1) => { set(size, weight, a); const lines = wrap(s, RW - 2 * RM); let yy = y;
+        for (const l of lines) { yy += size * 1.18; const ly = yy; enter(prog(at()), () => { set(size, weight, a); ctx.fillText(l, RM, ly); }); }
+        return yy; },
+      row: (mark, label, value, y, hi = false, sub = "") => {
+        const h = sub ? 150 : 118;
+        enter(prog(at()), () => {
+          ctx.fillStyle = "rgba(255,255,255,.14)"; round(RM, y, RW - 2 * RM, h - 18, 28); ctx.fill();
+          let x = RM + 36;
+          if (mark) { ctx.fillStyle = hi ? "#fff" : "rgba(255,255,255,.35)"; round(x, y + (h - 18) / 2 - 34, 68, 68, 34); ctx.fill();
+            set(mark.length > 1 ? 26 : 36, 900); ctx.fillStyle = hi ? pal[0] : "#fff"; ctx.textAlign = "center"; ctx.fillText(mark, x + 34, y + (h - 18) / 2 + (mark.length > 1 ? 10 : 13)); x += 96; }
+          set(44, 800); const vw = ctx.measureText(value).width, room = RW - RM - 36 - vw - 40 - x;
+          set(40, 700); let l = label; while (ctx.measureText(l).width > room && l.length > 3) l = l.slice(0, -2) + "…";
+          ctx.fillText(l, x, y + (sub ? 62 : 70));
+          if (sub) { set(30, 500, 0.8); let s2 = sub; while (ctx.measureText(s2).width > room && s2.length > 3) s2 = s2.slice(0, -2) + "…"; ctx.fillText(s2, x, y + 108); }
+          set(44, 800); ctx.textAlign = "right"; ctx.fillText(value, RW - RM - 36, y + (sub ? 82 : 72)); ctx.textAlign = "left";
+        }, 90, 0);
+        return y + h; },
+      stats: (pairs, y) => { const w = (RW - 2 * RM) / pairs.length;
+        pairs.forEach(([k, v], i) => { const start = at();
+          enter(prog(start), () => { set(32, 700, 0.8); ctx.fillText(k.toUpperCase(), RM + i * w, y + 40); fit(v, 76, 900, w - 30); ctx.fillText(countUp(v, prog(start, 1000)), RM + i * w, y + 130); }); }); },
+      tiles: (pairs, y) => { const w = (RW - 2 * RM - 30) / 2, h = 300;
+        pairs.forEach(([k, v], i) => { const x = RM + (i % 2) * (w + 30), yy = y + Math.floor(i / 2) * (h + 30), start = at();
+          enter(prog(start), () => { ctx.fillStyle = "rgba(255,255,255,.14)"; round(x, yy, w, h, 32); ctx.fill();
+            set(30, 700, 0.8); ctx.fillText(k.toUpperCase(), x + 36, yy + 80); fit(v, 84, 900, w - 72); ctx.fillText(countUp(v, prog(start, 1000)), x + 36, yy + 200); }); }); },
+      // the months, growing from the bottom one after another
+      bars: (months, y, h) => { const top = Math.max(1, ...months.map((x) => x.m)), gap = 18, bw = (RW - 2 * RM - gap * 11) / 12, best = months.reduce((m, x) => (x.m > m.m ? x : m)), start = at();
+        months.forEach((x, i) => { const p = prog(start + i * 70, 700), bh = Math.max(8, (x.m / top) * h) * p, bx = RM + i * (bw + gap);
+          if (p <= 0) return;
+          ctx.fillStyle = x === best ? "#fff" : "rgba(255,255,255,.45)"; round(bx, y + h - bh, bw, bh, Math.min(14, bh / 2)); ctx.fill();
+          ctx.globalAlpha = p; set(32, 700, 0.85); ctx.textAlign = "center"; ctx.fillText(dfmt(x.a, { month: "narrow" }), bx + bw / 2, y + h + 56); ctx.textAlign = "left"; ctx.globalAlpha = 1; });
+        slot += 5; },
+      // the route drawing itself from start to finish, then the finish dot
+      route: (pts, x, y, w, h) => { if (!pts || pts.length < 2 || h < 200) return;
+        const start = at(), box = prog(start), p = t === Infinity ? 1 : Math.min(1, Math.max(0, (t - start - 200) / ROUTE_LEN));
+        const k = Math.cos((pts[0][0] * Math.PI) / 180), xs = pts.map((q) => q[1] * k), ys = pts.map((q) => -q[0]);
+        const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], pad = 40;
+        const s = Math.min((w - 2 * pad) / Math.max(1e-9, x1 - x0), (h - 2 * pad) / Math.max(1e-9, y1 - y0));
+        const ox = x + (w - (x1 - x0) * s) / 2, oy = y + (h - (y1 - y0) * s) / 2, X = (i) => ox + (xs[i] - x0) * s, Y = (i) => oy + (ys[i] - y0) * s;
+        enter(box, () => { ctx.fillStyle = "rgba(0,0,0,.16)"; round(x, y, w, h, 40); ctx.fill(); }, 0, 0);
+        const upto = Math.max(1, Math.round(easeInOut(p) * (xs.length - 1)));
+        if (p > 0) { ctx.beginPath(); for (let i = 0; i <= upto; i++) i ? ctx.lineTo(X(i), Y(i)) : ctx.moveTo(X(i), Y(i));
+          ctx.lineWidth = 12; ctx.lineJoin = ctx.lineCap = "round"; ctx.strokeStyle = "#fff"; ctx.stroke(); }
+        const dot = (i, f, r) => { ctx.beginPath(); ctx.arc(X(i), Y(i), r, 0, 7); ctx.fillStyle = f; ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = "#fff"; ctx.stroke(); };
+        if (box > 0) dot(0, "#1fa45a", 18 * box);
+        const end = t === Infinity ? 1 : easeOut(Math.min(1, Math.max(0, (t - start - 200 - ROUTE_LEN) / 300)));
+        if (end > 0) dot(xs.length - 1, "#e5384f", 18 * end); },
+      // the photos, one after another, growing a little as they come in
+      grid: (imgs, y) => { const gap = 16, w = (RW - 2 * RM - gap) / 2, h = (RH - y - 220 - 2 * gap) / 3;
+        imgs.slice(0, 6).forEach((img, i) => { const x = RM + (i % 2) * (w + gap), yy = y + Math.floor(i / 2) * (h + gap), p = prog(at(), 700);
+          if (p <= 0) return;
+          ctx.save(); ctx.globalAlpha = p; const z = 0.9 + 0.1 * p; ctx.translate(x + w / 2, yy + h / 2); ctx.scale(z, z); ctx.translate(-(x + w / 2), -(yy + h / 2));
+          round(x, yy, w, h, 24); ctx.clip();
+          if (img?.naturalWidth) { const sc = Math.max(w / img.naturalWidth, h / img.naturalHeight), iw = img.naturalWidth * sc, ih = img.naturalHeight * sc;
+            ctx.drawImage(img, x + (w - iw) / 2, yy + (h - ih) / 2, iw, ih); } else { ctx.fillStyle = "rgba(255,255,255,.15)"; ctx.fillRect(x, yy, w, h); }
+          ctx.restore(); }); },
+    };
+    c.done = () => ANIM_START + slot * ANIM_STEP + ANIM_LEN + 1100;   // roughly when everything's in (routes add their own time)
+    return c;
+  }
+  const easeInOut = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // a page, `t` ms into its animation (Infinity: finished). Returns whether it's still moving.
+  function paintPage(canvas, page, D, i, total, t = Infinity) {
+    const ctx = canvas.getContext("2d"), s = canvas.width / RW;
+    ctx.setTransform(s, 0, 0, s, 0, 0);
+    const g = ctx.createLinearGradient(0, 0, RW, RH); g.addColorStop(0, page.pal[0]); g.addColorStop(1, page.pal[1]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, RW, RH);
+    // big soft shapes, a different arrangement on each page, drifting a little as it opens
+    const r = (k) => ((Math.sin((i + 1) * 9301 + k * 49297) + 1) / 2), drift = t === Infinity ? 0 : (1 - easeOut(Math.min(1, t / 1800))) * 120;
+    for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(r(k) * RW + (k % 2 ? drift : -drift), r(k + 7) * RH + drift, 260 + r(k + 3) * 420, 0, 7); ctx.fillStyle = `rgba(255,255,255,${0.05 + r(k + 5) * 0.06})`; ctx.fill(); }
+    const c = painter(ctx, page.pal, t);
+    page.draw(c, page);
+    ctx.font = `800 32px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.textAlign = "left"; ctx.letterSpacing = "3px";
+    ctx.fillText("RUN LOG", RM, RH - 110); ctx.letterSpacing = "0px";
+    ctx.font = `600 32px ${FONT}`; ctx.fillStyle = "rgba(255,255,255,.75)"; ctx.textAlign = "right";
+    ctx.fillText(`${D.y.name} · ${i + 1}/${total}`, RW - RM, RH - 110); ctx.textAlign = "left";
+    return t < c.done() + (page.track ? ROUTE_LEN + 500 : 0);
+  }
+  // a page's pictures and route, loaded before it's drawn
+  async function preparePage(page) {
+    if (page.ready) return page;
+    if (page.track && !page.trackPts) try { const res = await fetch(`/api/tracks/${encodeURIComponent(page.track)}`); if (res.ok) page.trackPts = await res.json(); } catch {}
+    page.track = page.trackPts || null;
+    if (page.photos && !page.loaded) page.loaded = page.photos = await Promise.all(page.photos.map((m) => new Promise((ok) => {
+      const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = mediaSrc(m, true); })));
+    page.ready = true; return page;
+  }
+
+  // ----- the Year in review page: your years, and each one's pages to open full screen -----
+  function renderReview() {
+    const host = $("#review"), R = state.review;
+    if (!R) { host.innerHTML = `<p class="hint">Loading your years of running…</p>`; return; }
+    if (!R.years.length) { host.innerHTML = `<p class="empty">Your year in review starts with your first run.</p>`; return; }
+    const want = +location.hash.split("/")[2], ys = R.years;
+    const y = ys.find((x) => x.n === want) || ys.filter((x) => x.ready).at(-1) || ys.at(-1);
+    const key = `${y.n}|${state.unit}|${allRuns().length}|${(state.goals || []).length}|${Object.keys(state.media?.items || {}).length}`;
+    if (host._key === key) return;
+    host._key = key;
+    const D = reviewData(y), pages = reviewPages(D);
+    host._open = (i) => openStory(D, pages, i);
+    const tabs = ys.length > 1 ? `<div class="chips rv-years">${ys.map((x) => `<a class="${x.n === y.n ? "on" : ""}" href="#/review/${x.n}">${x.name}${x.ready ? "" : " <span>so far</span>"}</a>`).join("")}</div>` : "";
+    host.innerHTML = `${tabs}<button type="button" class="rv-play" data-i="0" style="background:linear-gradient(150deg,${pages[0].pal[0]},${pages[0].pal[1]})">
+        <span class="rv-kicker">${y.name} · ${dfmt(D.start, { day: "numeric", month: "short", year: "numeric" })} – ${dfmt(D.last, { day: "numeric", month: "short", year: "numeric" })}</span>
+        <span class="rv-big">${(+dist(D.dist, 0)).toLocaleString()} <small>${state.unit}</small></span>
+        <span class="rv-sub">in ${plural(D.runs.length, "run")}${y.ready ? "" : " so far"}</span>
+        <span class="rv-go">▶ Watch your ${y.name.toLowerCase()}</span></button>
+      ${y.ready ? "" : `<p class="hint rv-soon">This is the year so far. The full review is ready on ${dfmt(new Date(y.ready_on + "T00:00"), { weekday: "long", day: "numeric", month: "long" })}${pushOnNote()}.</p>`}
+      <div class="rv-thumbs">${pages.map((p, i) => `<button type="button" data-i="${i}" aria-label="${escapeHtml(p.alt)}"><canvas width="270" height="480"></canvas></button>`).join("")}</div>
+      <p class="hint">Tap a page to open it full screen, and share it from there: to Instagram Stories, WhatsApp or anywhere your phone shares pictures.</p>`;
+    host.querySelectorAll(".rv-thumbs canvas").forEach((cv, i) => preparePage(pages[i]).then((p) => cv.isConnected && paintPage(cv, p, D, i, pages.length)));
+    // opened from the notification or Plan's chip (#/review/1): straight into the pages
+    if (want && y.ready && state.reviewAutoplay !== location.hash) { state.reviewAutoplay = location.hash; openStory(D, pages, 0); }
+  }
+  $("#review").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) $("#review")._open?.(+b.dataset.i); });
+
+  // ----- full screen, like Instagram stories: tap the right to go on, the left to go back, hold to pause -----
+  const STORY_MS = 7000;
+  function openStory(D, pages, at = 0) {
+    const el = document.createElement("div");
+    el.className = "story"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", `${D.y.name} in review`);
+    el.innerHTML = `<div class="st-frame"><canvas width="${RW}" height="${RH}" role="img"></canvas>
+        <div class="st-bars">${pages.map(() => "<i><b></b></i>").join("")}</div>
+        <button type="button" class="st-close" aria-label="Close">✕</button>
+        <button type="button" class="st-zone prev" aria-label="Previous page"></button><button type="button" class="st-zone next" aria-label="Next page"></button></div>
+      <div class="st-foot"><button type="button" class="st-share">Share</button><span class="st-msg" aria-live="polite"></span></div>`;
+    document.body.append(el); document.body.classList.add("gym-open");
+    const cv = el.querySelector("canvas"), bars = [...el.querySelectorAll(".st-bars b")], msg = el.querySelector(".st-msg");
+    let i = at, t0 = performance.now(), paused = false, held = 0, raf = 0, anim = 0;   // anim: when this page's animation started
+    const show = async (k) => {
+      i = Math.max(0, Math.min(pages.length - 1, k)); msg.textContent = "";
+      bars.forEach((b, j) => (b.style.width = j < i ? "100%" : "0%"));
+      const want = i, p = await preparePage(pages[i]);
+      if (want !== i || !el.isConnected) return;                   // tapped on while its photos loaded
+      t0 = performance.now(); held = 0; anim = calm() ? 0 : t0;
+      paintPage(cv, p, D, i, pages.length, anim ? 0 : Infinity); cv.setAttribute("aria-label", p.alt);
+    };
+    const tick = (now) => {
+      if (!el.isConnected) return;
+      if (anim && !paintPage(cv, pages[i], D, i, pages.length, now - anim)) { anim = 0; paintPage(cv, pages[i], D, i, pages.length); }
+      if (paused) t0 = now - held; else held = now - t0;
+      const f = Math.min(1, held / STORY_MS); bars[i].style.width = `${(f * 100).toFixed(1)}%`;
+      if (f >= 1 && !paused) { if (i < pages.length - 1) show(i + 1); else paused = true; }
+      raf = requestAnimationFrame(tick);
+    };
+    const close = () => { cancelAnimationFrame(raf); el.remove(); if (!document.querySelector(".gpanel, .story")) document.body.classList.remove("gym-open"); removeEventListener("keydown", key); };
+    const key = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") show(i + 1); else if (e.key === "ArrowLeft") show(i - 1); };
+    addEventListener("keydown", key);
+    let down = 0;
+    el.addEventListener("pointerdown", (e) => { if (e.target.closest(".st-zone")) { down = Date.now(); paused = true; } });
+    el.addEventListener("pointerup", () => { if (down) paused = false; });
+    el.addEventListener("click", async (e) => {
+      if (e.target.closest(".st-close")) return close();
+      const z = e.target.closest(".st-zone");
+      if (z) { const long = Date.now() - down > 350; down = 0; paused = false; if (!long) show(z.classList.contains("next") ? (i === pages.length - 1 ? (close(), i) : i + 1) : i - 1); return; }
+      if (e.target.closest(".st-share")) {
+        paused = true; anim = 0; paintPage(cv, pages[i], D, i, pages.length);   // the finished page, even mid-animation
+        try { await sharePage(cv, D, i); msg.textContent = ""; } catch (err) { if (err?.name !== "AbortError") msg.textContent = err.message || "Couldn't share it"; }
+        paused = false;
+      }
+    });
+    show(at); raf = requestAnimationFrame(tick);
+  }
+  // as a picture, through the phone's share sheet (Instagram Stories, WhatsApp, Messages…), or saved where it can't
+  async function sharePage(cv, D, i) {
+    const blob = await new Promise((ok) => cv.toBlob(ok, "image/png"));
+    const name = `run-log-${D.y.name.toLowerCase().replace(/\s+/g, "-")}-${i + 1}.png`, file = new File([blob], name, { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  const pushOnNote = () => (state.push?.on ? ", and you'll get a notification" : ". Turn on notifications in More to hear when it is");
+
+  // ---------- notifications (push.py): the Run Log app on your Home Screen hears when a review is ready ----------
+  const b64bytes = (s) => { const b = atob((s + "===".slice((s.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+  const pushPost = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+    .then(async (r) => { const out = await r.json().catch(() => ({})); if (!r.ok) throw new Error(out.error || r.statusText); return out; });
+  async function pushView(msg) {
+    const note = $("#push-note"), btn = $("#push-btn"), test = $("#push-test");
+    const say = (t, b, on) => { note.textContent = t; btn.hidden = !b; btn.textContent = b || ""; test.hidden = !on; };
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent), standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !isSecureContext)
+      return say(ios && !standalone ? "Add Run Log to your Home Screen (Share → Add to Home Screen), open it from there and turn them on" : "This browser can't show notifications");
+    if (isOff()) return say("Can be changed when you're back online");
+    try {
+      const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+      const st = await pushPost("/api/push", { endpoint: sub?.endpoint });
+      if (!st.available) return say("Not set up on the server yet");
+      state.push = { on: !!(sub && st.subscribed), key: st.key, reg, sub };
+      if (Notification.permission === "denied") return say("Blocked for Run Log: allow its notifications in Settings");
+      say(msg || (state.push.on ? "On: you'll hear when your year in review is ready" : "Hear when your year in review is ready"), state.push.on ? "Turn off" : "Turn on", state.push.on);
+    } catch (err) { say(`Couldn't check: ${err.message}`); }
+  }
+  $("#push-btn").addEventListener("click", async () => {
+    const P = state.push; if (!P) return;
+    try {
+      if (P.on) {
+        await pushPost("/api/push/unsubscribe", { endpoint: P.sub?.endpoint }); await P.sub?.unsubscribe();
+        return pushView();
+      }
+      if ((await Notification.requestPermission()) !== "granted") return pushView("Not allowed: you can change this in your phone's settings");
+      const sub = await P.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64bytes(P.key) });
+      const ua = navigator.userAgent, device = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : "Computer";
+      await pushPost("/api/push/subscribe", { sub: sub.toJSON(), device });
+      pushView();
+    } catch (err) { pushView(`Couldn't change it: ${err.message}`); }
+  });
+  $("#push-test").addEventListener("click", async () => {
+    try { await pushPost("/api/push/test", { endpoint: state.push?.sub?.endpoint }); pushView("Sent: it should show in a moment"); }
+    catch { pushView("Couldn't send it: try turning notifications off and on again"); }
+  });
+
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page === "shoes" ? "runs" : page);
   // on a phone the schedule is home, and the pages other than Plan, Runs, Workout and Strength sit behind More
-  const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
+  const currentPage = () => { const p = location.hash.replace(/^#\/?/, "").split("/")[0]; return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
   const tabOf = (page) => page === "schedule" ? "plan" : page === "shoes" ? "runs" : ["runs", "walks", "strength", "workout"].includes(page) ? page : "more";
   function showPage() {
     const page = currentPage();
@@ -3987,6 +4602,8 @@
     document.title = `${PAGES[page]} · Run Log`;
     hideTip();
     render();   // charts measure their width, so draw them once their page is visible
+    if (page === "more") pushView();
+    if (page === "review") loadReview();
   }
   addEventListener("hashchange", () => { showPage(); scrollTo(0, 0); });
 
@@ -4010,6 +4627,7 @@
     if (currentPage() === "walks") renderWalks();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
+    if (currentPage() === "review") renderReview();
   }
 
   // Opening the app: draw the copy of the data saved on this device straight away, then the fresh one when it
@@ -4073,7 +4691,7 @@
   seg("#vo2sex", "s", (v) => localStorage.setItem("vo2sex", v));
   $("#vo2sex").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.s === localStorage.getItem("vo2sex")));
   setUnit(state.unit);
-  $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); loadPathsAgain(); }));
+  $("#sync").addEventListener("click", () => load("/api/sync", { method: "POST" }).then(() => { loadPlan(); loadPred(); loadGoals(); loadPathsAgain(); }));
   addEventListener("scroll", hideTip, { passive: true });
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(showPage, 120); });   // phone <-> wide can change the home page
 
@@ -4098,12 +4716,14 @@
       .catch((e) => { fresh = true; state.pred = { error: `Couldn't work out predictions: ${e.message}` }; render(); });
   };
   loadPred();
+  loadReview();
+  loadGoals();
 
   // Back to the app after a while (e.g. reopening it from the home screen after a run): pick up anything the
   // background sync has fetched since, which also brings up "How did it go?" for new runs. Not while a pop-up is open.
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); }
+    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadReview(); loadGoals(); loadPathsAgain(); }
   });
 })();
