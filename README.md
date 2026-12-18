@@ -311,6 +311,24 @@ follows the trend for at most 12 weeks and then holds level. A run counts as eas
 Long run (and not if it's tagged Workout or Race); otherwise if its title says easy, base, recovery, long run or jog; otherwise
 if its average heart rate is at or below your zone 4 floor from Garmin.
 
+## Photos and videos
+
+Runs and gym sessions can have photos and videos, as on Strava. On a phone, a run's card shows its route with the
+first photo beside it (a session's card shows its photos); tap a photo to see them all full screen and swipe between
+them. A run or session's own page lists every photo, with **Add** to upload more from your phone (photos or videos,
+several at once). In the full-screen view, ⋯ can make a photo the one shown on the card, or delete it from Run Log.
+
+**Photos from Strava** (in **More**) takes the `export_….zip` Strava emails you (see "Option A" above for how to ask
+for it) and puts every photo and video in it onto the run or gym session it belongs to: runs by their Strava ID,
+gym sessions by start time (within the hour). Walks and anything else Run Log doesn't track are left out. Upload a
+newer export any time: photos already there aren't added twice. On a computer the page is at `/#/photos`.
+
+Photos are kept on the server in `data/media/`, as a phone-sized copy (1600 px) and a thumbnail, turned the way
+the camera was held; the full-size original isn't kept. Videos are kept as they are. Thumbnails stay on your phone
+for offline use. Adding or deleting photos needs a connection.
+
+If uploads fail with "too big" behind a reverse proxy, raise its upload limit (in nginx, `client_max_body_size`).
+
 ## Files
 
 - `login.py`: one-time interactive sign-in that saves tokens
@@ -334,6 +352,7 @@ if its average heart rate is at or below your zone 4 floor from Garmin.
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
 - `data/home_routes.json` (created by the app, not committed): route ideas saved ahead from your usual start
+- `data/media/` and `data/media.json` (created by the app, not committed): photos and videos on runs and gym sessions
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run

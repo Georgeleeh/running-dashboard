@@ -1232,6 +1232,7 @@
         ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
       </div>
       ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
+      ${mediaSection(`run:${r.id}`)}
       ${runEditForm(r)}
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
       <div class="allout">
@@ -1597,6 +1598,135 @@
     host.scrollLeft = host.scrollWidth;
   }
 
+  // ---------- photos and videos on runs and gym sessions, like Strava's (media.py) ----------
+  const mediaOf = (key) => state.media?.items?.[key] || [];
+  const mediaSrc = (m, big) => `/media/${big || m.kind === "video" ? m.file : m.thumb || m.file}`;
+  function loadMedia() {
+    return fetch("/api/media").then((r) => (r.ok ? r.json() : null)).then((b) => {
+      if (!b) return;
+      state.media = b; render(); mediaImportView();
+      if (b.importing?.state === "running") setTimeout(loadMedia, 2000);
+    }).catch(() => {});
+  }
+  const mediaTile = (key, m, i, more) => `<button type="button" class="m-tile" data-media="${escapeHtml(key)}" data-mi="${i}" aria-label="${m.kind === "video" ? "Video" : "Photo"} ${i + 1}">${
+    m.kind === "video" ? `<video src="${mediaSrc(m)}#t=0.1" muted playsinline preload="metadata"></video><i class="m-play" aria-hidden="true">▶</i>`
+      : `<img src="${mediaSrc(m)}" alt="" loading="lazy">`}${more ? `<span class="m-more">+${more}</span>` : ""}</button>`;
+  // on a feed card: the route map and the first photo side by side, as Strava does, or the photos alone
+  function feedMedia(key, map) {
+    const ms = mediaOf(key);
+    if (!ms.length) return map;
+    const show = map ? 1 : Math.min(ms.length, 2), extra = ms.length - show;
+    return `<div class="fc-media${map ? " with-map" : ""} n${show}">${map}${ms.slice(0, show).map((m, i) => mediaTile(key, m, i, i === show - 1 && extra)).join("")}</div>`;
+  }
+  // in a run or session's pop-up: every photo, and adding more
+  function mediaSection(key) {
+    const ms = mediaOf(key);
+    return `<section class="m-sec" data-key="${escapeHtml(key)}">
+      <div class="m-h"><h4 class="r-h4">Photos</h4>${ms.length ? `<label class="linkish online-only m-add">Add<input type="file" class="vh" multiple accept="image/*,video/*"></label>` : ""}</div>
+      ${ms.length ? `<div class="m-grid">${ms.map((m, i) => mediaTile(key, m, i)).join("")}</div>`
+        : `<label class="m-empty online-only"><input type="file" class="vh" multiple accept="image/*,video/*"><span aria-hidden="true">+</span> Add photos or videos</label>`}
+      <p class="hint m-msg" hidden></p></section>`;
+  }
+  function refreshMedia(key) {
+    document.querySelectorAll(".m-sec").forEach((s) => { if (s.dataset.key === key) s.outerHTML = mediaSection(key); });
+    render();
+  }
+  function uploadMedia(key, files, sec) {
+    const msg = sec.querySelector(".m-msg"), say = (t) => { msg.hidden = !t; msg.textContent = t || ""; };
+    const fd = new FormData(); for (const f of files) fd.append("files", f, f.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/media/${encodeURIComponent(key)}`);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) say(`Uploading ${plural(files.length, "file")}… ${Math.round((e.loaded / e.total) * 100)}%`); };
+    xhr.upload.onload = () => say("Making small copies…");
+    xhr.onload = () => {
+      let b = {}; try { b = JSON.parse(xhr.responseText); } catch { /* not JSON: a proxy's error page */ }
+      if (xhr.status !== 200) { say(b.error || (xhr.status === 413 ? "Too big to upload in one go: try fewer at a time." : `Couldn't upload (${xhr.status}).`)); return; }
+      state.media = b; refreshMedia(key);
+      if (b.errors?.length) { const s = document.querySelector(`.m-sec[data-key="${CSS.escape(key)}"] .m-msg`); if (s) { s.hidden = false; s.textContent = `Skipped: ${b.errors.join("; ")}`; } }
+    };
+    xhr.onerror = () => say("Couldn't reach the server: check your connection and try again.");
+    say(`Uploading ${plural(files.length, "file")}…`);
+    xhr.send(fd);
+  }
+  $("#wkt-body").addEventListener("change", (e) => {
+    const inp = e.target.closest(".m-sec input[type=file]"); if (!inp?.files?.length) return;
+    const sec = inp.closest(".m-sec"); uploadMedia(sec.dataset.key, [...inp.files], sec); inp.value = "";
+  });
+  // a photo tapped anywhere (feed card or pop-up) opens it full screen, not the card
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-media]"); if (!t) return;
+    e.preventDefault(); e.stopPropagation(); openViewer(t.dataset.media, +t.dataset.mi);
+  }, true);
+  function openViewer(key, at = 0) {
+    const p = openPanel("gview");
+    const draw = (i) => {
+      const ms = mediaOf(key); if (!ms.length) { closePanel(p); return; }
+      p.firstElementChild.innerHTML = `<header class="gv-top"><button type="button" data-a="close" aria-label="Close">✕</button>
+          <span class="gv-n"></span><button type="button" data-a="more" class="online-only" aria-label="Options">⋯</button></header>
+        <div class="gv-strip">${ms.map((m) => `<figure>${m.kind === "video" ? `<video src="${mediaSrc(m, true)}" controls playsinline preload="metadata"></video>`
+          : `<img src="${mediaSrc(m, true)}" alt="">`}</figure>`).join("")}</div>`;
+      const strip = p.querySelector(".gv-strip"), n = p.querySelector(".gv-n");
+      const cur = () => Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
+      const show = () => { n.textContent = ms.length > 1 ? `${cur() + 1} of ${ms.length}` : "";
+        strip.querySelectorAll("video").forEach((v, k) => { if (k !== cur()) v.pause(); }); };
+      requestAnimationFrame(() => { strip.scrollLeft = Math.min(i, ms.length - 1) * strip.clientWidth; show(); });
+      strip.addEventListener("scroll", show, { passive: true });
+      p._cur = cur; p._strip = strip;
+    };
+    draw(at);
+    const close = () => { removeEventListener("keydown", keys); closePanel(p); };
+    const keys = (e) => {
+      if (e.key === "Escape") close();
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") p._strip.scrollBy({ left: (e.key === "ArrowRight" ? 1 : -1) * p._strip.clientWidth, behavior: "smooth" });
+    };
+    addEventListener("keydown", keys);
+    p.addEventListener("click", async (e) => {
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "close" || e.target === p) return close();
+      if (a !== "more") return;
+      const i = p._cur(), m = mediaOf(key)[i], what = m.kind === "video" ? "video" : "photo";
+      const v = await choose(`This ${what}`, null, [i > 0 && { label: "Show it first on the card", value: "first" },
+        { label: `Delete ${what}`, value: "del", danger: true }].filter(Boolean));
+      if (v === "del" && !await choose(`Delete this ${what}?`, "It's removed from Run Log. Any copy in Strava or on your phone stays.", [{ label: `Delete ${what}`, value: true, danger: true }])) return;
+      if (!v) return;
+      try {
+        const res = await fetch(`/api/media/${encodeURIComponent(key)}/${m.id}${v === "first" ? "/first" : ""}`, { method: v === "first" ? "POST" : "DELETE" });
+        const b = await res.json(); if (!res.ok) throw new Error(b.error || res.statusText);
+        state.media = b; refreshMedia(key);
+        draw(v === "first" ? 0 : Math.min(i, mediaOf(key).length - 1));
+      } catch (err) { alert(`Couldn't change it: ${err.message}`); }
+    });
+  }
+  // ----- More → Photos from Strava: upload the export zip; its photos go onto your runs and sessions -----
+  function mediaImportView() {
+    const host = $("#media-import"); if (!host) return;
+    const m = state.media || {}, run = m.importing, last = m.strava_import;
+    const count = Object.values(m.items || {}).reduce((t, xs) => t + xs.length, 0);
+    const busy = run?.state === "running";
+    const un = last && Object.entries(last.unmatched || {}).map(([k, v]) => `${v} from ${k === "Unreadable" ? "files it couldn't read" : `${k.toLowerCase()}s`}`).join(", ");
+    $("#media-import-hint").textContent = `${count} ${count === 1 ? "photo or video" : "photos and videos"} in Run Log`;
+    host.innerHTML = `${busy ? `<p class="m-prog">Importing… ${run.done || 0} of ${run.total || "?"}<span><i style="width:${run.total ? (run.done / run.total) * 100 : 3}%"></i></span></p>` : ""}
+      ${run?.state === "error" ? `<p class="m-prog down">${escapeHtml(run.error)}</p>` : ""}
+      ${last && !busy ? `<p class="hint">Last import: ${escapeHtml(last.file)}, ${dfmt(new Date(last.at), { day: "numeric", month: "short", year: "numeric" })}. ${plural(last.added, "new file")} onto ${last.activities} ${last.activities === 1 ? "run or session" : "runs and sessions"}${un ? `; left out ${un} (not in Run Log)` : ""}.</p>` : ""}
+      <label class="sync online-only${busy ? " busy" : ""}" id="media-zip-l"><input type="file" class="vh" accept=".zip,application/zip" id="media-zip">Upload Strava export</label>
+      <p class="hint" id="media-zip-msg" hidden></p>`;
+  }
+  $("#media-import")?.addEventListener("change", (e) => {
+    const f = e.target.closest("#media-zip")?.files?.[0]; if (!f) return;
+    const say = (t) => { const s = $("#media-zip-msg"); s.hidden = !t; s.textContent = t; };
+    const fd = new FormData(); fd.append("file", f, f.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/media-import/strava");
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) say(`Uploading ${f.name}… ${Math.round((ev.loaded / ev.total) * 100)}%`); };
+    xhr.onload = () => {
+      let b = {}; try { b = JSON.parse(xhr.responseText); } catch { /* proxy error page */ }
+      if (xhr.status !== 200) { say(b.error || (xhr.status === 413 ? "That zip is too big for the server to take in one go." : `Couldn't upload (${xhr.status}).`)); return; }
+      state.media = b; mediaImportView(); setTimeout(loadMedia, 1500);
+    };
+    xhr.onerror = () => say("Couldn't reach the server: check your connection and try again.");
+    say(`Uploading ${f.name}…`); xhr.send(fd);
+  });
+
   // ---------- table ----------
   const TAG_FILTERS = [["all", "All", () => true], ["race", "Race", (r) => r.tags?.includes("race")],
     ["long_run", "Long run", (r) => r.tags?.includes("long_run")], ["workout", "Workout", (r) => r.tags?.includes("workout")],
@@ -1618,7 +1748,7 @@
         <div><span>Pace</span><b>${noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`}</b></div>
         <div><span>Time</span><b>${stravaTime(r.duration_s)}</b></div></div>
       ${tagPills(r) || r.shoe || r.pending ? `<div class="fc-foot">${tagPills(r)}${r.shoe ? `<span class="fc-shoe">${escapeHtml(shoeName(r.shoe))}</span>` : ""}${r.pending ? `<span class="pend">${r.pending === "conflict" ? "sync conflict" : "waiting to sync"}</span>` : ""}</div>` : ""}
-      ${r.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(r.track)}"${snaps.get(r.track) ? ` src="${snaps.get(r.track)}" class="in"` : ""}></div>` : ""}
+      ${feedMedia(`run:${r.id}`, r.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(r.track)}"${snaps.get(r.track) ? ` src="${snaps.get(r.track)}" class="in"` : ""}></div>` : "")}
     </article>`).join("") || `<p class="empty">No ${f[0] === "all" ? "" : f[1].toLowerCase() + " "}runs ${q ? "match that" : "in this range"}.</p>`;
     host.querySelectorAll(".fc-map img:not([src])").forEach((img) => snapSeen.observe(img));
   }
@@ -2342,6 +2472,7 @@
       ${groups.length ? `<div class="fc-foot">${groups.map((g) => `<span class="pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
       ${shown.length ? `<ul class="fc-ex">${shown.map((e) => `<li><b>${isCardio(e) ? mins(e.sets.reduce((t, x) => t + (x.s || 0), 0)) || "–" : `${e.sets.filter(working).length || e.sets.length} sets`}</b>${escapeHtml(e.name)}</li>`).join("")}
         ${ex.length > shown.length ? `<li class="more">+${plural(ex.length - shown.length, "more exercise")}</li>` : ""}</ul>` : ""}
+      ${feedMedia(`gym:${s.id}`, "")}
     </article>`;
     }).join("") || `<p class="empty">No strength sessions in this range.</p>`;
   }
@@ -2495,6 +2626,7 @@
         ${stat("Calories", s.calories && Math.round(s.calories))}${stat("Training effect", te)}
       </div>
       ${prompts.map((p) => `<div class="allout s-prompt">${p}</div>`).join("")}
+      ${mediaSection(`gym:${s.id}`)}
       ${muscleMap([s])}
       ${zones}
       ${exHtml ? `<h4 class="r-h4">Exercises</h4><ol class="exs">${exHtml}</ol>` : ""}
@@ -3555,10 +3687,11 @@
       gymSave("delete-workout", { id: s.id });
   });
   loadGym();
+  loadMedia();
 
   // ---------- orchestration ----------
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", workout: "Workout", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", photos: "Photos from Strava", workout: "Workout", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page);

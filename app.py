@@ -20,7 +20,7 @@ import hmac
 import threading
 import time
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -38,6 +38,7 @@ import planner
 import predictions
 import run_notes
 import gym
+import media
 import strength
 import strava_sync
 
@@ -574,6 +575,61 @@ def hevy_import():
     try:
         return jsonify(strength.import_text(raw.decode("utf-8-sig"), f.filename or "upload"))
     except (ValueError, UnicodeDecodeError) as e:
+        return jsonify({"error": str(e)}), 400
+
+
+# ---------- photos and videos on runs and gym sessions (media.py) ----------
+@app.get("/api/media")
+def media_data():
+    return jsonify(media.payload())
+
+
+@app.get("/media/<name>")
+def media_file(name: str):
+    """A photo, its thumbnail or a video. Names come from their contents, so a file never changes: cache it for good."""
+    if not re.fullmatch(r"[0-9a-f]{16}(-t)?\.(jpg|mp4|mov|m4v)", name):
+        abort(404)
+    resp = send_from_directory(media.MEDIA_DIR, name, max_age=365 * 86400, conditional=True)
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
+
+@app.post("/api/media/<key>")
+def media_add(key: str):
+    files = [(f.filename or "upload", f.read()) for f in request.files.getlist("files")]
+    try:
+        return jsonify(media.add(key, files))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.delete("/api/media/<key>/<mid>")
+def media_remove(key: str, mid: str):
+    try:
+        return jsonify(media.remove(key, mid))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/media/<key>/<mid>/first")
+def media_first(key: str, mid: str):
+    try:
+        return jsonify(media.move_first(key, mid))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/media-import/strava")
+def media_strava_import():
+    """Upload a Strava export zip: its photos and videos go onto the runs and gym sessions they belong to."""
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "choose your Strava export zip"}), 400
+    payload = _with_extras(garmin_sync.load_cache()) if garmin_sync.CACHE_FILE.exists() else {"runs": [], "strength": {"sessions": []}}
+    try:
+        return jsonify(media.start_strava_import(f.stream, f.filename or "export.zip", payload["runs"],
+                                                 (payload.get("strength") or {}).get("sessions") or []))
+    except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
 

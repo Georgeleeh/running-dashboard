@@ -3,3 +3,4 @@ garminconnect>=0.3.21
 fitdecode>=0.10
 requests>=2.31
 gunicorn>=22.0
+pillow>=11

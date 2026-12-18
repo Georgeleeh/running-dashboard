@@ -192,6 +192,14 @@
     <div class="gym" id="gym"></div>
   </section>
 
+  <section class="page" data-page="photos" aria-label="Photos from Strava" hidden>
+    <article class="card">
+      <div class="card-h"><h2>Photos from Strava</h2><span class="hint" id="media-import-hint"></span></div>
+      <p class="s-how">Strava's export has every photo and video you've added there. Ask for it at <b>strava.com → Settings → My Account → Download or Delete Your Account → Request Your Archive</b>; Strava emails a link to an <code>export_….zip</code>. Upload that zip here as it came: each photo goes onto its run or gym session, and uploading a newer export later only adds what's new. Add photos to any run or session from its own page too.</p>
+      <div id="media-import"></div>
+    </article>
+  </section>
+
   <section class="page" data-page="more" aria-label="More" hidden>
     <div class="you-top" id="you-top"></div>
     <nav class="you-menu" aria-label="More pages">
@@ -201,6 +209,7 @@
       <a href="#/routes"><b>Route ideas</b><span>Runs of any distance on roads you like</span></a>
       <a href="#/lifts"><b>Strength progress</b><span>Lifts over time, muscle groups and records</span></a>
       <a href="#/hevy" id="you-hevy-row"><b>Hevy import</b><span id="you-hevy">Bring your sets in from Hevy's export</span></a>
+      <a href="#/photos"><b>Photos from Strava</b><span>Bring in the photos from your Strava export</span></a>
     </nav>
     <div class="you-settings">
       <div class="you-row" id="sex-row"><span>VO₂max ratings</span><div class="seg" role="group" aria-label="VO₂max ratings for" id="vo2sex"><button data-s="MALE">Men's</button><button data-s="FEMALE">Women's</button></div></div>
