@@ -2258,7 +2258,7 @@
           <div class="seg gl-dist" role="group">${GOAL_DISTANCES.map(([d, n]) => `<button type="button" data-d="${d}" class="${d === d0 ? "on" : ""}">${n}</button>`).join("")}<button type="button" data-d="other" class="${known ? "" : "on"}">Other</button></div>
           <div class="gl-other"${known ? " hidden" : ""}><input id="gl-km" inputmode="decimal" placeholder="km" value="${known ? "" : +(d0 / 1000).toFixed(2)}"> km</div>
           <label for="gl-time">In under <small>(optional: leave empty to just finish it)</small></label>
-          <input id="gl-time" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" value="${e?.time_s ? fmtDur(e.time_s) : ""}">
+          <input id="gl-time" inputmode="numeric" autocomplete="off" placeholder="${goalTimeHint(d0)}" value="${goalTimeText(e?.time_s, d0)}">
           <label for="gl-since">Counting runs from</label>
           <div class="gl-since"><input id="gl-since" type="date" value="${e ? e.since.slice(0, 10) : dayKey(new Date())}">
             ${!e && lastHit ? `<button type="button" class="linkish" data-a="after">When I hit my last goal</button>` : ""}</div>
@@ -2276,23 +2276,28 @@
     const formValues = () => {
       const f = sheet.querySelector(".gl-form"), on = f.querySelector(".gl-dist .on").dataset.d;
       const d = on === "other" ? parseFloat($("#gl-km").value) * 1000 : +on;
-      const tv = $("#gl-time").value.trim(), t = tv ? parseGoal(tv) : null;
       if (!d || !(d >= 400)) throw new Error("Choose a distance");
-      if (tv && !t) throw new Error("Type a time like 4:29:59 or 55:00");
+      const tv = $("#gl-time").value.trim(), t = tv ? parseGoal(tv, d) : null;
+      if (tv && !t) throw new Error(d >= LONG_GOAL ? "Type a time like 4:30 (hours and minutes)" : "Type a time like 25:00 (minutes and seconds)");
       const since = f.dataset.since || $("#gl-since").value;
       return { distance_m: d, time_s: t, since };
     };
     p.addEventListener("click", async (ev) => {
       const a = ev.target.closest("[data-a]")?.dataset.a, dd = ev.target.closest("[data-d]"), ed = ev.target.closest("[data-edit]");
       if (a === "close" || ev.target === p) return closePanel(p);
-      if (dd) { sheet.querySelectorAll(".gl-dist button").forEach((b) => b.classList.toggle("on", b === dd)); sheet.querySelector(".gl-other").hidden = dd.dataset.d !== "other"; return; }
+      if (dd) { sheet.querySelectorAll(".gl-dist button").forEach((b) => b.classList.toggle("on", b === dd)); sheet.querySelector(".gl-other").hidden = dd.dataset.d !== "other";
+        $("#gl-time").placeholder = goalTimeHint(dd.dataset.d === "other" ? parseFloat($("#gl-km").value) * 1000 || 0 : +dd.dataset.d); return; }
       if (a === "new") { editing = "new"; msg = ""; return draw(); }
       if (a === "cancel") { editing = null; return draw(); }
       if (a === "after") { const f = sheet.querySelector(".gl-form"); f.dataset.since = sheet._after; $("#gl-since").value = sheet._after.slice(0, 10); return; }
       if (a === "remove") { try { await goalPost("remove", { id: editing }); editing = null; msg = ""; } catch (err) { msg = err.message; } return draw(); }
       if (ed) { editing = editing === ed.dataset.edit ? null : ed.dataset.edit; msg = ""; draw(); }
     });
-    p.addEventListener("input", (ev) => { if (ev.target.id === "gl-since") delete sheet.querySelector(".gl-form").dataset.since; });
+    p.addEventListener("input", (ev) => {
+      if (ev.target.id === "gl-since") delete sheet.querySelector(".gl-form").dataset.since;
+      if (ev.target.id === "gl-time") ev.target.value = timeDigits(ev.target.value);
+      if (ev.target.id === "gl-km") $("#gl-time").placeholder = goalTimeHint(parseFloat(ev.target.value) * 1000 || 0);
+    });
     p.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       try {
@@ -2345,9 +2350,21 @@
   const paceOf = (mps) => perUnit() / mps;                         // m/s to seconds a km (or mile)
   const vsGoal = (pace, gp) => { const d = Math.round(pace - gp);
     return Math.abs(d) < 3 ? "at goal pace" : `${Math.abs(d)} s/${state.unit} ${d < 0 ? "faster" : "slower"}`; };
-  const parseGoal = (v) => {                                      // 3:59:59, 3:59 or 4h05
-    const m = String(v).trim().match(/^(\d{1,2})\s*[:h.]\s*(\d{1,2})(?:\s*[:m.]\s*(\d{1,2}))?\s*s?$/i) || String(v).trim().match(/^(\d{1,2})\s*h?$/i);
-    return m ? +m[1] * 3600 + +(m[2] || 0) * 60 + +(m[3] || 0) : null;
+  // goal times are typed as digits on a phone's number pad: the colons go in as you type (430 → 4:30, 42959 → 4:29:59).
+  // Two parts are hours and minutes for a half marathon or longer (4:30), minutes and seconds for shorter (25:00).
+  const LONG_GOAL = 21000;
+  const timeDigits = (v) => { const d = String(v).replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 6);
+    return d.length <= 2 ? d : d.length <= 4 ? `${d.slice(0, -2)}:${d.slice(-2)}` : `${d.slice(0, -4)}:${d.slice(-4, -2)}:${d.slice(-2)}`; };
+  const goalTimeText = (s, d) => (!s ? "" : d >= LONG_GOAL && s % 60 === 0 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}` : fmtDur(s));
+  const goalTimeHint = (d) => (d >= LONG_GOAL ? "h:mm" : "mm:ss");
+  const parseGoal = (v, d = 42195) => {
+    const p = String(v).trim().split(":").map((x) => x.trim());
+    if (!p.every((x) => /^\d+$/.test(x)) || p.length > 3) return null;
+    const n = p.map(Number);
+    if (n.slice(1).some((x) => x >= 60)) return null;
+    const s = n.length === 3 ? n[0] * 3600 + n[1] * 60 + n[2] : n.length === 2 ? (d >= LONG_GOAL ? n[0] * 3600 + n[1] * 60 : n[0] * 60 + n[1])
+      : d >= LONG_GOAL ? n[0] * 3600 : n[0] * 60;
+    return s || null;
   };
   function openPaceCheck() {
     const p = openPanel("gpace"), sheet = p.firstElementChild;
@@ -2379,7 +2396,7 @@
       sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Marathon pace check</h3><span></span></header>
         <div class="pc-body"><form class="pc-goal">
           <label for="pc-in">Your goal time${race ? ` for ${escapeHtml(race)}` : ""}</label>
-          <div><input id="pc-in" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" value="${paceGoal() ? fmtDur(paceGoal().time_s) : ""}">
+          <div><input id="pc-in" inputmode="numeric" autocomplete="off" placeholder="h:mm" value="${paceGoal() ? goalTimeText(paceGoal().time_s, 42195) : ""}">
             <button type="submit" class="primary">Save</button>${paceGoal() ? `<button type="button" class="linkish" data-a="clear">Remove</button>` : ""}</div>
           <p class="hint pc-msg"${msg ? "" : " hidden"}>${escapeHtml(msg)}</p></form>${body}</div>`;
     };
@@ -2399,10 +2416,11 @@
       if (a === "close" || e.target === p) closePanel(p);
       else if (a === "clear") save(null);
     });
+    p.addEventListener("input", (e) => { if (e.target.id === "pc-in") e.target.value = timeDigits(e.target.value); });
     p.addEventListener("submit", (e) => {
       e.preventDefault();
-      const t = parseGoal($("#pc-in").value);
-      if (!t) draw("Type a time like 3:59:59 or 4:15.");
+      const t = parseGoal($("#pc-in").value, 42195);
+      if (!t) draw("Type a time like 4:30 (hours and minutes).");
       else save(t);
     });
     draw();
