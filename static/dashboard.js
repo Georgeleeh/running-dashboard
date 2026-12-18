@@ -1788,7 +1788,7 @@
     // drawn at the size the card shows it (and at the screen's sharpness), so roads and labels look as they do on the
     // run's own map rather than shrunk from a bigger picture
     const box = document.createElement("div"); box.className = "snap-box"; box.setAttribute("aria-hidden", "true");
-    const w = Math.round($("#feed").clientWidth || innerWidth);
+    const w = Math.round(document.querySelector(".page:not([hidden]) .fc-map")?.clientWidth || $("#feed").clientWidth || innerWidth);
     box.style.width = `${w}px`; box.style.height = `${Math.round(w / 2)}px`;
     document.body.append(box);
     const dark = darkUI();
@@ -1857,9 +1857,9 @@
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
       if (togo >= 0) chips.push(`<button type="button" class="chip-b" data-go="plan"><b>${togo}</b> days to race day</button>`);
     }
-    document.querySelectorAll(".glance:not(#s-glance)").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
+    document.querySelectorAll(".glance:not(#s-glance):not(#w-glance)").forEach((host) => { host.innerHTML = chips.join(""); host.hidden = !chips.length; });
   }
-  document.querySelectorAll(".glance:not(#s-glance)").forEach((host) => host.addEventListener("click", (e) => {
+  document.querySelectorAll(".glance:not(#s-glance):not(#w-glance)").forEach((host) => host.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]"); if (!b) return;
     if (b.dataset.go === "name") {                       // the runs waiting for a title, oldest first, in the naming pop-up
       const q = toName(); if (q.length) openNewRun(q[0].n, q.length);
@@ -1897,14 +1897,16 @@
   }
   function weekCard(host, all, o) {
     if (!host || host.offsetParent === null) return;
-    const mon = mondayOf(new Date());
-    const weeks = [...Array(12)].map((_, i) => { const s = new Date(mon); s.setDate(s.getDate() - 7 * (11 - i)); return { start: s, m: 0, s: 0, e: 0, n: 0 }; });
+    const now = new Date(), mon = mondayOf(now);      // o.months: a point a month (Walks) rather than a week
+    const weeks = [...Array(12)].map((_, i) => { const s = o.months ? new Date(now.getFullYear(), now.getMonth() - 11 + i, 1) : new Date(mon);
+      if (!o.months) s.setDate(s.getDate() - 7 * (11 - i)); return { start: s, m: 0, s: 0, e: 0, n: 0 }; });
     for (const r of all) {
-      const i = Math.round((mondayOf(r.date) - weeks[0].start) / (7 * 864e5));
+      const i = o.months ? (r.date.getFullYear() - weeks[0].start.getFullYear()) * 12 + r.date.getMonth() - weeks[0].start.getMonth()
+        : Math.round((mondayOf(r.date) - weeks[0].start) / (7 * 864e5));
       if (i >= 0 && i < 12) { o.add(weeks[i], r); weeks[i].n++; }
     }
     const sel = state[o.key] ?? 11, w = weeks[sel];
-    host.innerHTML = `<div class="w12-h"><span>${sel === 11 ? "This week" : `Week of ${dfmt(w.start)}`}</span><span class="hint">${o.avg(weeks)}</span></div>
+    host.innerHTML = `<div class="w12-h"><span>${o.months ? (sel === 11 ? "This month" : dfmt(w.start, { month: "long", year: "numeric" })) : sel === 11 ? "This week" : `Week of ${dfmt(w.start)}`}</span><span class="hint">${o.avg(weeks)}</span></div>
       <div class="w12-stats">${o.stats(w)}</div>`;
     const W = Math.max(280, host.clientWidth - 32), H = 104, P = { l: 6, r: 46, t: 10, b: 20 };   // fits a card as tall as Plan's
     const max = niceMax(Math.max(...weeks.map(o.v), 1));
@@ -1921,7 +1923,7 @@
     weeks.forEach((x, i) => {
       el("circle", { class: `w12-dot${i === sel ? " on" : ""}`, cx: pts[i][0], cy: pts[i][1], r: i === sel ? 5.5 : 3.5 }, svg);
       const newMonth = (j) => j > 0 && weeks[j].start.getMonth() !== weeks[j - 1].start.getMonth();
-      if (newMonth(i) || (i === 0 && !newMonth(1) && !newMonth(2)))   // the first week's month only if it has room
+      if (o.months ? i % 2 === 1 : newMonth(i) || (i === 0 && !newMonth(1) && !newMonth(2)))   // the first week's month only if it has room
         el("text", { x: pts[i][0], y: H - 5, "text-anchor": "middle" }, svg).textContent = dfmt(x.start, { month: "short" });
       const hit = el("rect", { class: "hit", x: pts[i][0] - (W / 24), y: 0, width: W / 12, height: H }, svg);
       const pick = () => { if (state[o.key] !== i) { state[o.key] = i; weekCard(host, all, o); } };
@@ -3700,14 +3702,119 @@
   loadMedia();
 
   // ---------- orchestration ----------
+  // ---------- Walks: walks and hikes from Garmin (and those only on Strava), like Runs ----------
+  const allWalks = () => (state.data?.walks || []).filter((w) => w.start)
+    .map((w) => ({ ...w, date: parseDate(w.start), label: escapeHtml(w.title || w.name) }));
+  const isHike = (w) => /hik/.test(w.type || "");
+  const WALK_KINDS = [["all", "All", () => true], ["walk", "Walks", (w) => !isHike(w)], ["hike", "Hikes", isHike]];
+  const daysAgo = (d) => { const n = Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(d) + "T00:00")) / 864e5);
+    return n === 0 ? "today" : n === 1 ? "yesterday" : n < 60 ? `${n} days ago` : dfmt(d, { day: "numeric", month: "short" }); };
+  function renderWalks() {
+    const all = allWalks(), now = new Date();
+    // chips: the last walk, this month and this year
+    const chips = [], last = all.at(-1);
+    if (last) chips.push(`<button type="button" class="chip-b" data-wid="${escapeHtml(last.id)}"><b>${last.label}</b> ${daysAgo(last.date)}</button>`);
+    const month = all.filter((w) => w.date >= new Date(now.getFullYear(), now.getMonth(), 1)).length;
+    chips.push(`<button type="button" class="chip-b" data-card="0"><b>${month}</b> walk${month === 1 ? "" : "s"} this month</button>`);
+    const year = all.filter((w) => w.date >= new Date(now.getFullYear(), 0, 1)), sum = (xs, k) => xs.reduce((t, w) => t + (w[k] || 0), 0);
+    chips.push(`<button type="button" class="chip-b" data-card="1"><b>${dist(sum(year, "distance_m"))} ${state.unit}</b> this year</button>`);
+    $("#w-glance").innerHTML = chips.join("");
+
+    // cards: distance a month, this year's totals, and the biggest walks
+    weekCard($("#w-m12"), all, { months: true, key: "wm12Sel", label: "Walking distance each month, last 12 months",
+      add: (w, r) => { w.m += r.distance_m || 0; w.s += r.duration_s || 0; w.e += r.elevation_m || 0; },
+      v: (w) => w.m / perUnit(), tick: (v) => `${+v.toFixed(0)} ${state.unit}`,
+      avg: (ws) => plural(ws.reduce((t, x) => t + x.n, 0), "walk") + " in 12 months",
+      stats: (w) => `<div><span>Distance</span><b>${dist(w.m)} <small>${state.unit}</small></b></div>
+        <div><span>Time</span><b>${timeStat(w.s)}</b></div>
+        <div><span>Climb</span><b>${elev(w.e).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div>` });
+    const steps = sum(year, "steps"), hikes = year.filter(isHike).length;
+    $("#w-year").innerHTML = `<div class="g-h">This year</div>
+      <div class="g-big">${dist(sum(year, "distance_m"))} <small>${state.unit}</small></div>
+      <div class="g-stats">
+        <div><span>${year.length - hikes === 1 ? "Walk" : "Walks"}</span><b>${year.length - hikes}</b></div>
+        <div><span>${hikes === 1 ? "Hike" : "Hikes"}</span><b>${hikes}</b></div>
+        <div><span>Time</span><b>${timeStat(sum(year, "duration_s"))}</b></div>
+        <div><span>Climb</span><b>${elev(sum(year, "elevation_m")).replace(/ (m|ft)$/, " <small>$1</small>")}</b></div>
+      </div>
+      ${steps ? `<div class="g-sub">${Math.round(steps).toLocaleString()} steps on the walks your watch recorded</div>` : year.length ? "" : `<div class="g-sub">No walks yet this year.</div>`}`;
+    const longest = [...all].sort((x, y) => y.distance_m - x.distance_m).slice(0, 3);
+    $("#w-best").innerHTML = `<div class="g-h">Your longest walks</div>
+      ${longest.length ? `<div class="g-best">${longest.map((w) => `<button type="button" data-wid="${escapeHtml(w.id)}">
+        <small>${w.label}</small><b>${dist(w.distance_m)} ${state.unit}</b>
+        <span>${dfmt(w.date, { day: "numeric", month: "short", year: "numeric" })} · ${isHike(w) ? "Hike" : "Walk"}${w.elevation_m >= 20 ? ` · ${elev(w.elevation_m)} climb` : ""}</span></button>`).join("")}</div>`
+        : `<div class="g-sub">Your longest walks and hikes will show here.</div>`}`;
+    glideDots($("#w-glide"), $("#w-dots"));
+
+    // filter, search and the feed
+    const kind = WALK_KINDS.find(([k]) => k === state.walkKind) || WALK_KINDS[0];
+    $("#walk-kind").innerHTML = WALK_KINDS.map(([k, name, test]) => { const n = all.filter(test).length;
+      return `<button data-kind="${k}" class="${k === kind[0] ? "on" : ""}" ${n || k === kind[0] ? "" : "disabled"}>${name} <span>${n}</span></button>`; }).join("");
+    const q = (state.walkQuery || "").trim().toLowerCase();
+    const rows = all.filter(kind[2]).filter((w) => !q || [w.title, w.name, w.description, isHike(w) ? "hike" : "walk",
+      dfmt(w.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })].join(" ").toLowerCase().includes(q)).reverse();
+    const who = state.data?.athlete || "You";
+    $("#w-feed").innerHTML = rows.map((w) => `<article class="fc" data-wid="${escapeHtml(w.id)}" tabindex="0" role="button" aria-label="${w.label}, ${dfmt(w.date, { day: "numeric", month: "long" })}">
+      <div class="fc-h"><span class="fc-av" aria-hidden="true">${escapeHtml(who[0])}</span>
+        <div><b>${escapeHtml(who)}</b><span>${dfmt(w.date, { day: "numeric", month: "long", year: "numeric" })} at ${w.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · ${isHike(w) ? "Hike" : "Walk"}${w.source === "strava" ? " · from Strava" : ""}</span></div></div>
+      <h3 class="fc-t">${w.label}</h3>
+      ${w.description ? `<p class="fc-d">${escapeHtml(w.description)}</p>` : ""}
+      <div class="fc-stats"><div><span>Distance</span><b>${dist(w.distance_m, 2)} ${state.unit}</b></div>
+        <div><span>Elev gain</span><b>${elev(w.elevation_m || 0)}</b></div>
+        <div><span>Time</span><b>${stravaTime(w.duration_s)}</b></div></div>
+      ${feedMedia(`walk:${w.id}`, w.track ? `<div class="fc-map"><img alt="" data-key="${escapeHtml(w.track)}"${snaps.get(w.track) ? ` src="${snaps.get(w.track)}" class="in"` : ""}></div>` : "")}
+    </article>`).join("") || `<p class="empty">${all.length ? `No ${kind[0] === "all" ? "walks" : kind[1].toLowerCase()} ${q ? "match that" : "yet"}.`
+      : "No walks or hikes yet. Record one on your watch as a Walk or Hike and it shows up here after a sync."}</p>`;
+    $("#w-feed").querySelectorAll(".fc-map img:not([src])").forEach((img) => snapSeen.observe(img));
+  }
+  function openWalk(id) {
+    const w = allWalks().find((x) => String(x.id) === String(id));
+    if (!w) return;
+    const stat = (k, v) => (v ? `<div><span>${k}</span><b>${v}</b></div>` : "");
+    const stopped = (w.elapsed_s || 0) - (w.duration_s || 0) > 120;
+    $("#wkt-body").innerHTML = `
+      <div class="w-h"><div><div class="hint">${dfmt(w.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${w.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
+        <h3 id="wkt-title">${w.label}</h3>
+        <div class="pills"><span class="pill">${isHike(w) ? "Hike" : "Walk"}</span></div></div>
+        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+      ${w.description ? `<p class="r-desc">${escapeHtml(w.description)}</p>` : ""}
+      <div class="w-stats r-stats">
+        ${stat("Distance", `${dist(w.distance_m, 2)} ${state.unit}`)}${stat(stopped ? "Moving time" : "Time", fmtDur(w.duration_s))}
+        ${stat("Total time", stopped && fmtDur(w.elapsed_s))}${stat("Pace", w.distance_m > 100 && `${fmtPace(w.duration_s / (w.distance_m / perUnit()))} /${state.unit}`)}
+        ${stat("Elevation", elev(w.elevation_m || 0))}${stat("Steps", w.steps && Math.round(w.steps).toLocaleString())}
+        ${stat("Avg HR", w.avg_hr && `${Math.round(w.avg_hr)} bpm`)}${stat("Max HR", w.max_hr && `${Math.round(w.max_hr)} bpm`)}
+        ${stat("Calories", w.calories && Math.round(w.calories))}
+      </div>
+      ${w.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
+      ${mediaSection(`walk:${w.id}`)}
+      <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}</p>`;
+    $("#wkt").hidden = false; document.body.classList.add("modal-open");
+    $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+    if (w.track) drawRoute($("#r-map"), w.track);
+  }
+  const walkOpen = (e) => {
+    const c = e.target.closest("[data-wid]"); if (!c || e.target.closest("a")) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); state.lastTile = c; openWalk(c.dataset.wid);
+  };
+  ["#w-feed", "#w-best", "#w-glance"].forEach((s) => { $(s).addEventListener("click", walkOpen); $(s).addEventListener("keydown", walkOpen); });
+  $("#w-glance").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-card]"); if (!b) return;
+    const g = $("#w-glide"), cards = g.querySelectorAll(".gcard");
+    g.scrollTo({ left: cards[+b.dataset.card].offsetLeft - cards[0].offsetLeft, behavior: "smooth" });
+  });
+  $("#walk-kind").addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (b) { state.walkKind = b.dataset.kind; renderWalks(); } });
+  let wq; $("#walk-q").addEventListener("input", (e) => { clearTimeout(wq); wq = setTimeout(() => { state.walkQuery = e.target.value; renderWalks(); }, 150); });
+  $("#w-glide").addEventListener("scroll", () => glideDots($("#w-glide"), $("#w-dots")), { passive: true });
+
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page === "shoes" ? "runs" : page);
   // on a phone the schedule is home, and the pages other than Plan, Runs, Workout and Strength sit behind More
   const currentPage = () => { const p = location.hash.replace(/^#\/?/, ""); return PAGES[p] ? p : phone() ? "schedule" : "overview"; };
-  const tabOf = (page) => page === "schedule" ? "plan" : page === "shoes" ? "runs" : ["runs", "strength", "workout"].includes(page) ? page : "more";
+  const tabOf = (page) => page === "schedule" ? "plan" : page === "shoes" ? "runs" : ["runs", "walks", "strength", "workout"].includes(page) ? page : "more";
   function showPage() {
     const page = currentPage();
     document.querySelectorAll(".page").forEach((s) => { s.hidden = s.dataset.page !== sectionOf(page); });
@@ -3748,6 +3855,7 @@
     renderPlan(all); renderGlance(); renderGlide(all); renderW12(all); renderCal12(all); renderPredCard(); renderYou(all); renderKpis(runs, prev); renderFitness(all); renderWeekly(runs); renderPace(runs); renderBests(runs); renderAllTime(all); renderHeat(all); renderTable(runs); renderShoes();
     if (sectionOf(currentPage()) === "strength") renderStrength();
     if (currentPage() === "workout") renderWorkoutPage();
+    if (currentPage() === "walks") renderWalks();
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
   }

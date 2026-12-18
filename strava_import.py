@@ -23,6 +23,7 @@ import efforts
 import strava_sync
 
 RUN_TYPES = {"run", "trail run", "virtual run", "trailrun", "virtualrun"}
+WALK_KEYS = {"walk": "walking", "hike": "hiking"}    # kept apart from runs, for the Walks page
 TYPE_KEYS = {"trail run": "trail_running", "trailrun": "trail_running",
              "virtual run": "virtual_run", "virtualrun": "virtual_run"}  # else "running"
 # Strava writes "Activity Date" in UTC; the wording depends on account language/locale.
@@ -75,7 +76,9 @@ def _num(s: str) -> float | None:
         return None
 
 
-def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
+def parse_export(text: str, read_file=None, walks: bool = False) -> tuple[dict, list[str]]:
+    """Runs from activities.csv (with best efforts and routes from their files), or with walks=True walks and hikes
+    (routes only)."""
     rows = list(csv.reader(io.StringIO(text)))
     if not rows:
         raise SystemExit("activities.csv is empty.")
@@ -99,7 +102,7 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
     for row in rows[1:]:
         if len(row) <= max(i_id, i_date, i_name, i_type):
             continue
-        if row[i_type].strip().lower() not in RUN_TYPES:
+        if row[i_type].strip().lower() not in (WALK_KEYS if walks else RUN_TYPES):
             continue
         when = _parse_date(row[i_date])
         if not when:
@@ -121,7 +124,7 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
             "distance_m": metres or 0.0,
             "has_description": True,
             # full stats, used for runs that exist only on Strava
-            "type": TYPE_KEYS.get(row[i_type].strip().lower(), "running"),
+            "type": WALK_KEYS[row[i_type].strip().lower()] if walks else TYPE_KEYS.get(row[i_type].strip().lower(), "running"),
             "moving_s": cell(row, i_moving) or cell(row, i_elapsed) or 0.0,
             "elevation_m": cell(row, i_elev) or 0.0,
             "avg_hr": cell(row, i_avg_hr),
@@ -135,11 +138,22 @@ def parse_export(text: str, read_file=None) -> tuple[dict, list[str]]:
         if read_file and i_file is not None and len(row) > i_file and row[i_file].strip():
             got = read_file(row[i_file].strip())
             if got:
-                acts[row[i_id]]["efforts"] = efforts.efforts_from_file(got[0], got[1], metres)
+                if not walks:
+                    acts[row[i_id]]["efforts"] = efforts.efforts_from_file(got[0], got[1], metres)
                 import garmin_sync   # routes for the map, kept as tracks/strava-<id>.json
                 garmin_sync.save_track(f"strava-{row[i_id]}", efforts.track_from_file(got[0], got[1]))
-                print(f"\r  best efforts: {len(acts)} runs", end="", flush=True)
+                if not walks:
+                    print(f"\r  best efforts: {len(acts)} runs", end="", flush=True)
     return acts, bad_dates
+
+
+def import_walks(path: Path) -> int:
+    """Walks and hikes from a Strava export into the Strava cache (for the Walks page). Returns how many."""
+    walks, _ = parse_export(_read_csv_text(path), _activity_files(path), walks=True)
+    cache = strava_sync.load_cache()
+    cache.setdefault("walks", {}).update({str(k): v for k, v in walks.items()})
+    strava_sync._save_cache(cache)
+    return len(walks)
 
 
 def _read_shoes(path: Path) -> list[dict]:
@@ -165,6 +179,7 @@ def main() -> int:
     print()
     cache = strava_sync.load_cache()
     cache["activities"].update({str(k): v for k, v in acts.items()})
+    cache.setdefault("walks", {}).update({str(k): v for k, v in parse_export(_read_csv_text(path), _activity_files(path), walks=True)[0].items()})
     cache["source"] = "export"
     cache["export_file"] = path.name
     cache["synced_at"] = datetime.now().isoformat(timespec="seconds")

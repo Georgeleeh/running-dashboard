@@ -674,12 +674,12 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 
   .tabbar { display: flex; position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
-    bottom: calc(8px + env(safe-area-inset-bottom)); gap: 2px; padding: 5px; border-radius: 999px;
+    bottom: calc(8px + env(safe-area-inset-bottom)); gap: 0; padding: 5px; border-radius: 999px;
     background: color-mix(in srgb, var(--surface-1) 58%, transparent);
     -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
     border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
     box-shadow: 0 10px 30px rgba(0, 0, 0, .28), inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent); }
-  .tabbar a { display: grid; justify-items: center; gap: 1px; min-width: 76px; padding: 7px 14px 6px; border-radius: 999px;
+  .tabbar a { display: grid; justify-items: center; gap: 1px; min-width: 54px; padding: 7px 3px 6px; border-radius: 999px;   /* six fit a phone */
     color: var(--text-secondary); text-decoration: none; font-size: 11px; font-weight: 600; }
   .tabbar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tabbar a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
@@ -784,24 +784,6 @@ p.pend { font-size: 12.5px; margin: 8px 0 0; }
   #tag-filter.open { display: flex; margin-bottom: 12px; }
   .run-search input { font-size: 16px; }   /* no zoom on tap */
   .feed { display: grid; gap: 10px; }
-  /* a card each, like the swipeable cards above: the map fills the bottom, to the card's rounded edges */
-  .fc { background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; padding: 14px 16px 0; cursor: pointer; }
-  .fc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .fc-h { display: flex; gap: 10px; align-items: center; }
-  .fc-av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; font-weight: 700;
-    background: linear-gradient(135deg, var(--series-1), #6a4ce2); }
-  .fc-h b { display: block; font-size: 14px; }
-  .fc-h span { font-size: 12px; color: var(--text-secondary); }
-  .fc-t { font-size: 19px; margin: 10px 0 4px; letter-spacing: -0.01em; }
-  .fc-d { margin: 0 0 6px; font-size: 14px; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .fc-stats { display: flex; gap: 22px; margin: 8px 0 10px; }
-  .fc-stats span { display: block; font-size: 12px; color: var(--text-secondary); }
-  .fc-stats b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .fc-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--text-secondary); }
-  .fc-map { margin: 0 -16px; aspect-ratio: 2 / 1; background: var(--surface-2); }
-  .fc-map img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
-  .fc-map img.in { opacity: 1; }
-  .fc:not(:has(.fc-map)) { padding-bottom: 4px; }
 }
 /* Runs: weekly distance and race predictions, in a swipeable row like Plan's */
 .gcard.w12 { margin: 0; }
@@ -990,7 +972,7 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
   .gchoose .gp-sheet { width: 100%; height: auto; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
   .gym-mini { bottom: calc(80px + env(safe-area-inset-bottom)); }
   body.gym-live main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
-  .tabbar a { min-width: 0; width: 66px; padding: 7px 4px 6px; font-size: 10.5px; }   /* five tabs */
+  .tabbar a { min-width: 0; width: 61px; padding: 7px 2px 6px; font-size: 10.5px; }   /* six tabs */
 }
 
 /* which muscles a session worked: front and back, shaded by sets (the run route's orange, deeper for more) */
@@ -1077,3 +1059,45 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .g-shoe-list .shoe-bar { margin-top: 5px; }
 .g-shoe-list li.near .shoe-bar i { background: var(--series-2); }
 .g-shoe-list li.over .shoe-bar i { background: var(--critical); }
+
+/* feed cards (Runs and Strength on a phone; Walks everywhere) */
+/* a card each, like the swipeable cards above: the map fills the bottom, to the card's rounded edges */
+.fc { background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; padding: 14px 16px 0; cursor: pointer; }
+.fc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fc-h { display: flex; gap: 10px; align-items: center; }
+.fc-av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; color: #fff; font-weight: 700;
+  background: linear-gradient(135deg, var(--series-1), #6a4ce2); }
+.fc-h b { display: block; font-size: 14px; }
+.fc-h span { font-size: 12px; color: var(--text-secondary); }
+.fc-t { font-size: 19px; margin: 10px 0 4px; letter-spacing: -0.01em; }
+.fc-d { margin: 0 0 6px; font-size: 14px; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fc-stats { display: flex; gap: 22px; margin: 8px 0 10px; }
+.fc-stats span { display: block; font-size: 12px; color: var(--text-secondary); }
+.fc-stats b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fc-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; font-size: 12px; color: var(--text-secondary); }
+.fc-map { margin: 0 -16px; aspect-ratio: 2 / 1; background: var(--surface-2); }
+.fc-map img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.fc-map img.in { opacity: 1; }
+.fc:not(:has(.fc-map)) { padding-bottom: 4px; }
+
+/* Walks: the chips, swipeable cards and feed as on Runs; on the web page the cards sit in a row and the feed is a grid */
+.g-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.g-stats span { display: block; font-size: 11.5px; color: var(--text-secondary); }
+.g-stats b { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.g-stats small, .g-big small { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.g-best { display: grid; gap: 4px; margin-top: 4px; }
+.g-best button { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; text-align: left; font: inherit; color: inherit;
+  background: none; border: 0; border-radius: 10px; padding: 5px 6px; margin: 0 -6px; cursor: pointer; }
+.g-best button:hover { background: var(--surface-2); }
+.g-best span { font-size: 12.5px; color: var(--text-secondary); }
+.g-best b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; grid-row: span 2; align-self: center; }
+.g-best small { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-list { margin-top: 4px; }
+#w-feed { display: grid; gap: 10px; }
+@media (min-width: 701px) {
+  #w-glance { display: flex !important; }
+  #w-glide { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; overflow: visible; margin: 0 0 18px; padding: 0; }
+  #w-glide .w12 { display: flex !important; }
+  #w-feed { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+  .w-list .run-search { max-width: 420px; }
+}

@@ -40,6 +40,7 @@ import run_notes
 import gym
 import media
 import strength
+import strava_import
 import strava_sync
 
 RACES_FILE = config.SETTINGS_DIR / "races.json"
@@ -274,7 +275,26 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
     payload["new_runs"] = run_notes.pending_runs(payload["runs"])
     payload["strength"] = strength.payload(payload.get("strength") if isinstance(payload.get("strength"), list) else [])
     payload["strava"] = info
+    media.follow_ids("run", payload["runs"])
+    payload["walks"] = _walks(payload.get("walks") or [], cache)
     return payload
+
+
+def _walks(garmin: list[dict], cache: dict) -> list[dict]:
+    """Walks and hikes from Garmin, with titles and descriptions from Strava, and those only on Strava (its export)."""
+    walks = [dict(w) for w in garmin]
+    strava = {"activities": cache.get("walks") or {}}
+    strava_sync.merge_into(walks, strava)
+    for w in walks:
+        w.pop("tags", None); w.pop("strava_gear", None); w.pop("efforts", None)
+    extra = [{**w, "name": w["name"] if w["name"] != "Run" else "Walk", "title": w["title"] if w["title"] != "Run" else "Walk"}
+             for w in strava_sync.strava_only_runs(walks, strava)]
+    for w in extra:
+        w.pop("tags", None); w.pop("strava_gear", None); w.pop("efforts", None); w.pop("cadence", None)
+    walks = sorted(walks + extra, key=lambda w: w.get("start") or "")
+    _attach_tracks(walks)
+    media.follow_ids("walk", walks)
+    return walks
 
 
 def _attach_tracks(runs: list[dict]) -> None:
@@ -625,10 +645,11 @@ def media_strava_import():
     f = request.files.get("file")
     if not f:
         return jsonify({"error": "choose your Strava export zip"}), 400
-    payload = _with_extras(garmin_sync.load_cache()) if garmin_sync.CACHE_FILE.exists() else {"runs": [], "strength": {"sessions": []}}
+    def lists():                                   # after the export's walks are in
+        p = _with_extras(garmin_sync.load_cache()) if garmin_sync.CACHE_FILE.exists() else {}
+        return p.get("runs") or [], (p.get("strength") or {}).get("sessions") or [], p.get("walks") or []
     try:
-        return jsonify(media.start_strava_import(f.stream, f.filename or "export.zip", payload["runs"],
-                                                 (payload.get("strength") or {}).get("sessions") or []))
+        return jsonify(media.start_strava_import(f.stream, f.filename or "export.zip", lists, prepare=strava_import.import_walks))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 
@@ -874,6 +895,11 @@ def _sync_rest(payload: dict, client) -> dict:
             garmin_sync.apply_efforts(payload["runs"])
     except Exception:
         log.exception("Fetching best efforts failed")
+    try:  # and the routes of new walks and hikes, for their maps
+        if garmin_sync.fetch_walk_tracks(payload.get("walks") or [], client=client):
+            _attach_tracks(payload["walks"])
+    except Exception:
+        log.exception("Fetching walk routes failed")
     return payload
 
 

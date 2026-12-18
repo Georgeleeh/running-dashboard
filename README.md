@@ -319,8 +319,9 @@ them. A run or session's own page lists every photo, with **Add** to upload more
 several at once). In the full-screen view, ⋯ can make a photo the one shown on the card, or delete it from Run Log.
 
 **Photos from Strava** (in **More**) takes the `export_….zip` Strava emails you (see "Option A" above for how to ask
-for it) and puts every photo and video in it onto the run or gym session it belongs to: runs by their Strava ID,
-gym sessions by start time (within the hour). Walks and anything else Run Log doesn't track are left out. Upload a
+for it) and puts every photo and video in it onto the run, walk or gym session it belongs to: runs and walks by their Strava
+ID, gym sessions by start time (within the hour). It also brings in the export's walks and hikes (with their routes), so
+those only on Strava show on **Walks** too. Anything else Run Log doesn't track is left out. Upload a
 newer export any time: photos already there aren't added twice. On a computer the page is at `/#/photos`.
 
 Photos are kept on the server in `data/media/`, as a phone-sized copy (1600 px) and a thumbnail, turned the way
@@ -380,7 +381,7 @@ appear. Tap **Sync** to fetch from Garmin straight away.
 ### The phone layout
 
 On a phone (or any screen up to 700 px wide) the page tabs give way to a floating, see-through tab bar at the bottom
-with five sections; the web version keeps its usual tabs along the top.
+with six sections; the web version keeps its usual tabs along the top.
 
 - **Plan** (home) and **Runs** both start with the same chips: your next workout, runs waiting for a title (tap it
   to name them one after another, in place of the **How did it go?** pop-up, which the web version still shows) and
@@ -394,6 +395,13 @@ with five sections; the web version keeps its usual tabs along the top.
   the marathon, and your shoes in use with how worn each pair is (tap it for **Shoes**, to add, edit, retire or pick
   the default pair). Then your runs as a feed like Strava's, each with a picture of its route's map. The search bar looks through all your runs (titles, notes, tags, shoe, dates); the tag
   filters are behind the button beside it.
+- **Walks** is your walks and hikes, as Runs is your runs: Garmin's walking and hiking activities (their routes
+  fetched with the sync, steps and time stopped included), with titles, descriptions and photos from Strava, plus any
+  only on Strava (from its export). The chips are your last walk, walks this month and distance this year; the cards
+  are distance a month over the last 12 months, this year's totals (walks, hikes, time, climb and steps) and your three
+  longest walks. Below them, search, an All / Walks / Hikes filter and the walks as a feed with their maps and photos;
+  tap one for its stats (moving and total time, pace, climb, steps, heart rate), map and photos. On the web page the
+  cards sit in a row and the feed is a grid.
 - **Workout** logs a gym session as you do it (see "Logging workouts"). While one is going, a bar above the tab bar
   shows its time and rest timer; tap it to go back.
 - **Strength** is about the gym alone. Its chips are your last session (tap to open it), sessions this week and any

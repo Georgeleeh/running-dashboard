@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -174,6 +175,14 @@ def _parse(ts: str | None, fmt_local: bool = False) -> datetime | None:
         return None
 
 
+_MENTION = re.compile(r"\[strava://\w+/\d+(?:/\d+)?\]")
+
+
+def clean_text(s: str | None) -> str:
+    """Strava's export writes a tagged friend as "[strava://athletes/123/11]Name": keep the name."""
+    return _MENTION.sub("", s or "")
+
+
 def merge_into(runs: list[dict], strava: dict | None = None) -> int:
     """Attach Strava title/description to Garmin runs, matching on start time + distance.
 
@@ -213,7 +222,7 @@ def merge_into(runs: list[dict], strava: dict | None = None) -> int:
             if best.get("name"):
                 r["title"] = best["name"]
             if best.get("description"):
-                r["description"] = best["description"]
+                r["description"] = clean_text(best["description"])
             if "tags" in best:
                 r["tags"] = best["tags"]
             if best.get("gear"):
@@ -237,7 +246,7 @@ def strava_only_runs(runs: list[dict], strava: dict | None = None) -> list[dict]
         out.append({
             "id": f"strava-{a['id']}",
             "name": a["name"] or "Run", "title": a["name"] or "Run",
-            "description": a.get("description") or "",
+            "description": clean_text(a.get("description")),
             **({"tags": a["tags"]} if "tags" in a else {}),
             "type": a.get("type", "running"),
             "start": a["start_local"].replace("T", " ")[:19],

@@ -5,7 +5,7 @@ Files live in DATA_DIR/media (git-ignored with the rest of data/): each photo is
 applied, so the app never downloads a full-size original. Videos are kept as they are (<id>.mp4 or .mov).
 
 DATA_DIR/media.json says which belong where:
-  items          {"run:<run id>" | "gym:<session id>": [{id, kind, w, h, src, added}]}
+  items          {"run:<run id>" | "gym:<session id>" | "walk:<walk id>": [{id, kind, w, h, src, added}]}
   strava_import  how the last import from a Strava export went
 
 An item's id comes from its contents, so importing the same Strava export twice adds nothing new.
@@ -31,7 +31,7 @@ import config
 
 MEDIA_DIR = config.DATA_DIR / "media"
 INDEX_FILE = config.DATA_DIR / "media.json"
-KEY_RX = re.compile(r"^(run|gym):[\w.-]{1,80}$")
+KEY_RX = re.compile(r"^(run|gym|walk):[\w.-]{1,80}$")
 BIG, THUMB = 1600, 480
 VIDEO_EXT = {".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/mp4"}
 MAX_PHOTO = 40 * 1024 * 1024
@@ -145,6 +145,22 @@ def remove(key: str, mid: str) -> dict:
     return payload()
 
 
+def follow_ids(kind: str, items: list[dict]) -> None:
+    """A run or walk that was only on Strava ("strava-<id>") gets its Garmin twin's id once Garmin has it: its photos
+    move with it."""
+    moves = {f"{kind}:strava-{x['strava_id']}": f"{kind}:{x['id']}" for x in items
+             if x.get("strava_id") and not str(x["id"]).startswith("strava-")}
+    data = _read()
+    if not any(k in data["items"] for k in moves):
+        return
+    with _lock:
+        data = _read()
+        for old, new in moves.items():
+            for e in data["items"].pop(old, []):
+                _attach(data, new, e)
+        _write(data)
+
+
 def move_first(key: str, mid: str) -> dict:
     """Make one photo the first, the one shown on the card."""
     with _lock:
@@ -169,11 +185,12 @@ def _strava_time(s: str) -> datetime | None:
     return None
 
 
-def _match(row: dict, runs: list[dict], sessions: list[dict]) -> str | None:
+def _match(row: dict, runs: list[dict], sessions: list[dict], walks: list[dict] = ()) -> str | None:
     sid = (row.get("Activity ID") or "").strip()
-    run = next((r for r in runs if str(r.get("strava_id") or "") == sid), None)
-    if run:
-        return f"run:{run['id']}"
+    for kind, pool in (("run", runs), ("walk", walks)):
+        x = next((r for r in pool if str(r.get("strava_id") or "") == sid), None)
+        if x:
+            return f"{kind}:{x['id']}"
     kind = (row.get("Activity Type") or "").lower()
     when = _strava_time(row.get("Activity Date") or "")
     if not when:
@@ -183,17 +200,22 @@ def _match(row: dict, runs: list[dict], sessions: list[dict]) -> str | None:
             return abs((datetime.strptime(x["start"][:19], "%Y-%m-%d %H:%M:%S") - when).total_seconds())
         except (KeyError, TypeError, ValueError):
             return 1e9
-    pool = sessions if any(k in kind for k in ("weight", "workout", "strength", "crossfit")) else runs if "run" in kind else []
+    pool, prefix = ((sessions, "gym") if any(k in kind for k in ("weight", "workout", "strength", "crossfit"))
+                    else (runs, "run") if "run" in kind else (list(walks), "walk") if kind in ("walk", "hike") else ([], ""))
     best = min(pool, key=gap, default=None)
     if best and gap(best) <= 60 * 60:                # same activity if it started within the hour
-        return f"{'gym' if pool is sessions else 'run'}:{best['id']}"
+        return f"{prefix}:{best['id']}"
     return None
 
 
-def import_strava(zip_path: Path, runs: list[dict], sessions: list[dict], name: str) -> None:
-    """Every photo and video in a Strava export, onto the run or gym session it belongs to. Runs in a thread."""
+def import_strava(zip_path: Path, lists, name: str, prepare=None) -> None:
+    """Every photo and video in a Strava export, onto the run, walk or gym session it belongs to. Runs in a thread.
+    prepare(zip_path) runs first (it brings in the export's walks); lists() then gives (runs, sessions, walks)."""
     _import.clear(); _import.update(state="running", done=0, total=0, added=0)
     try:
+        if prepare:
+            prepare(zip_path)
+        runs, sessions, walks = lists()
         with zipfile.ZipFile(zip_path) as z:
             csv_name = next((n for n in z.namelist() if n.rsplit("/", 1)[-1] == "activities.csv"), None)
             if not csv_name:
@@ -205,7 +227,7 @@ def import_strava(zip_path: Path, runs: list[dict], sessions: list[dict], name: 
                 files = [f.strip() for f in (row.get("Media") or "").split("|") if f.strip()]
                 if not files:
                     continue
-                key = _match(row, runs, sessions)
+                key = _match(row, runs, sessions, walks)
                 if not key:
                     t = row.get("Activity Type") or "Other"
                     unmatched[t] = unmatched.get(t, 0) + len(files)
@@ -239,7 +261,7 @@ def import_strava(zip_path: Path, runs: list[dict], sessions: list[dict], name: 
         zip_path.unlink(missing_ok=True)
 
 
-def start_strava_import(stream, name: str, runs: list[dict], sessions: list[dict]) -> dict:
+def start_strava_import(stream, name: str, lists, prepare=None) -> dict:
     if _import.get("state") == "running":
         raise ValueError("An import is already running")
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -251,5 +273,5 @@ def start_strava_import(stream, name: str, runs: list[dict], sessions: list[dict
         Path(tmp).unlink(missing_ok=True)
         raise ValueError("That isn't a zip file. Upload the export_….zip Strava emails you, as it came.")
     _import.clear(); _import.update(state="running", done=0, total=0, added=0)
-    threading.Thread(target=import_strava, args=(Path(tmp), runs, sessions, name), daemon=True).start()
+    threading.Thread(target=import_strava, args=(Path(tmp), lists, name, prepare), daemon=True).start()
     return payload()
