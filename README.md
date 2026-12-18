@@ -250,7 +250,10 @@ copy meanwhile, and swaps in the new one when it arrives).
 
 Goals come one after another: say, run 16 km, then finish a marathon, then a marathon in under 4:30. The second card
 on Plan's carousel shows the current goal (the earliest one not yet hit) and how you're doing: for a distance, your
-longest run since you set it; for a time, the prediction for that distance and your best time since. Tap it for
+longest run since you set it; for a time, the prediction for that distance and your best time since. A trophy's cup
+fills with gold as you get closer, with the percentage beside it: for a distance, how far your longest run got; for a
+time, empty when the prediction is 10% slower than the goal and full once it's inside it. It sparkles for two weeks
+after you hit a goal. Tap it for
 **Goals**, to add one (a distance, an optional time to beat, and the date runs count from: today, a date in the past,
 or **When I hit my last goal**), change or remove one, and see when and on which run each was hit.
 

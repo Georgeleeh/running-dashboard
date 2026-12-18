@@ -2219,26 +2219,49 @@
     const pred = !g.time_s ? null : g.distance_m === 42195 ? marathonMain(P)?.t : k && P?.predictions?.[k] ? P.predictions[k].personal ?? P.predictions[k].vdot : null;
     return { longest, best, pred, days: Math.round((Date.now() - since) / 864e5) };
   }
+  // a trophy that fills with gold from the bottom as you get closer; full, with sparkles, once it's hit
+  let trophyN = 0;
+  function trophySvg(p, hit = false) {
+    const id = `tr${++trophyN}`, top = 6, rim = 42, y = rim - Math.max(0, Math.min(1, p)) * (rim - top);   // the cup fills; the stand is always gold
+    const shape = `<path d="M14 6H50V22C50 34 42 42 32 42S14 34 14 22Z"/><rect x="28" y="41" width="8" height="12"/><rect x="18" y="52" width="28" height="8" rx="2"/><rect x="14" y="59" width="36" height="9" rx="2.5"/>`;
+    return `<svg class="trophy${hit ? " hit" : ""}" viewBox="0 0 64 72" aria-hidden="true">
+      <defs><linearGradient id="${id}g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe27a"/><stop offset=".55" stop-color="#f7b500"/><stop offset="1" stop-color="#d98a00"/></linearGradient>
+        <clipPath id="${id}c"><rect x="0" y="${y.toFixed(1)}" width="64" height="72"/><rect x="0" y="${rim}" width="64" height="30"/></clipPath></defs>
+      <path class="tr-handle" d="M15 11H7V16C7 23 11 28 17 29M49 11H57V16C57 23 53 28 47 29"/>
+      <g class="tr-empty">${shape}</g>
+      <g clip-path="url(#${id}c)" fill="url(#${id}g)">${shape}</g>
+      <path class="tr-shine" d="M20 11V21C20 27 23 32 27 35"/>
+      ${hit ? `<g class="tr-spark"><path d="M5 3l1.5 3.5L10 8l-3.5 1.5L5 13l-1.5-3.5L0 8l3.5-1.5Z"/><path d="M57 30l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z"/><path d="M58 0l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1Z"/></g>` : ""}
+    </svg>`;
+  }
+  // how close you are, 0–1: for a distance, your longest run since you set it; for a time, the prediction (or your
+  // best time) against the target, empty at 10% slower and full when it's inside it
+  const goalCloseness = (g, p) => {
+    if (!g.time_s) return Math.min(1, (p.longest?.distance_m || 0) / g.distance_m);
+    const t = p.pred || p.best?.t; if (!t) return 0;
+    return Math.max(0, Math.min(1, 1 - (t - g.time_s) / (0.1 * g.time_s)));
+  };
+  const closeWord = (c) => (c >= 1 ? "Within reach" : c >= 0.95 ? "Nearly there" : c >= 0.75 ? "Getting close" : c >= 0.4 ? "On the way" : "Early days");
   function goalCard() {
     const g = currentGoal(), last = (state.goals || []).filter((x) => x.hit).at(-1);
     const recent = last && (Date.now() - parseDate(last.hit.start)) / 864e5 < 14 ? last : null;
     const hitLine = recent ? `<div class="g-sub"><span class="up">Hit ${dfmt(parseDate(recent.hit.start), { day: "numeric", month: "short" })}:</span> ${escapeHtml(recent.label)}</div>` : "";
-    if (!g) return `<div class="gcard g-goal" role="button" tabindex="0" data-goals="1"><div class="g-h">Goal</div>
-      <div class="g-big">${recent ? "Goal hit" : "Set a goal"}</div>${hitLine}
-      <div class="g-sub">${recent ? "What's next? Tap to set your next goal." : "Pick something to aim for, like 10 km, a half or a marathon under a time."}</div></div>`;
-    const p = goalProgress(g), u = state.unit;
+    const card = (svg, inner) => `<div class="gcard g-goal" role="button" tabindex="0" data-goals="1"><div class="g-goal-row">${svg}<div class="g-goal-txt">${inner}</div></div></div>`;
+    if (!g) return card(trophySvg(recent ? 1 : 0, !!recent), `<div class="g-h">Goal</div>
+      <div class="g-goal-t">${recent ? "Goal hit!" : "Set a goal"}</div>${hitLine}
+      <div class="g-sub">${recent ? "What's next? Tap to set your next goal." : "Pick something to aim for, like 10 km, a half or a marathon under a time."}</div>`);
+    const p = goalProgress(g), u = state.unit, c = goalCloseness(g, p);
     let body;
     if (!g.time_s) {
-      const got = p.longest?.distance_m || 0, pct = Math.min(100, (got / g.distance_m) * 100);
-      body = `<div class="g-sub">Longest since you set it: <b>${dist(got)} ${u}</b> of ${dist(g.distance_m)}</div>
-        <div class="goal-bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+      body = `<div class="g-sub">Longest since you set it: <b>${dist(p.longest?.distance_m || 0)}</b> of ${+dist(g.distance_m)} ${u}</div>`;
     } else {
-      body = `<div class="g-sub">Target ${fmtDur(g.time_s)} · ${fmtPace(g.time_s / (g.distance_m / perUnit()))} /${u}</div>
-        ${p.pred ? `<div class="g-sub">Predicted ${fmtDur(Math.round(p.pred))} · <span class="${p.pred <= g.time_s ? "up" : "down"}">${fmtDur(Math.round(Math.abs(p.pred - g.time_s)))} ${p.pred <= g.time_s ? "inside it" : "to find"}</span></div>` : ""}
-        ${p.best ? `<div class="g-sub">Best since you set it: ${fmtDur(Math.round(p.best.t))}</div>` : ""}`;
+      body = `<div class="g-sub">Target ${goalTimeText(g.time_s, g.distance_m)} · ${fmtPace(g.time_s / (g.distance_m / perUnit()))} /${u}</div>
+        ${p.pred ? `<div class="g-sub">Predicted ${fmtDur(Math.round(p.pred))} · <span class="${p.pred <= g.time_s ? "up" : "down"}">${fmtDur(Math.round(Math.abs(p.pred - g.time_s)))} ${p.pred <= g.time_s ? "inside it" : "to find"}</span></div>`
+          : p.best ? `<div class="g-sub">Best since you set it: ${fmtDur(Math.round(p.best.t))}</div>` : ""}`;
     }
-    return `<div class="gcard g-goal" role="button" tabindex="0" data-goals="1"><div class="g-h">Goal · set ${p.days === 0 ? "today" : plural(p.days, "day") + " ago"}</div>
-      <div class="g-goal-t">${escapeHtml(g.label)}</div>${body}${hitLine}</div>`;
+    return card(trophySvg(c), `<div class="g-h">Goal · set ${p.days === 0 ? "today" : plural(p.days, "day") + " ago"}</div>
+      <div class="g-goal-t">${escapeHtml(g.label)}</div>
+      <div class="g-close"><b>${Math.floor(c * 100)}%</b> ${closeWord(c)}</div>${body}${hitLine}`);
   }
   function openGoals() {
     const p = openPanel("ggoals"), sheet = p.firstElementChild;
