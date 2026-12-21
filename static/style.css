@@ -1196,3 +1196,25 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .gl-btns .primary { font: inherit; font-weight: 600; background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; }
 .gl-btns .danger { color: var(--critical); margin-left: auto; }
 .gl-msg { color: var(--critical); }
+
+/* share a picture of a run, walk or session */
+.w-acts { display: flex; gap: 8px; flex: none; }
+.w-share { border: 0; background: var(--surface-2); color: var(--text-primary); width: 30px; height: 30px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.w-share svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sh-body { flex: 1; overflow-y: auto; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+.sh-prev { align-self: center; height: min(44dvh, 480px); aspect-ratio: 9 / 16; border-radius: 14px; overflow: hidden; flex: none;
+  background: repeating-conic-gradient(#3a3a3e 0 25%, #2a2a2e 0 50%) 0 0 / 20px 20px; }
+.sh-prev canvas { width: 100%; height: 100%; display: block; }
+.sh-lbl { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary); margin: 2px 0 -4px; }
+.sh-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; flex: none; }
+.sh-row button { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.sh-row button > :first-child { width: 54px; height: 54px; border-radius: 10px; object-fit: cover; border: 2px solid transparent; display: block; }
+.sh-row button.on > :first-child { border-color: var(--accent); }
+.sh-row button.on { color: var(--text-primary); font-weight: 600; }
+.sh-chk { background: repeating-conic-gradient(#555 0 25%, #333 0 50%) 0 0 / 14px 14px; }
+.sh-lays button > canvas:first-child { width: 54px; height: 96px; }
+.sh-lays button { max-width: 70px; text-align: center; line-height: 1.2; }
+.sh-tip { margin: 0; min-height: 2.6em; }
+.sh-go { display: flex; gap: 10px; }
+.sh-go button { flex: 1; font: inherit; font-weight: 650; font-size: 16px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
+.sh-go button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }

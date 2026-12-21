@@ -1269,6 +1269,8 @@
       b.dataset.act === "default" ? { default: true } : { retired: b.dataset.act === "retire" });
   });
 
+  // the iPhone's share icon: a box with an arrow up out of it
+  const shareBtn = `<button type="button" class="w-share" id="wkt-share" aria-label="Share a picture" title="Share a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/></svg></button>`;
   function openRun(id) {
     const r = allRuns().find((x) => String(x.id) === String(id));
     if (!r) return;
@@ -1281,7 +1283,7 @@
       <div class="w-h"><div><div class="hint">${dfmt(r.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${r.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
         <h3 id="wkt-title">${r.label}</h3>
         <div class="pills">${tagPills(r)}</div></div>
-        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+        <div class="w-acts">${shareBtn}<button class="close" id="wkt-close" aria-label="Close">✕</button></div></div>
       ${r.pending ? `<p class="src pend">${r.pending === "conflict" ? "Changed here and somewhere else while you were offline: use <b>Sort it out</b> at the top of the page." : "Your changes are saved on this device and will sync when you're back online."}</p>` : ""}
       ${r.description ? `<p class="r-desc">${escapeHtml(r.description)}</p>` : ""}
       <div class="w-stats r-stats">
@@ -1306,6 +1308,7 @@
       <p class="foot">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${r.source === "strava" ? "From Strava" : "From Garmin"}${r.type ? ` · ${r.type.replace(/_/g, " ")}` : ""}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+    $("#wkt-share").onclick = () => openShare("run", r);
     const save = async (value) => {
       $("#wkt-body").classList.add("busy");
       try {
@@ -3050,7 +3053,7 @@
     $("#wkt-body").innerHTML = `
       <div class="w-h"><div><div class="hint">${dfmt(s.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${s.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
         <h3 id="wkt-title">${s.label}</h3><div class="pills"><span class="pill k-${k}">${kTxt}</span></div></div>
-        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+        <div class="w-acts">${shareBtn}<button class="close" id="wkt-close" aria-label="Close">✕</button></div></div>
       ${s.description ? `<p class="r-desc">${escapeHtml(s.description)}</p>` : ""}
       <div class="w-stats r-stats">
         ${stat("Time", mins(s.duration_s))}${stat("Exercises", s.exercises?.length)}${stat("Sets", s.sets)}${stat("Volume", s.volume_kg && volTxt(s.volume_kg))}
@@ -3070,6 +3073,7 @@
     $("#wkt-body").dataset.sid = s.id;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+    $("#wkt-share").onclick = () => openShare("gym", s);
   }
 
   const sessionOpen = (e) => {
@@ -4202,7 +4206,7 @@
       <div class="w-h"><div><div class="hint">${dfmt(w.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${w.date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</div>
         <h3 id="wkt-title">${w.label}</h3>
         <div class="pills"><span class="pill">${isHike(w) ? "Hike" : "Walk"}</span></div></div>
-        <button class="close" id="wkt-close" aria-label="Close">✕</button></div>
+        <div class="w-acts">${shareBtn}<button class="close" id="wkt-close" aria-label="Close">✕</button></div></div>
       ${w.pending ? `<p class="src pend">${w.pending === "conflict" ? "Changed here and somewhere else while you were offline: use <b>Sort it out</b> at the top of the page." : "Your changes are saved on this device and will sync when you're back online."}</p>` : ""}
       ${w.description ? `<p class="r-desc">${escapeHtml(w.description)}</p>` : ""}
       <div class="w-stats r-stats">
@@ -4218,6 +4222,7 @@
       <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
+    $("#wkt-share").onclick = () => openShare("walk", w);
     wireRunEdit(w);
     if (w.track) drawRoute($("#r-map"), w.track, `walk:${w.id}`);
   }
@@ -4603,6 +4608,186 @@
     if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file] });
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  // ---------- a picture to share from a run, walk or gym session, like Strava's: the stats and the route, over one of
+  // its photos, on a colour, or on nothing (a sticker to put on your own photo in Instagram Stories) ----------
+  function shareCard(kind, x) {
+    const u = state.unit, when = `${dfmt(x.date, { weekday: "long", day: "numeric", month: "long" })}`;
+    if (kind === "gym") {
+      const ex = (x.exercises || []).filter((e) => !isCardio(e)).map((e) => {
+        const ws = e.sets.filter(working), top = ws.reduce((m, s) => ((s.kg || 0) > (m?.kg || 0) ? s : m), null);
+        return [e.name.replace(/\s*\((Dumbbell|Barbell|Machine|Cable|Kettlebell|Bodyweight|Smith Machine)\)/i, ""),
+          top?.kg ? `${+wt(top.kg).toFixed(1)} ${wUnit()} × ${top.reps ?? "–"}` : `${ws.length} × ${ws[0]?.reps ?? "–"}`];
+      });
+      const stats = [["Time", mins(x.duration_s)], x.volume_kg && ["Volume", volTxt(x.volume_kg)], x.sets && ["Sets", String(x.sets)],
+        x.avg_hr && ["Avg HR", `${Math.round(x.avg_hr)} bpm`], x.calories && ["Calories", String(Math.round(x.calories))]].filter(Boolean).slice(0, 3);
+      return { title: x.label, when, track: null, list: ex.slice(0, 5), more: Math.max(0, ex.length - 5), stats,
+        hero: x.volume_kg ? [Math.round(wt(x.volume_kg)).toLocaleString(), `${wUnit()} lifted`] : [String(Math.round(x.duration_s / 60)), "minutes"],
+        line: [mins(x.duration_s), x.sets && plural(x.sets, "set"), x.avg_hr && `${Math.round(x.avg_hr)} bpm`].filter(Boolean).slice(0, x.volume_kg ? 3 : 2).filter((v, i) => x.volume_kg || i).join(" · ") };
+    }
+    const pace = kind === "run" ? (noPace(x) ? null : paceSec(x)) : x.distance_m > 100 ? x.duration_s / (x.distance_m / perUnit()) : null;
+    const paceTxt = pace ? `${fmtPace(pace)} /${u}` : "";
+    return { title: x.label, when, track: x.track || null,
+      stats: [["Distance", `${dist(x.distance_m, 2)} ${u}`], ["Pace", paceTxt || "–"], ["Time", fmtDur(x.duration_s)]],
+      hero: [dist(x.distance_m, 2), u === "km" ? "kilometres" : "miles"], line: [paceTxt, fmtDur(x.duration_s)].filter(Boolean).join(" · ") };
+  }
+  // the words and route on top: each layout draws itself and says where it starts and ends (a sticker is cropped to that)
+  const SHARE_LAYOUTS = [["stack", "Stacked"], ["row", "Along the bottom"], ["big", "Big number"], ["route", "Route"], ["card", "Card"]];
+  const SHARE_COLOURS = [["#fc5200", "#d4246b"], ["#2b59ff", "#8b3bd6"], ["#0f9d74", "#1d5fbf"], ["#1b1b1f", "#3a3a44"]];
+  // bg: "sticker" (see-through), "c0"… (a colour), or a loaded photo
+  function paintShare(cv, card, bg, pts, layout = "stack") {
+    const ctx = cv.getContext("2d"); ctx.setTransform(cv.width / RW, 0, 0, cv.width / RW, 0, 0); ctx.clearRect(0, 0, RW, RH);
+    const photo = bg instanceof HTMLImageElement ? bg : null, sticker = bg === "sticker", hasRoute = pts?.length > 1;
+    if (photo) {
+      const sc = Math.max(RW / photo.naturalWidth, RH / photo.naturalHeight), w = photo.naturalWidth * sc, h = photo.naturalHeight * sc;
+      ctx.drawImage(photo, (RW - w) / 2, (RH - h) / 2, w, h);
+      // darker where the words go, so they read
+      const g = layout === "row" ? ctx.createLinearGradient(0, RH * 0.4, 0, RH) : null;
+      if (g) { g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,.72)"); ctx.fillStyle = g; }
+      else ctx.fillStyle = layout === "card" ? "rgba(0,0,0,.08)" : "rgba(0,0,0,.3)";
+      ctx.fillRect(0, 0, RW, RH);
+    } else if (!sticker) {
+      const pal = SHARE_COLOURS[+String(bg).slice(1)] || SHARE_COLOURS[0], g = ctx.createLinearGradient(0, 0, RW, RH);
+      g.addColorStop(0, pal[0]); g.addColorStop(1, pal[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, RW, RH);
+    }
+    const shadow = (on) => { ctx.shadowColor = on && (sticker || photo) ? "rgba(0,0,0,.45)" : "transparent"; ctx.shadowBlur = 18; ctx.shadowOffsetY = 3; };
+    shadow(true);
+    const set = (size, weight = 700, a = 1, align = "center") => { ctx.font = `${weight} ${size}px ${FONT}`; ctx.fillStyle = `rgba(255,255,255,${a})`; ctx.textAlign = align; };
+    const fitText = (s, size, weight, maxW, align = "center") => { let z = size; set(z, weight, 1, align); while (z > 26 && ctx.measureText(s).width > maxW) set((z -= 3), weight, 1, align); };
+    const clip = (s, maxW) => { let n = s; while (ctx.measureText(n).width > maxW && n.length > 3) n = n.slice(0, -2) + "…"; return n; };
+    const spaced = (s, x, y) => { ctx.letterSpacing = "3px"; ctx.fillText(s, x, y); ctx.letterSpacing = "0px"; };
+    const route = (x, y, w, h, align = "center", lw = 12) => {
+      const k = Math.cos((pts[0][0] * Math.PI) / 180), xs = pts.map((q) => q[1] * k), ys = pts.map((q) => -q[0]);
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const sc = Math.min(w / Math.max(1e-9, x1 - x0), h / Math.max(1e-9, y1 - y0)), rw = (x1 - x0) * sc, rh = (y1 - y0) * sc;
+      const ox = align === "left" ? x : x + (w - rw) / 2, oy = y + (h - rh) / 2;
+      ctx.beginPath(); xs.forEach((_, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, ox + (xs[i] - x0) * sc, oy + (ys[i] - y0) * sc));
+      ctx.lineWidth = lw; ctx.lineJoin = ctx.lineCap = "round"; ctx.strokeStyle = "#fff"; ctx.stroke();
+      return [oy, oy + rh];
+    };
+    const brand = (y, align = "center", x = RW / 2) => { set(28, 800, 0.9, align); ctx.letterSpacing = "4px"; ctx.fillText("RUN LOG", x, y); ctx.letterSpacing = "0px"; };
+    const listRows = (list, y, size = 38, step = 70) => { for (const [name, best] of list) { set(size, 700, 1, "left"); ctx.fillText(clip(name, RW - 2 * RM - 280), RM + 20, y + size + 6);
+      set(size, 800, 1, "right"); ctx.fillText(best, RW - RM - 20, y + size + 6); y += step; } return y; };
+    const title = (y, align = "center", x = RW / 2, size = 64) => { fitText(card.title, size, 800, RW - 2 * RM, align); ctx.fillText(card.title, x, y + size);
+      set(Math.round(size * 0.56), 600, 0.85, align); ctx.fillText(card.when, x, y + size * 1.9); return y + size * 2.4; };
+    let top, bottom;
+    if (layout === "row") {
+      // small, along the bottom, so a photo shows: route, name and date, then the numbers in a row
+      const list = (card.list || []).slice(0, 3), H = (hasRoute ? 330 : 0) + 150 + list.length * 62 + (list.length ? 30 : 0) + 140;
+      let y = RH - 150 - H; top = y;
+      if (hasRoute) { route(RM, y, 420, 280, "left", 9); y += 330; }
+      y = title(y, "left", RM, 56) + 6;
+      y = listRows(list, y - 16, 34, 62) + (list.length ? 46 : 0);
+      const cw = (RW - 2 * RM) / card.stats.length;
+      card.stats.forEach(([k, v], i) => { set(26, 700, 0.85, "left"); spaced(k.toUpperCase(), RM + i * cw, y + 36); fitText(v, 62, 900, cw - 24, "left"); ctx.fillText(v, RM + i * cw, y + 108); });
+      y += 140; brand(sticker ? y + 40 : RH - 64, "right", RW - RM); bottom = sticker ? y + 60 : RH;
+    } else if (layout === "big") {
+      // one huge number, the rest small
+      const H = 160 + 360 + 120 + 80; let y = (RH - H) / 2 - 60; top = y;
+      set(36, 700, 0.9); ctx.fillText(clip(card.title, RW - 2 * RM), RW / 2, y + 40); set(30, 600, 0.75); ctx.fillText(card.when, RW / 2, y + 90); y += 160;
+      fitText(card.hero[0], 340, 900, RW - 2 * RM); ctx.letterSpacing = "-8px"; ctx.fillText(card.hero[0], RW / 2, y + 300); ctx.letterSpacing = "0px"; y += 360;
+      set(48, 800); spaced(card.hero[1].toUpperCase(), RW / 2, y + 30); y += 120;
+      set(44, 700, 0.95); ctx.fillText(card.line, RW / 2, y); y += 80;
+      brand(sticker ? y + 40 : RH - 80); bottom = sticker ? y + 70 : RH;
+    } else if (layout === "route" && hasRoute) {
+      // the route large, a line of numbers under it
+      let y = 260; top = y - 40;
+      set(36, 700, 0.9); ctx.fillText(clip(card.title, RW - 2 * RM), RW / 2, y); set(30, 600, 0.75); ctx.fillText(card.when, RW / 2, y + 50); y += 110;
+      const [, rb] = route(RM, y, RW - 2 * RM, 1080, "center", 16); y = rb + 110;
+      set(60, 900); ctx.fillText(card.stats[0][1], RW / 2, y); set(40, 700, 0.9); ctx.fillText(card.line, RW / 2, y + 70); y += 130;
+      brand(sticker ? y + 20 : RH - 80); bottom = sticker ? y + 50 : RH;
+      if (sticker) top = 220;
+    } else if (layout === "card") {
+      // a rounded card: name, small route, the numbers in a grid
+      const list = (card.list || []).slice(0, 4), rh = hasRoute ? 360 : 0;
+      const H = 70 + 150 + (rh ? rh + 50 : 0) + list.length * 64 + (list.length ? 40 : 0) + 170 + 90, x = RM - 16, w = RW - 2 * (RM - 16);
+      let y = (RH - H) / 2; top = y; shadow(false);
+      ctx.fillStyle = photo ? "rgba(0,0,0,.42)" : sticker ? "rgba(0,0,0,.5)" : "rgba(255,255,255,.16)";
+      ctx.beginPath(); ctx.roundRect(x, y, w, H, 44); ctx.fill();
+      y += 70; set(30, 800, 0.85, "left"); spaced("RUN LOG", RM + 40, y); y += 20;
+      fitText(card.title, 56, 800, w - 100, "left"); ctx.fillText(card.title, RM + 40, y + 60); set(32, 600, 0.8, "left"); ctx.fillText(card.when, RM + 40, y + 108); y += 150;
+      if (rh) { ctx.fillStyle = "rgba(255,255,255,.08)"; ctx.beginPath(); ctx.roundRect(RM + 24, y, w - 80, rh, 28); ctx.fill(); route(RM + 64, y + 30, w - 160, rh - 60, "center", 10); y += rh + 50; }
+      for (const [name, best] of list) { set(34, 700, 1, "left"); ctx.fillText(clip(name, w - 340), RM + 40, y + 40); set(34, 800, 1, "right"); ctx.fillText(best, x + w - 56, y + 40); y += 64; }
+      if (list.length) y += 40;
+      const cw = (w - 80) / card.stats.length;
+      card.stats.forEach(([k, v], i) => { set(26, 700, 0.8, "left"); spaced(k.toUpperCase(), RM + 40 + i * cw, y + 30); fitText(v, 58, 900, cw - 20, "left"); ctx.fillText(v, RM + 40 + i * cw, y + 100); });
+      bottom = top + H;
+    } else {
+      // stacked: everything large and centred, measured first so it sits in the middle
+      const rows = card.list ? card.list.length + (card.more ? 1 : 0) : 0, routeH = hasRoute ? 620 : 0;
+      const H = 200 + (routeH ? routeH + 70 : 0) + rows * 70 + (rows ? 50 : 0) + card.stats.length * 210 + 90;
+      let y = Math.max(140, (RH - H) / 2); top = y;
+      y = title(y);
+      if (routeH) { route(RM + 40, y, RW - 2 * RM - 80, routeH); y += routeH + 70; }
+      if (rows) { y = listRows(card.list, y); if (card.more) { set(32, 600, 0.8); ctx.fillText(`and ${plural(card.more, "more exercise")}`, RW / 2, y + 40); y += 70; } y += 50; }
+      for (const [k, v] of card.stats) { set(32, 700, 0.85); spaced(k.toUpperCase(), RW / 2, y + 40); fitText(v, 104, 900, RW - 2 * RM); ctx.fillText(v, RW / 2, y + 150); y += 210; }
+      brand(sticker ? y + 50 : RH - 80); bottom = y + 90;
+    }
+    shadow(false);
+    return [top, bottom];
+  }
+  async function openShare(kind, x) {
+    const key = `${kind}:${x.id}`, card = shareCard(kind, x);
+    const photos = mediaOf(key).filter((m) => m.kind !== "video");
+    const layouts = SHARE_LAYOUTS.filter(([k]) => k !== "route" || card.track);
+    const p = openPanel("gshare"), sheet = p.firstElementChild;
+    sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Share</h3><span></span></header>
+      <div class="sh-body">
+        <div class="sh-prev"><canvas width="540" height="960" role="img" aria-label="The picture to share"></canvas></div>
+        <div class="sh-lbl">Layout</div>
+        <div class="sh-row sh-lays" role="group" aria-label="Layout">${layouts.map(([k, n], i) => `<button type="button" data-lay="${k}" class="${i ? "" : "on"}" aria-label="${n}"><canvas width="108" height="192"></canvas>${n}</button>`).join("")}</div>
+        <div class="sh-lbl">Background</div>
+        <div class="sh-row sh-bgs" role="group" aria-label="Background">
+          <button type="button" data-bg="sticker" class="on"><span class="sh-chk"></span>None</button>
+          ${SHARE_COLOURS.map((c, i) => `<button type="button" data-bg="c${i}"><span style="background:linear-gradient(135deg,${c[0]},${c[1]})"></span>Colour</button>`).join("")}
+          ${photos.map((m, i) => `<button type="button" data-bg="p${i}"><img src="${mediaSrc(m)}" alt="">Photo ${i + 1}</button>`).join("")}
+        </div>
+        <p class="hint sh-tip"></p>
+        <div class="sh-go"><button type="button" class="sh-copy" data-a="copy">Copy</button><button type="button" class="primary" data-a="share">Share</button></div>
+      </div>`;
+    const cv = sheet.querySelector(".sh-prev canvas"), tip = sheet.querySelector(".sh-tip"), imgs = {};
+    let bg = "sticker", lay = layouts[0][0], pts = null;
+    const bgNow = () => (bg[0] === "p" ? imgs[bg] : bg);
+    const hint = () => { tip.textContent = bg === "sticker" ? "See-through, to go on your own photo: tap Copy, then in an Instagram story tap the text tool and Paste. Or Share it to save it."
+      : "Share it to Instagram Stories, WhatsApp, Messages or Photos."; };
+    // the big preview, and each layout drawn small on the background you've picked
+    const paint = () => { const b = bgNow(); if (!b) return;
+      paintShare(cv, card, b, pts, lay);
+      sheet.querySelectorAll("[data-lay] canvas").forEach((c) => paintShare(c, card, b === "sticker" ? "c3" : b, pts, c.parentElement.dataset.lay)); };
+    const pick = async (v) => {
+      bg = v; sheet.querySelectorAll("[data-bg]").forEach((b) => b.classList.toggle("on", b.dataset.bg === v)); hint();
+      if (v[0] === "p" && !imgs[v]) imgs[v] = await new Promise((ok) => { const im = new Image();
+        im.onload = () => ok(im); im.onerror = () => ok(null); im.src = mediaSrc(photos[+v.slice(1)], true); });
+      if (bg === v) paint();
+    };
+    // full size to share; a sticker is cropped to what's drawn
+    const full = () => { const c = document.createElement("canvas"); c.width = RW; c.height = RH;
+      const [top, bottom] = paintShare(c, card, bgNow(), pts, lay);
+      if (bg !== "sticker") return c;
+      const k = document.createElement("canvas"), t = Math.max(0, top - 40); k.width = RW; k.height = Math.min(RH, bottom + 40) - t;
+      k.getContext("2d").drawImage(c, 0, -t); return k; };
+    const blobOf = () => new Promise((ok) => full().toBlob(ok, "image/png"));
+    const name = `run-log-${kind}-${dfmt(x.date, { year: "numeric", month: "2-digit", day: "2-digit" }).replace(/\D+/g, "-")}.png`;
+    p.addEventListener("click", async (e) => {
+      if (e.target === p || e.target.closest('[data-a="close"]')) return closePanel(p);
+      const b = e.target.closest("[data-bg]"); if (b) return pick(b.dataset.bg);
+      const l = e.target.closest("[data-lay]");
+      if (l) { lay = l.dataset.lay; sheet.querySelectorAll("[data-lay]").forEach((x) => x.classList.toggle("on", x === l)); return paint(); }
+      if (e.target.closest('[data-a="copy"]')) {
+        try { await navigator.clipboard.write([new ClipboardItem({ "image/png": blobOf() })]); tip.textContent = "Copied. Paste it into an Instagram story (tap the text tool, then Paste) or a message."; }
+        catch { tip.textContent = "This browser can't copy pictures: use Share instead."; }
+        return;
+      }
+      if (e.target.closest('[data-a="share"]')) {
+        const blob = await blobOf(), file = new File([blob], name, { type: "image/png" });
+        try { if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] }); } catch (err) { if (err.name === "AbortError") return; }
+        const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+    });
+    sheet.querySelector(".sh-copy").hidden = !(navigator.clipboard?.write && window.ClipboardItem);
+    hint(); paint();
+    if (card.track) try { const res = await fetch(`/api/tracks/${encodeURIComponent(card.track)}`); if (res.ok) { pts = await res.json(); paint(); } } catch {}
   }
   const pushOnNote = () => (state.push?.on ? ", and you'll get a notification" : ". Turn on notifications in More to hear when it is");
 

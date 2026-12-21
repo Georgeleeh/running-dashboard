@@ -405,6 +405,30 @@ reordering photos needs a connection.
 
 If uploads fail with "too big" behind a reverse proxy, raise its upload limit (in nginx, `client_max_body_size`).
 
+## Sharing a run, walk or gym session
+
+The share button (the box with an arrow, next to ✕) at the top of a run, walk or gym session makes a picture to post,
+like Strava's. Pick a **layout** and a **background** under the preview, in any combination; the layout thumbnails
+show each one on the background you've picked.
+
+Layouts:
+- **Stacked**: the name and date, the route, then distance, pace and time large, one under another.
+- **Along the bottom**: small, with the numbers in a row, so a photo shows.
+- **Big number**: the distance (or the weight lifted) huge, with pace and time in one line under it.
+- **Route** (runs and walks): the route large, with a line of numbers under it.
+- **Card**: everything in a rounded card, with the route in a panel and the numbers side by side.
+
+A gym session shows the top set of its first few exercises, and the time, volume and sets, in place of the route.
+
+Backgrounds:
+- **None**: see-through, cropped to the words and route, to go on a photo of your own. **Copy** it, then in an
+  Instagram story tap the text tool and **Paste**; or **Share** it to save it to Photos.
+- **Colour**: orange, blue, green or charcoal, as a full 1080×1920 picture, Instagram Stories size.
+- **Photo 1, 2…**: one of the photos on it, darkened a little where the words go.
+
+**Share** opens the phone's share sheet (Instagram Stories, WhatsApp, Messages, Save Image); where a browser can't share
+files it downloads the picture instead.
+
 ## Files
 
 - `login.py`: one-time interactive sign-in that saves tokens

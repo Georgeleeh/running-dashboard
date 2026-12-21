@@ -17,13 +17,9 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
   - Related fix: the session pop-up and README say "dumbbell moves count one dumbbell, as Hevy logs them", which
     isn't how you log them; volume and 1-rep max wording should say the logged (combined) weight is used.
 
-- [ ] **Shareable overlays, like Strava**
-  Make an image to share from a run or session: the stats (distance, time, pace, or exercises, volume), the route
-  line, over a photo from the session or a plain/transparent background for Instagram stories. Shared with the iPhone
-  share sheet (Web Share API with a file), or downloaded. Can use the run's photos (now in Run Log) for the "over a photo"
-  version; the transparent sticker version can come first.
-
 ## Done
+- [x] **Shareable pictures, like Strava**: a share button on runs, walks and gym sessions, making a see-through
+  sticker (copy and paste into an Instagram story), a colour picture or one over the run's photo, in five layouts.
 
 - [x] **Marathon pace check**: a card on Plan's carousel with your goal time against the prediction, recent long runs,
   faster sessions and what the goal needs; the goal is set in its pop-up.
