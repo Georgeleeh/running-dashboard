@@ -3486,18 +3486,33 @@
     const shown = Math.round((wt(kg) + per) * 2) / 2;
     return { kg: lb ? shown / LB : shown, step: `${per} ${wUnit()}${eq === "dumbbell" ? (dumbbells(name) === 2 ? ", 2 dumbbells" : ", 1 dumbbell") : ""}` };
   }
-  // last time's sets with the weights to try this time, or null when it's not time to go up: a working set short of
-  // its reps (the routine's target, or what your first set at that weight got), or one taken to failure
+  // double progression: stay at a weight until every working set gets its target reps, then go up. The target is
+  // the routine's reps, or the reps you were getting before you last went up (so 28 kg × 8 after 24 kg × 10 aims
+  // for 10 at 28 kg, not 8). Returns last time's sets as this time's hints: up a step ({up: true}), or the same
+  // weight with the target reps ({aim: reps}); null with nothing to go on.
   function nudge(name, notId, targets = []) {
-    const prev = lastSets(name, notId), isWork = (x) => (x.type || "normal") === "normal";
-    const work = prev.filter(isWork);
-    if (!work.length || prev.some((x) => x.type === "failure") || work.some((x) => !(x.kg > 0) || !(x.reps > 0))) return null;
-    const top = Math.max(...work.map((x) => x.kg)), atTop = work.filter((x) => Math.abs(x.kg - top) < 0.01);
-    const goal = (j) => targets[j] || atTop[0].reps;
-    if (prev.some((x, j) => isWork(x) && Math.abs(x.kg - top) < 0.01 && x.reps < goal(j))) return null;
-    const up = nextWeight(name, top); if (!up) return null;
-    const diff = up.kg - top;
-    return { step: up.step, sets: prev.map((x) => (isWork(x) ? { ...x, kg: x.kg + diff, up: true } : x)) };
+    const isWork = (x) => (x.type || "normal") === "normal";
+    // each session's top working weight and the reps of its first set at it, newest first
+    const hist = [];
+    for (const ss of allSessions().slice().reverse()) {
+      if (ss.id === notId) continue;
+      const e = (ss.exercises || []).find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const work = (e?.sets || []).filter((x) => isWork(x) && x.kg > 0 && x.reps > 0); if (!work.length) continue;
+      const top = Math.max(...work.map((x) => x.kg));
+      hist.push({ top, reps: work.find((x) => Math.abs(x.kg - top) < 0.01).reps });
+    }
+    const prev = lastSets(name, notId), work = prev.filter(isWork);
+    if (!hist.length || !work.length || work.some((x) => !(x.kg > 0) || !(x.reps > 0))) return null;
+    const top = Math.max(...work.map((x) => x.kg)), atTop = (x) => isWork(x) && Math.abs(x.kg - top) < 0.01;
+    let target = work.find(atTop).reps, k = 1;
+    while (k < hist.length && Math.abs(hist[k].top - top) < 0.01) k++;          // back past the sessions at this weight
+    if (k < hist.length && hist[k].top < top) target = Math.max(target, hist[k].reps);   // to the one before you went up
+    const goal = (j) => Math.max(targets[j] || 0, target);
+    const hit = !prev.some((x) => x.type === "failure") && prev.every((x, j) => !atTop(x) || x.reps >= goal(j));
+    const up = hit && nextWeight(name, top);
+    if (up) { const diff = up.kg - top; return { up: true, step: up.step, sets: prev.map((x) => (isWork(x) ? { ...x, kg: x.kg + diff, up: true } : x)) }; }
+    if (hit) return null;                                                        // nothing to step up to (bands, bodyweight…)
+    return { up: false, sets: prev.map((x, j) => (atTop(x) ? { ...x, reps: Math.max(x.reps, goal(j)), aim: goal(j) } : x)) };
   }
 
   // ----- data -----
@@ -3729,8 +3744,12 @@
       exercises: r ? r.exercises.map((e) => {
         const nd = nudge(e.name, null, e.sets.map((x) => x.reps)), prev = nd?.sets || lastSets(e.name);
         return { ...copy(e), sets: e.sets.map((x, j) => { const ph = { ...x, ...pickVals(prev[j] || {}, x) };
-          // the routine's weight, unless last time's went well and the next step up is heavier than it
-          if (prev[j]?.up && (x.type || "normal") === "normal" && (x.kg == null || prev[j].kg > x.kg + 0.01)) { ph.kg = prev[j].kg; ph.up = true; } else delete ph.up;
+          // last time's weight (a step up, or the same to aim for the reps) when it's at least the routine's
+          const n = prev[j];
+          if (nd && (n?.up || n?.aim) && (x.type || "normal") === "normal" && (x.kg == null || n.kg >= x.kg - 0.01)) {
+            ph.kg = n.kg; delete ph.up; delete ph.aim;
+            if (n.up) ph.up = true; else { ph.reps = n.reps; ph.aim = n.aim; }
+          } else { delete ph.up; delete ph.aim; }
           return { type: x.type, done: false, ph }; }) };
       }) : [] };
     keepLive(doc);
@@ -3807,10 +3826,13 @@
   }
   // under an exercise with suggestions: how much more, and why
   function upLine(e, prev, log) {
+    if (!log) return "";
+    const w = (k) => `${+wt(k).toFixed(1)} ${wUnit()}`;
     const j = e.sets.findIndex((x) => x.ph?.up && !x.done), d = j >= 0 && prev[j]?.kg ? e.sets[j].ph.kg - prev[j].kg : 0;
-    if (!log || !(d > 0)) return "";
-    const w = (k) => `${+wt(k).toFixed(1)} ${wUnit()}`, two = equipOf(e.name) === "dumbbell" && dumbbells(e.name) === 2;
-    return `<p class="gx-up">↑ You got all your reps last time, so try ${w(d)} more${two ? ` (${w(d / 2)} on each dumbbell)` : ""}. Type a weight to change it.</p>`;
+    if (d > 0) { const two = equipOf(e.name) === "dumbbell" && dumbbells(e.name) === 2;
+      return `<p class="gx-up">↑ You got all your reps last time, so try ${w(d)} more${two ? ` (${w(d / 2)} on each dumbbell)` : ""}. Type a weight to change it.</p>`; }
+    const a = e.sets.find((x) => x.ph?.aim && !x.done);
+    return a ? `<p class="gx-aim">Stay at ${w(a.ph.kg)} and aim for ${a.ph.aim} reps on each set: once you get them all, it'll suggest going up.</p>` : "";
   }
   function exBlock(doc, e, i) {
     const cols = KIND_COLS[e.kind] || KIND_COLS.weight, prev = doc.mode === "routine" ? [] : lastSets(e.name, doc.id), log = doc.mode === "log";

@@ -8,8 +8,8 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
   A page with all the year's routes on one map, building up month by month as it opens.
 
 ## Done
-- [x] **Progress nudges in the logger**: after a session where every working set got its reps, the next step up in
-  each weight box (dumbbells 2 kg each, so 4 kg for a logged pair; a per-exercise one-or-two dumbbell setting).
+- [x] **Progress nudges in the logger** (double progression): stay at a weight until every working set gets its
+  target reps, then the next step up in each weight box (dumbbells 2 kg each, so 4 kg for a logged pair; a per-exercise one-or-two dumbbell setting).
 - [x] **Shareable pictures, like Strava**: a share button on runs, walks and gym sessions, making a see-through
   sticker (copy and paste into an Instagram story), a colour picture or one over the run's photo, in five layouts.
 

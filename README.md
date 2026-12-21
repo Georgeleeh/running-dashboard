@@ -606,9 +606,14 @@ The **Workout** tab records gym sessions in Run Log itself, so you don't need He
   for its type or to remove it, *Previous* to copy last time, ⋯ on an exercise to reorder, replace, superset or
   remove it, and **+ Add exercise** to pick from the list (search, filter by muscle, or create your own). ⌄ minimises
   it while you look at something else.
-- **Progress nudges**: when every working set of an exercise got its reps last time (the routine's target reps, or
-  what your first set at that weight got) and none was taken to failure, its weight boxes suggest the next step up,
-  in blue with an ↑ (tick ✓ on an empty box to use it, or type your own), with a line under the name saying how much.
+- **Progress nudges** (double progression): you stay at a weight until every working set gets its target reps,
+  then go up a step.
+  - The target is the routine's reps, or the reps you were getting before you last went up, whichever is more. So
+    after 24 kg × 10, a first go at 28 kg × 8 aims for 10 at 28 kg next time: the boxes show 28 kg and 10 reps, with
+    a line saying so (even if the routine still says 24 kg, or you updated it to 28 × 8).
+  - When every working set got its target and none was taken to failure, the weight boxes suggest the next step up,
+    in blue with an ↑, with a line under the name saying how much. Tick ✓ on an empty box to use what it shows, or
+    type your own.
   The steps go by the equipment in the exercise's name:
   - **Dumbbell**: 2 kg (5 lb) per dumbbell. Two-dumbbell moves go up 4 kg, because you log the pair's combined
     weight; moves done with one (single-arm or single-leg names, goblet squats, pullovers) go up 2 kg. If it's got one

@@ -1222,3 +1222,4 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 /* progress nudges: a heavier weight to try, in the accent colour */
 .gs input.up::placeholder { color: var(--accent); opacity: 1; font-weight: 650; }
 .gx-up { margin: 2px 0 6px; font-size: 13px; color: var(--accent); }
+.gx-aim { margin: 2px 0 6px; font-size: 13px; color: var(--text-secondary); }
