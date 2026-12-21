@@ -206,7 +206,7 @@ def _upsert(lst: list[dict], item: dict) -> None:
 
 
 def apply(op: str, body: dict) -> dict:
-    """One change from the app: save-routine, delete-routine, save-workout, delete-workout, save-exercise."""
+    """One change from the app: save-routine, delete-routine, save-workout, delete-workout, save-exercise, set-dumbbells."""
     with _lock:
         data = _read()
         out: dict = {}
@@ -225,6 +225,12 @@ def apply(op: str, body: dict) -> dict:
             out = {"workout": w}
         elif op == "delete-workout":
             data["workouts"] = [w for w in data["workouts"] if w["id"] != body.get("id")]
+        elif op == "set-dumbbells":                   # a dumbbell move done with one dumbbell or two (for the weight to add)
+            name, n = _text(body.get("name"), 100), body.get("n")
+            if not name or n not in (1, 2):
+                raise ValueError("say one dumbbell or two")
+            data.setdefault("dumbbells", {})[name.lower()] = n
+            out = {"dumbbells": data["dumbbells"]}
         elif op == "save-exercise":
             name = _text(body.get("name"), 100)
             if not name:
@@ -260,7 +266,7 @@ def payload() -> dict:
     for r in data["routines"]:              # routines saved before an exercise's kind was put right
         for e in r["exercises"]:
             e["kind"] = fix_kind(e["name"], e.get("kind"))
-    return {"routines": data["routines"], "exercises": library(data), "groups": GROUPS}
+    return {"routines": data["routines"], "exercises": library(data), "groups": GROUPS, "dumbbells": data.get("dumbbells", {})}
 
 
 def workouts() -> list[dict]:

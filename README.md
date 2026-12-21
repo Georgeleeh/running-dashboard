@@ -581,8 +581,8 @@ effect and calories; one that isn't still shows, marked **Hevy only** or **Watch
 Garmin Connect it also posts its own copy of each workout there (no heart rate); those copies are recognised and
 folded into the same session rather than counted twice.
 
-Volume is weight × reps over working sets (warm-ups and gym cardio like the elliptical don't count; dumbbell moves
-count one dumbbell, as Hevy logs them). The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
+Volume is weight × reps over working sets (warm-ups and gym cardio like the elliptical don't count), using the weight
+as you logged it: if you log the pair of dumbbells' combined weight (2 × 14 kg as 28 kg), that's what counts. The estimated 1-rep max uses the Epley formula on sets of 12 reps or fewer.
 
 A session with sets also shows **Muscles worked**: a front and back body map, shaded deeper for the muscles that
 got more sets, with the most-worked ones listed. Each exercise's muscles come from its name (a Romanian deadlift
@@ -606,6 +606,17 @@ The **Workout** tab records gym sessions in Run Log itself, so you don't need He
   for its type or to remove it, *Previous* to copy last time, ⋯ on an exercise to reorder, replace, superset or
   remove it, and **+ Add exercise** to pick from the list (search, filter by muscle, or create your own). ⌄ minimises
   it while you look at something else.
+- **Progress nudges**: when every working set of an exercise got its reps last time (the routine's target reps, or
+  what your first set at that weight got) and none was taken to failure, its weight boxes suggest the next step up,
+  in blue with an ↑ (tick ✓ on an empty box to use it, or type your own), with a line under the name saying how much.
+  The steps go by the equipment in the exercise's name:
+  - **Dumbbell**: 2 kg (5 lb) per dumbbell. Two-dumbbell moves go up 4 kg, because you log the pair's combined
+    weight; moves done with one (single-arm or single-leg names, goblet squats, pullovers) go up 2 kg. If it's got one
+    wrong, ⋯ on the exercise has **I use one dumbbell for this** (or two), which is saved for that exercise.
+  - **Kettlebell**: the next common size (16 → 20 kg).
+  - **Barbell, machine, cable and anything else**: 2.5 kg (5 lb).
+  - Assisted machines, bands and bodyweight moves get no nudge. Warm-ups keep last time's weight, and a weight a
+    routine sets is used when it's already heavier than the suggestion.
 - To reorder exercises, as in Hevy, hold an exercise's name for a moment: the exercises fold to one line each, drag
   the one you're holding to where it goes and let go. **Reorder exercises** in its ⋯ menu shows the same list to
   drag at leisure, then **Done**. The same works when editing a routine or a saved workout.

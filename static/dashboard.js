@@ -3068,7 +3068,7 @@
       ${sessionActions(s)}
       <p class="foot">${[s.hevy && (s.source === "app" ? "Sets logged in Run Log" : "Sets from Hevy"), s.garmin_id && `heart rate from your watch (${garminLink(s.garmin_id, "open in Garmin Connect ↗")})`,
         s.hevy_garmin_id && `Hevy's own copy in Garmin is ${garminLink(s.hevy_garmin_id, "here ↗")} (it has no heart rate)`].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase())}${
-        s.volume_kg ? ". Volume is weight × reps over working sets; dumbbell moves count one dumbbell, as Hevy logs them" : ""}.${
+        s.volume_kg ? ". Volume is weight × reps over working sets, with the weight as you logged it (both dumbbells, when you log the pair)" : ""}.${
         Object.keys(before).length || (s.exercises || []).some((e) => e.sets.some(e1rm)) ? " ≈ is an estimated 1-rep max (Epley, sets of 12 reps or fewer)." : ""}</p>`;
     $("#wkt-body").dataset.sid = s.id;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
@@ -3469,6 +3469,37 @@
     return [];
   }
 
+  // ----- progress nudges: when every working set hit its reps last time, a little more weight this time -----
+  const KB_KG = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 44, 48];
+  const equipOf = (name) => (/\(([^)]+)\)\s*$/.exec(name)?.[1] || "").toLowerCase();
+  // one dumbbell or two: single-arm and single-leg moves, goblet squats and pullovers hold one; your setting wins
+  const ONE_DB = /single[- ]?(arm|leg)|one[- ]?(arm|leg)|unilateral|goblet|pullover|\b1[- ]?arm\b/i;
+  const dumbbells = (name) => state.gym?.dumbbells?.[name.toLowerCase()] || (ONE_DB.test(name) ? 1 : 2);
+  // how much more, in your units: dumbbells 2 kg (5 lb) each, so 4 kg on a two-dumbbell move as you log the pair;
+  // kettlebells the next common size; anything else 2.5 kg (5 lb). Assisted machines (lighter is harder), bands and
+  // bodyweight get none.
+  function nextWeight(name, kg) {
+    const eq = equipOf(name), lb = wUnit() === "lb";
+    if (!kg || /assist|band|bodyweight/.test(eq) || /assisted/i.test(name)) return null;
+    if (eq === "kettlebell") { const n = KB_KG.find((k) => k > kg + 0.01); return n ? { kg: n, step: `${+wt(n - kg).toFixed(1)} ${wUnit()}` } : null; }
+    const per = eq === "dumbbell" ? (lb ? 5 : 2) * dumbbells(name) : lb ? 5 : 2.5;
+    const shown = Math.round((wt(kg) + per) * 2) / 2;
+    return { kg: lb ? shown / LB : shown, step: `${per} ${wUnit()}${eq === "dumbbell" ? (dumbbells(name) === 2 ? ", 2 dumbbells" : ", 1 dumbbell") : ""}` };
+  }
+  // last time's sets with the weights to try this time, or null when it's not time to go up: a working set short of
+  // its reps (the routine's target, or what your first set at that weight got), or one taken to failure
+  function nudge(name, notId, targets = []) {
+    const prev = lastSets(name, notId), isWork = (x) => (x.type || "normal") === "normal";
+    const work = prev.filter(isWork);
+    if (!work.length || prev.some((x) => x.type === "failure") || work.some((x) => !(x.kg > 0) || !(x.reps > 0))) return null;
+    const top = Math.max(...work.map((x) => x.kg)), atTop = work.filter((x) => Math.abs(x.kg - top) < 0.01);
+    const goal = (j) => targets[j] || atTop[0].reps;
+    if (prev.some((x, j) => isWork(x) && Math.abs(x.kg - top) < 0.01 && x.reps < goal(j))) return null;
+    const up = nextWeight(name, top); if (!up) return null;
+    const diff = up.kg - top;
+    return { step: up.step, sets: prev.map((x) => (isWork(x) ? { ...x, kg: x.kg + diff, up: true } : x)) };
+  }
+
   // ----- data -----
   const loadGym = () => fetch("/api/gym").then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
     .then((b) => { state.gym = b; for (const it of outbox) if (it.kind === "gym") gymLocal(it.op, it.body, false); render(); })
@@ -3479,6 +3510,7 @@
     const g = state.gym; if (!g) return;
     if (op === "save-routine") { const i = g.routines.findIndex((r) => r.id === body.id); if (i < 0) g.routines.push(body); else g.routines[i] = body; }
     if (op === "delete-routine") g.routines = g.routines.filter((r) => r.id !== body.id);
+    if (op === "set-dumbbells") (g.dumbbells ||= {})[body.name.toLowerCase()] = body.n;
     if (op === "save-exercise") { g.exercises = g.exercises.filter((e) => e.name.toLowerCase() !== body.name.toLowerCase()); g.exercises.push(body); g.exercises.sort((a, b) => a.name.localeCompare(b.name)); }
     if (withSessions && (op === "save-workout" || op === "delete-workout")) sessionLocal(state.data, op, body);
   }
@@ -3695,8 +3727,11 @@
     const doc = { mode: "log", id: `gym-${dayKey(now).replace(/-/g, "")}${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`, start: now.getTime(),
       routine_id: r?.id || null, title: r?.name || "", description: "", rest: null,
       exercises: r ? r.exercises.map((e) => {
-        const prev = lastSets(e.name);
-        return { ...copy(e), sets: e.sets.map((x, j) => ({ type: x.type, done: false, ph: { ...x, ...pickVals(prev[j] || {}, x) } })) };
+        const nd = nudge(e.name, null, e.sets.map((x) => x.reps)), prev = nd?.sets || lastSets(e.name);
+        return { ...copy(e), sets: e.sets.map((x, j) => { const ph = { ...x, ...pickVals(prev[j] || {}, x) };
+          // the routine's weight, unless last time's went well and the next step up is heavier than it
+          if (prev[j]?.up && (x.type || "normal") === "normal" && (x.kg == null || prev[j].kg > x.kg + 0.01)) { ph.kg = prev[j].kg; ph.up = true; } else delete ph.up;
+          return { type: x.type, done: false, ph }; }) };
       }) : [] };
     keepLive(doc);
     openLogger();
@@ -3770,6 +3805,13 @@
         <button type="button" data-a="rest-less">−15</button><button type="button" data-a="rest-more">+15</button><button type="button" class="gp-go" data-a="rest-skip">Skip</button></div>` : ""}`;
     tickGym();
   }
+  // under an exercise with suggestions: how much more, and why
+  function upLine(e, prev, log) {
+    const j = e.sets.findIndex((x) => x.ph?.up && !x.done), d = j >= 0 && prev[j]?.kg ? e.sets[j].ph.kg - prev[j].kg : 0;
+    if (!log || !(d > 0)) return "";
+    const w = (k) => `${+wt(k).toFixed(1)} ${wUnit()}`, two = equipOf(e.name) === "dumbbell" && dumbbells(e.name) === 2;
+    return `<p class="gx-up">↑ You got all your reps last time, so try ${w(d)} more${two ? ` (${w(d / 2)} on each dumbbell)` : ""}. Type a weight to change it.</p>`;
+  }
   function exBlock(doc, e, i) {
     const cols = KIND_COLS[e.kind] || KIND_COLS.weight, prev = doc.mode === "routine" ? [] : lastSets(e.name, doc.id), log = doc.mode === "log";
     let n = 0;
@@ -3781,7 +3823,8 @@
         <button type="button" class="gs-t" data-a="set-type" aria-label="Set ${j + 1}, ${SET_NAME[x.type]}: change">${label}</button>
         ${doc.mode === "routine" ? "" : `<button type="button" class="gs-prev" data-a="fill" ${prev[j] ? "" : "disabled"}>${prev[j] ? setTxt(prev[j], e.kind) || "–" : "–"}</button>`}
         ${cols.map((c) => `<input data-c="${c}" inputmode="${c === "reps" ? "numeric" : c === "s" ? "text" : "decimal"}" autocomplete="off"
-          aria-label="${colHead(c)}, set ${j + 1}" value="${showVal(c, x[c])}" placeholder="${showVal(c, ph[c] ?? (doc.mode === "routine" ? null : prev[j]?.[c])) || (c === "s" ? "0:00" : "–")}">`).join("")}
+          aria-label="${colHead(c)}, set ${j + 1}${c === "kg" && ph.up && log ? ": up from last time" : ""}" value="${showVal(c, x[c])}"${c === "kg" && ph.up && log ? ' class="up"' : ""}
+          placeholder="${c === "kg" && ph.up && log ? "↑" : ""}${showVal(c, ph[c] ?? (doc.mode === "routine" ? null : prev[j]?.[c])) || (c === "s" ? "0:00" : "–")}">`).join("")}
         ${log ? `<button type="button" class="gs-ok" data-a="tick" aria-label="Set ${j + 1} done" aria-pressed="${!!x.done}">✓</button>` : ""}</div>`;
     }).join("");
     const ssIds = [...new Set(doc.exercises.map((x) => x.superset).filter((v) => v != null))];
@@ -3789,6 +3832,7 @@
     return `<section class="gx" data-i="${i}">
       <div class="gx-h">${avatar(e.group)}<button type="button" class="gx-name" data-a="history">${escapeHtml(e.name)}</button>${ss}
         <button type="button" class="gx-more" data-a="ex-menu" aria-label="Options for ${escapeHtml(e.name)}">⋯</button></div>
+      ${upLine(e, prev, log)}
       <textarea class="gx-notes" data-f="notes" rows="1" placeholder="Add notes here…">${escapeHtml(e.notes || "")}</textarea>
       <label class="gx-rest">Rest timer <select data-f="rest_s">${REST_CHOICES.concat(REST_CHOICES.includes(e.rest_s) ? [] : [e.rest_s]).map((s) =>
         `<option value="${s}" ${s === (e.rest_s || 0) ? "selected" : ""}>${restTxt(s)}</option>`).join("")}</select></label>
@@ -3876,11 +3920,17 @@
         doc.exercises.length > 1 && { label: "Reorder exercises", value: "reorder" },
         { label: "Replace exercise", value: "replace" },
         inSs ? { label: "Remove from superset", value: "unss" } : next && { label: `Superset with ${next.name}`, value: "ss" },
+        equipOf(ex.name) === "dumbbell" && { label: dumbbells(ex.name) === 2 ? "I use one dumbbell for this" : "I use two dumbbells for this", value: "db" },
         { label: "Remove exercise", value: "rm", danger: true }].filter(Boolean));
       if (v === "reorder") return reorderExercises(p);
       if (v === "rm") doc.exercises.splice(i, 1);
       if (v === "ss") { const id = next.superset ?? `s${Date.now() % 1e6}`; ex.superset = id; next.superset = id; }
       if (v === "unss") ex.superset = null;
+      if (v === "db") {                         // and this workout's suggestions follow
+        await gymSave("set-dumbbells", { name: ex.name, n: dumbbells(ex.name) === 2 ? 1 : 2 });
+        const nd = doc.mode === "log" && nudge(ex.name, doc.id);
+        ex.sets.forEach((x, j) => { if (x.ph?.up) { const s2 = nd?.sets?.[j]; if (s2?.up) x.ph.kg = s2.kg; } });
+      }
       if (v === "replace") {
         const [name] = await pickExercises(false);
         if (name) doc.exercises[i] = { ...newExercise(doc, name), notes: ex.notes, superset: ex.superset };
@@ -3901,7 +3951,7 @@
   }
   // an exercise as it's added: as many sets as last time, with last time's numbers to beat
   function newExercise(doc, name) {
-    const info = exInfo(name), prev = lastSets(name, doc.id).filter(working);
+    const info = exInfo(name), prev = ((doc.mode === "log" && nudge(name, doc.id)?.sets) || lastSets(name, doc.id)).filter(working);
     const sets = (prev.length ? prev : [{}]).map((x) => doc.mode === "routine"
       ? { type: "normal", ...Object.fromEntries(["kg", "reps", "s", "km"].filter((c) => x[c] != null).map((c) => [c, x[c]])) }
       : { type: "normal", ph: { ...x }, ...(doc.mode === "edit" ? { done: true } : {}) });

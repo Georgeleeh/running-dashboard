@@ -4,20 +4,12 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 
 ## Up next
 
-- [ ] **Progress nudges in the logger**
-  When every working set of an exercise hit its reps last time, suggest a bit more weight, shown in that set's
-  placeholder (with a small "↑" so it's clear it's a suggestion, not last time's number).
-  - Steps depend on the equipment in the name: barbell and machine +2.5 kg; **dumbbells +2 kg per dumbbell**;
-    kettlebells to the next common size.
-  - **Dumbbell weights are logged as the combined weight when using two** (2 × 14 kg is logged as 28 kg), so a
-    two-dumbbell move goes up 4 kg (2 kg each) and a single-dumbbell move 2 kg. We'll need a way to tell which an
-    exercise is: single-arm or single-leg names (e.g. "Single Leg Romanian Deadlift") are one dumbbell; otherwise
-    assume two, with a per-exercise setting to correct it.
-  - Only nudge on ordinary working sets (not warm-ups or drop sets), and not after a set marked as failure.
-  - Related fix: the session pop-up and README say "dumbbell moves count one dumbbell, as Hevy logs them", which
-    isn't how you log them; volume and 1-rep max wording should say the logged (combined) weight is used.
+- [ ] **Year in review: a map of everywhere you ran**
+  A page with all the year's routes on one map, building up month by month as it opens.
 
 ## Done
+- [x] **Progress nudges in the logger**: after a session where every working set got its reps, the next step up in
+  each weight box (dumbbells 2 kg each, so 4 kg for a logged pair; a per-exercise one-or-two dumbbell setting).
 - [x] **Shareable pictures, like Strava**: a share button on runs, walks and gym sessions, making a see-through
   sticker (copy and paste into an Instagram story), a colour picture or one over the run's photo, in five layouts.
 

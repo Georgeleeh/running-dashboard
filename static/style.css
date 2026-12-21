@@ -1218,3 +1218,7 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .sh-go { display: flex; gap: 10px; }
 .sh-go button { flex: 1; font: inherit; font-weight: 650; font-size: 16px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); cursor: pointer; }
 .sh-go button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* progress nudges: a heavier weight to try, in the accent colour */
+.gs input.up::placeholder { color: var(--accent); opacity: 1; font-weight: 650; }
+.gx-up { margin: 2px 0 6px; font-size: 13px; color: var(--accent); }
