@@ -1265,6 +1265,170 @@
       b.dataset.act === "default" ? { default: true } : { retired: b.dataset.act === "retire" });
   });
 
+  // ---------- run analysis: pace, heart rate, height, gradient and cadence through a run (streams.py) ----------
+  // The charts share one axis (distance or time) and one marker, with the numbers at the marker in a line on top. A
+  // workout's steps, as the watch recorded them, are shaded behind, with each step's target pace boxed on the pace chart.
+  const RA_STEP = { warmup: "Warm up", interval: "Effort", recovery: "Recovery", rest: "Rest", cooldown: "Cool down" };
+  const raCls = (k) => (k === "interval" ? "hard" : k === "recovery" || k === "rest" ? "rec" : "easy");
+  const canAnalyse = (r) => r.source !== "strava" && !r.manual && !r.pending;
+  const analysisRow = (r) => (canAnalyse(r) ? `<button type="button" class="w-ideas-row ra-open" id="ra-open">
+      <svg class="wr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+      <span class="wr-text"><b>Run analysis</b><small>Pace, heart rate, hills, splits and intervals</small></span>
+      <svg class="wr-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>` : "");
+  async function openAnalysis(r) {
+    const p = openPanel("granal"), sheet = p.firstElementChild, back = document.activeElement;
+    sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Run analysis</h3><span></span></header>
+      <div class="gp-body"><p class="ra-sub"><b>${r.label}</b> ${dfmt(r.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</p>
+        <div class="ra-main"><p class="empty" role="status">Loading this run… The first time, it's fetched from Garmin, which can take a little while.</p></div></div>`;
+    const main = sheet.querySelector(".ra-main");
+    let redraw = null, D = null;
+    const onSize = () => redraw?.();
+    const close = () => { removeEventListener("resize", onSize); removeEventListener("keydown", onKey, true); closePanel(p); back?.focus?.(); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopImmediatePropagation(); close(); } };      // closes this, not the run under it
+    addEventListener("resize", onSize); addEventListener("keydown", onKey, true);
+    p.addEventListener("click", (e) => { if (e.target === p || e.target.closest('[data-a="close"]')) close(); });
+    sheet.querySelector('[data-a="close"]').focus();
+    try {
+      const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/detail`), out = await res.json();
+      if (!res.ok) throw new Error(out.error || res.statusText);
+      D = out;
+    } catch (e) { if (p.isConnected) main.innerHTML = `<p class="empty">${escapeHtml(e instanceof TypeError ? "Couldn't reach the server." : e.message)}</p>`; return; }
+    if (!p.isConnected) return;
+
+    const U = perUnit(), u = state.unit, n = D.t.length, end = D.t[n - 1], metres = D.d[n - 1];
+    const ft = state.unit === "km" ? 1 : 3.28084, hu = state.unit === "km" ? "m" : "ft";
+    const lerp = (xs, ys, v) => { let a = 0, b = xs.length - 1; if (v <= xs[0]) return ys[0]; if (v >= xs[b]) return ys[b];
+      while (b - a > 1) { const m = (a + b) >> 1; if (xs[m] <= v) a = m; else b = m; }
+      return ys[a] + (ys[b] - ys[a]) * ((v - xs[a]) / Math.max(1e-9, xs[b] - xs[a])); };
+    const dAt = (t) => lerp(D.t, D.d, t), tAt = (m) => lerp(D.d, D.t, m);
+    const pace = D.speed.map((v) => (v > 0.5 ? U / v : null));
+    const up = D.alt ? D.alt.map((a) => (a == null ? null : a * ft)) : null;
+    // a stretch of the run, a to b in seconds: its distance, pace, heart rate and change in height
+    const part = (a, b) => {
+      const m = dAt(b) - dAt(a), h = D.hr ? D.hr.filter((x, i) => x && D.t[i] >= a && D.t[i] <= b) : [];
+      return { a, b, m, s: b - a, pace: m > 1 ? (b - a) / (m / U) : null, hr: h.length ? h.reduce((x, y) => x + y, 0) / h.length : null,
+        climb: up ? lerp(D.t, up, b) - lerp(D.t, up, a) : null };
+    };
+    const steps = D.steps || [], reps = steps.filter((s) => s.kind === "interval").length;
+    let rep = 0;
+    for (const s of steps) { if (s.kind === "interval") s.name = reps > 1 ? `Rep ${++rep}` : "Effort"; else s.name = RA_STEP[s.kind]; }
+    let by = "d", bands = steps.length > 0, at = null;
+
+    const bpm = (h) => (h ? `${Math.round(h)}` : "–"), climb = (c) => (c == null ? "–" : `${Math.round(c) > 0 ? "+" : Math.round(c) < 0 ? "−" : ""}${Math.abs(Math.round(c))}`);
+    const stepTable = steps.length ? `<h4 class="r-h4">Intervals${D.workout ? ` · ${escapeHtml(D.workout)}` : ""}</h4><div class="ra-scroll"><table class="ra-t"><thead><tr><th>Step</th><th>${u}</th><th>Time</th><th>/${u}</th>${D.hr ? "<th>bpm</th>" : ""}</tr></thead><tbody>${steps.map((s) => {
+      const x = part(s.a, s.b), fast = s.fast ? U / s.fast : null, slow = s.slow ? U / s.slow : null;
+      const off = !fast || !slow || !x.pace ? "" : x.pace < fast - 1 ? `${fmtPace(fast - x.pace)} faster` : x.pace > slow + 1 ? `${fmtPace(x.pace - slow)} slower` : "on target";
+      return `<tr><td><i class="ra-key ${raCls(s.kind)}"></i>${s.name}${fast && slow ? `<small>target ${fmtPace(fast)}–${fmtPace(slow)} · ${off}</small>` : ""}</td><td>${(x.m / U).toFixed(2)}</td><td>${fmtDur(x.s)}</td><td>${fmtPace(x.pace ?? NaN)}</td>${D.hr ? `<td>${bpm(x.hr)}</td>` : ""}</tr>`; }).join("")}</tbody></table></div>` : "";
+    // each kilometre or mile, with a bar for its speed
+    const splits = [];
+    for (let m = 0; m < metres - 0.02 * U; m += U) splits.push({ n: splits.length + 1, ...part(tAt(m), m + U <= metres ? tAt(m + U) : end) });
+    const quick = Math.min(...splits.map((x) => x.pace || Infinity));
+    const splitTable = `<h4 class="r-h4">Splits</h4><div class="ra-scroll"><table class="ra-t"><thead><tr><th>${u}</th><th>/${u}</th><th class="ra-barh"></th>${D.hr ? "<th>bpm</th>" : ""}${up ? `<th>${hu}</th>` : ""}</tr></thead><tbody>${splits.map((x) =>
+      `<tr><td>${x.m > U * 0.995 ? x.n : (x.m / U).toFixed(2)}</td><td>${fmtPace(x.pace ?? NaN)}</td><td class="ra-barh"><i style="width:${x.pace ? ((quick / x.pace) * 100).toFixed(1) : 0}%"></i></td>${D.hr ? `<td>${bpm(x.hr)}</td>` : ""}${up ? `<td>${climb(x.climb)}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+      ${up ? `<p class="ra-note">${hu} is the height gained or lost from one end of the split to the other.</p>` : ""}`;
+    // seconds each point stands for, for time in zones and on hills
+    const secs = D.t.map((t, i) => ((D.t[i + 1] ?? t) - (D.t[i - 1] ?? t)) / 2);
+    const zoneBox = D.hr && D.zones ? (() => {
+      const z = [0, 0, 0, 0, 0]; let below = 0;
+      D.hr.forEach((h, i) => { if (!h) return; const k = D.zones.filter((f) => h >= f).length; if (k) z[k - 1] += secs[i]; else below += secs[i]; });
+      return `<h4 class="r-h4">Heart rate zones</h4><div class="zones" role="img" aria-label="Time in heart rate zones">${z.map((v, i) => (v >= 1 ? `<i class="z${i + 1}" style="flex:${v}"></i>` : "")).join("")}</div>
+        <div class="z-legend">${z.map((v, i) => `<span><i class="z${i + 1}"></i>Z${i + 1} ${v >= 1 ? fmtDur(v) : "–"}</span>`).join("")}</div>
+        <p class="ra-note">Zones start at ${D.zones.join(", ")} bpm: your zones on Garmin now.${below >= 30 ? ` ${fmtDur(below)} was below zone 1.` : ""}</p>`; })() : "";
+    const hillBox = D.grade ? (() => {
+      const rows = [["Uphill", "2% or steeper", (g) => g >= 2], ["Flat", "under 2%", (g) => Math.abs(g) < 2], ["Downhill", "2% or steeper", (g) => g <= -2]].map(([name, sub, is]) => {
+        let s = 0, m = 0, hs = 0, h = 0;
+        D.grade.forEach((g, i) => { if (!is(g)) return; s += secs[i]; m += secs[i] * D.speed[i]; if (D.hr?.[i]) { h += D.hr[i] * secs[i]; hs += secs[i]; } });
+        return `<tr><td>${name}<small>${sub}</small></td><td>${(m / U).toFixed(2)}</td><td>${s >= 5 && m > 1 ? fmtPace(s / (m / U)) : "–"}</td>${D.hr ? `<td>${bpm(hs && h / hs)}</td>` : ""}</tr>`; });
+      return `<h4 class="r-h4">Hills</h4><div class="ra-scroll"><table class="ra-t"><thead><tr><th>Ground</th><th>${u}</th><th>/${u}</th>${D.hr ? "<th>bpm</th>" : ""}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`; })() : "";
+
+    const CH = [
+      { k: "pace", name: "Pace", unit: `min/${u}`, ys: pace, cls: "s-pace", h: 150, fmt: fmtPace },
+      D.hr && { k: "hr", name: "Heart rate", unit: "bpm", ys: D.hr, cls: "s-hr", h: 130, fmt: (v) => Math.round(v) },
+      up && { k: "alt", name: "Height", unit: hu, ys: up, cls: "s-alt", h: 90, fmt: (v) => Math.round(v), fill: true },
+      D.grade && { k: "grade", name: "Gradient", unit: "%", ys: D.grade, cls: "s-grade", h: 90, fmt: (v) => +v.toFixed(1), zero: true },
+      D.cad && { k: "cad", name: "Cadence", unit: "steps a minute", ys: D.cad, cls: "s-cad", h: 100, fmt: (v) => Math.round(v) },
+    ].filter(Boolean);
+    main.innerHTML = `${r.pace_excluded ? `<p class="ra-note">You've left this run out of your pace stats, so its pace and distance may be off.</p>` : ""}
+      <div class="ra-ctl"><div class="seg small" role="group" aria-label="Along the bottom"><button type="button" data-by="d" class="on">Distance</button><button type="button" data-by="t">Time</button></div>
+        ${steps.length ? `<label class="ra-tog"><input type="checkbox" checked> Show intervals</label>` : ""}</div>
+      ${steps.length ? `<div class="ra-legend">${[...new Map(steps.map((s) => [raCls(s.kind), { easy: "Warm up / cool down", hard: "Effort", rec: "Recovery" }[raCls(s.kind)]]))].map(([c, t]) => `<span><i class="ra-key ${c}"></i>${t}</span>`).join("")}${steps.some((s) => s.fast && s.slow) ? `<span><i class="ra-key target"></i>Target pace</span>` : ""}</div>` : ""}
+      <div class="ra-read" aria-live="off"></div>
+      <div class="ra-charts" tabindex="0" role="group" aria-label="Charts through the run. Left and right arrows move the marker.">${CH.map((c) => `<figure class="ra-c"><figcaption><b>${c.name}</b> ${c.unit}</figcaption><div class="chart" data-k="${c.k}"></div></figure>`).join("")}</div>
+      ${stepTable}${splitTable}${zoneBox}${hillBox}`;
+    const read = main.querySelector(".ra-read"), charts = main.querySelector(".ra-charts"), P = { l: 38, r: 8, t: 6, b: 20 };
+    const xs = () => (by === "d" ? D.d : D.t), xMax = () => xs()[n - 1];
+    let W = 0;
+    const X = (v) => P.l + (W - P.l - P.r) * (v / xMax()), xOf = (t) => X(by === "d" ? dAt(t) : t);
+    const mark = (i) => {
+      at = i;
+      const cell = (k, v) => `<span><small>${k}</small><b>${v}</b></span>`;
+      const s = i == null ? null : steps.find((q) => D.t[i] >= q.a && D.t[i] < q.b), all = part(0, end);
+      read.innerHTML = i == null
+        ? cell("Whole run", `${dist(r.distance_m || metres, 2)} ${u}`) + cell("Pace", fmtPace(r.duration_s && r.distance_m ? paceSec(r) : all.pace)) + (D.hr ? cell("Avg HR", bpm(r.avg_hr || all.hr)) : "") + `<em>Slide along a chart to see each moment</em>`
+        : cell(fmtDur(D.t[i]), `${(D.d[i] / U).toFixed(2)} ${u}`) + cell("Pace", fmtPace(pace[i] ?? NaN)) + (D.hr ? cell("HR", bpm(D.hr[i])) : "") + (D.grade ? cell("Gradient", `${D.grade[i].toFixed(1).replace("-", "−")}%`) : "")
+          + (D.cad ? cell("Cadence", D.cad[i] ?? "–") : "") + (s && bands ? `<em>${s.name}${s.fast && s.slow ? ` · target ${fmtPace(U / s.fast)}–${fmtPace(U / s.slow)}` : ""}</em>` : "");
+      charts.querySelectorAll("svg").forEach((svg) => { const g = svg._mark; g.line.style.display = g.dot.style.display = i == null ? "none" : "";
+        if (i == null) return;
+        const x = X(xs()[i]), v = g.ys[i]; g.line.setAttribute("x1", x); g.line.setAttribute("x2", x);
+        if (v == null) g.dot.style.display = "none"; else { g.dot.setAttribute("cx", x); g.dot.setAttribute("cy", g.y(v)); } });
+    };
+    redraw = () => {
+      if (!charts.clientWidth) return;
+      W = charts.clientWidth;
+      const perTick = (() => { const span = by === "d" ? metres / U : end / 60, want = Math.max(3, Math.floor(W / 80));
+        return [0.25, 0.5, 1, 2, 5, 10, 15, 20, 30, 60, 120].find((s) => span / s <= want) || 240; })();
+      for (const c of CH) {
+        const host = charts.querySelector(`[data-k="${c.k}"]`), H = c.h; host.innerHTML = "";
+        const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${c.name} through the run` }, host);
+        // the range drawn: a few odd seconds (stopping at a crossing) shouldn't flatten the rest, so the ends are trimmed
+        const sorted = c.ys.filter((v) => v != null).sort((a, b) => a - b), q = (f) => sorted[Math.round(f * (sorted.length - 1))];
+        const trim = c.k === "pace" || c.k === "cad";
+        let lo = trim ? q(0.01) : c.k === "hr" ? q(0.02) : sorted[0], hi = trim ? q(0.97) : sorted.at(-1);
+        if (c.k === "pace" && bands) for (const s of steps) if (s.fast && s.slow) { lo = Math.min(lo, U / s.fast); hi = Math.max(hi, U / s.slow); }
+        const min = { pace: 60, hr: 20, alt: 10 * ft, grade: 4, cad: 20 }[c.k]; if (hi - lo < min) { const mid = (hi + lo) / 2; lo = mid - min / 2; hi = mid + min / 2; }
+        if (c.zero) { hi = Math.max(Math.abs(lo), Math.abs(hi)); lo = -hi; }
+        const choices = c.k === "pace" ? [15, 30, 60, 120, 300, 600] : [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000], rows = H > 110 ? 4 : 2;
+        const st = choices.find((s) => (hi - lo) / s <= rows) || choices.at(-1);
+        lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+        const y = (v) => { const f = (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo); return P.t + (H - P.t - P.b) * (c.k === "pace" ? f : 1 - f); };   // faster is higher
+        const top = P.t, base = H - P.b;
+        if (bands) for (const s of steps) {
+          const a = xOf(s.a), b = xOf(s.b);
+          el("rect", { class: `ra-band ${raCls(s.kind)}`, x: a + 0.5, width: Math.max(1, b - a - 1), y: top, height: base - top }, svg);
+          if (c.k === "pace" && s.fast && s.slow) el("rect", { class: "ra-target", x: a + 1, width: Math.max(1, b - a - 2), y: y(U / s.fast), height: Math.max(2, y(U / s.slow) - y(U / s.fast)) }, svg);
+        }
+        for (let v = lo; v <= hi + 1e-6; v += st) {
+          el("line", { class: `gridline${c.zero && Math.abs(v) < 1e-6 ? " zero" : ""}`, x1: P.l, x2: W - P.r, y1: y(v), y2: y(v) }, svg);
+          el("text", { x: P.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = c.fmt(v);
+        }
+        const last = by === "d" ? metres / U : end / 60;
+        for (let v = 0; v <= last; v += perTick) el("text", { x: X(by === "d" ? v * U : v * 60), y: H - 5, "text-anchor": v ? "middle" : "start" }, svg).textContent = by === "d" ? `${+v.toFixed(2)}${v ? "" : ` ${u}`}` : `${+v.toFixed(2)}${v ? "" : " min"}`;
+        const xv = xs(); let path = "", pen = false;
+        c.ys.forEach((v, i) => { if (v == null) { pen = false; return; } path += `${pen ? "L" : "M"}${X(xv[i]).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+        const close0 = `L${X(xv[n - 1]).toFixed(1)},${(c.zero ? y(0) : base).toFixed(1)}L${X(xv[0]).toFixed(1)},${(c.zero ? y(0) : base).toFixed(1)}Z`;
+        if (c.fill && !c.ys.includes(null)) el("path", { class: `ra-fill ${c.cls}`, d: path + close0 }, svg);
+        if (c.zero) for (const [cls, y0, h] of [["up", top, y(0) - top], ["down", y(0), base - y(0)]]) {        // uphill above the line, downhill below
+          const id = `ra-${cls}`, cp = el("clipPath", { id }, svg); el("rect", { x: 0, width: W, y: y0, height: Math.max(0, h) }, cp);
+          el("path", { class: `ra-hill ${cls}`, d: path + close0, "clip-path": `url(#${id})` }, svg);
+        } else el("path", { class: `ra-line ${c.cls}`, d: path }, svg);
+        svg._mark = { ys: c.ys, y, line: el("line", { class: "ra-cross", y1: top, y2: base }, svg), dot: el("circle", { class: `ra-dot ${c.cls}`, r: 4 }, svg) };
+      }
+      mark(at);
+    };
+    const near = (ev) => { const b = charts.getBoundingClientRect(), v = Math.max(0, Math.min(1, (ev.clientX - b.left - P.l) / (W - P.l - P.r))) * xMax(), arr = xs();
+      let a = 0, z = n - 1; while (z - a > 1) { const m = (a + z) >> 1; if (arr[m] <= v) a = m; else z = m; }
+      return v - arr[a] < arr[z] - v ? a : z; };
+    charts.addEventListener("pointerdown", (e) => mark(near(e)));
+    charts.addEventListener("pointermove", (e) => mark(near(e)));
+    charts.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") mark(null); });
+    charts.addEventListener("keydown", (e) => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!s) return;
+      e.preventDefault(); mark(at == null ? 0 : Math.max(0, Math.min(n - 1, at + s * (e.shiftKey ? 1 : 5)))); });
+    main.querySelector(".ra-ctl").addEventListener("click", (e) => { const b = e.target.closest("[data-by]"); if (!b) return;
+      by = b.dataset.by; main.querySelectorAll("[data-by]").forEach((x) => x.classList.toggle("on", x === b)); redraw(); });
+    main.querySelector(".ra-tog input")?.addEventListener("change", (e) => { bands = e.target.checked; main.querySelector(".ra-legend").hidden = !bands; redraw(); });
+    redraw();
+  }
+
   // the iPhone's share icon: a box with an arrow up out of it
   const shareBtn = `<button type="button" class="w-share" id="wkt-share" aria-label="Share a picture" title="Share a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/></svg></button>`;
   function openRun(id) {
@@ -1290,6 +1454,7 @@
         ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
       </div>
       ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
+      ${analysisRow(r)}
       ${mediaSection(`run:${r.id}`)}
       ${runEditForm(r)}
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
@@ -1305,6 +1470,7 @@
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
     $("#wkt-share").onclick = () => openShare("run", r);
+    if ($("#ra-open")) $("#ra-open").onclick = () => openAnalysis(r);
     const save = async (value) => {
       $("#wkt-body").classList.add("busy");
       try {

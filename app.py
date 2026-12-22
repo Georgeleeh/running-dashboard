@@ -46,6 +46,7 @@ import media
 import strength
 import strava_import
 import strava_sync
+import streams
 
 RACES_FILE = config.SETTINGS_DIR / "races.json"
 SKIP_FILE = config.SETTINGS_DIR / "skipped.json"     # planned workouts you've said you'll skip
@@ -322,6 +323,25 @@ def track(key: str):
         return jsonify({"error": "no route for this run"}), 404
     return app.response_class(path.read_text(), mimetype="application/json",
                               headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/api/runs/<run_id>/detail")
+def run_detail(run_id: str):
+    """Pace, heart rate, height, laps and workout steps through one run (streams.py)."""
+    if app.config["DEMO"]:
+        return jsonify({"error": "The sample runs have no detail to show."}), 404
+    run = next((r for r in _all_runs() if str(r.get("id")) == run_id), None)
+    if not run:
+        return jsonify({"error": "no such run"}), 404
+    try:
+        floors = garmin_sync.load_fitness(refresh=False).get("hr_zones") or {}
+        zones = [floors.get(f"zone{i}Floor") for i in range(1, 6)]
+        return jsonify({**streams.get(run), "zones": zones if all(zones) else None})
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception:
+        log.exception("Fetching a run's detail failed")
+        return jsonify({"error": "Couldn't get this run's file from Garmin. Try again in a minute."}), 500
 
 
 NEAR_START_M = 1200        # places you've started from within this of you are where route ideas start

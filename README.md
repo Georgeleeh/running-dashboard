@@ -12,7 +12,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
 | Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
-| Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, and for the all-out switch |
+| Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, for the all-out switch, and for **Run analysis** (pace, heart rate, hills, splits and intervals: see [Run analysis](#run-analysis)) |
 | Year in review | `#/review` | A look back at each year of your running, counted from your first run: distance, time, climb, month by month, fastest efforts and PBs, races, habits, the gym, walks, shoes and photos (see "Year in review") |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
@@ -451,6 +451,7 @@ files it downloads the picture instead.
 - `new_runs.json` (created by the app, not committed): runs a sync found that you haven't looked at yet, each with the planned workout it was for. They pop up one at a time (**How did it go?**) so you can set the title, description, tags and shoe; the description and tags are filled in from the workout. **Keep it as it is** or saving takes a run off the list; ✕ asks again next visit. Only runs from the day you first open this version onwards are queued
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
+- `streams.py`: a run in detail for Run analysis: pace, heart rate, height, gradient, cadence, laps and workout steps
 - `data/home_routes.json` (created by the app, not committed): route ideas saved ahead from your usual start
 - `data/media/` and `data/media.json` (created by the app, not committed): photos and videos on runs and gym sessions
 - `goals.py`: your running goals, the run that hit each one, and the notification when a run does
@@ -688,6 +689,20 @@ as before. **Show other ideas** is always planned fresh. They're brought up to d
 and whenever Garmin Coach changes the plan (it often re-plans after a skipped day): only distances that are new to the
 plan are planned again, unless your runs have changed, which redoes them all. Planning the full set takes a minute or
 so (longer on a Pi), mostly fetching OpenStreetMap streets to fill out the longest distances.
+
+## Run analysis
+
+**Run analysis** in a run's pop-up opens charts of its pace, heart rate, height, gradient and cadence, by distance or time.
+Slide along any of them to read every number at that moment. Below are the splits for each km or mile, time in each heart rate
+zone (your Garmin zones as they are now), and pace and heart rate uphill, on the flat and downhill.
+
+If the run was a workout sent to the watch, its steps are shaded behind every chart, with each step's target pace boxed on
+the pace chart, and a table compares each rep with its target. The steps come from the watch's own recording, so they sit
+exactly where you ran them. **Show intervals** turns the shading off.
+
+It's read from the original watch file and kept slimmed down (about 900 points a run, 20-40 KB) in `data/streams/`. New runs are saved
+as they sync; an older run's file is downloaded from Garmin the first time you open its analysis. Pace is averaged over 12
+seconds or more and gradient over 100 m, and pauses are left out. Runs that are only on Strava, or typed in by hand, don't have it.
 
 ## Route maps
 

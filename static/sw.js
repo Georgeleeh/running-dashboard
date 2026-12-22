@@ -42,9 +42,12 @@ async function fromCache(req) {
   return new Response(await hit.blob(), { status: hit.status, headers });
 }
 
+// a run's detail may have to be downloaded from Garmin the first time it's opened
+const waitFor = (req) => (/^\/api\/runs\/[^/]+\/detail$/.test(new URL(req.url).pathname) ? 40000 : TIMEOUT_MS);
+
 async function networkFirst(req) {
   try {
-    const res = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), TIMEOUT_MS))]);
+    const res = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), waitFor(req)))]);
     if ([502, 503, 504].includes(res.status)) throw new Error("server down");   // e.g. the container restarting
     save(req, res.clone());
     return res;

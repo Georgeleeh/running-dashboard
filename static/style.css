@@ -1223,3 +1223,50 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .gs input.up::placeholder { color: var(--accent); opacity: 1; font-weight: 650; }
 .gx-up { margin: 2px 0 6px; font-size: 13px; color: var(--accent); }
 .gx-aim { margin: 2px 0 6px; font-size: 13px; color: var(--text-secondary); }
+
+/* run analysis: charts through a run, sharing one axis and marker */
+.ra-open { margin: 14px 0; }
+.granal .gp-sheet { width: min(860px, 100%); }
+.ra-sub { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
+.ra-sub b { display: block; font-size: 17px; color: var(--text-primary); }
+.ra-ctl { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ra-tog { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; padding: 6px 0; cursor: pointer; }
+.ra-tog input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.ra-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+.ra-legend span { display: inline-flex; align-items: center; }
+.ra-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; flex: none; }
+.ra-key.hard { background: color-mix(in srgb, var(--series-1) 60%, transparent); }
+.ra-key.easy { background: color-mix(in srgb, var(--series-1) 25%, transparent); }
+.ra-key.rec { background: color-mix(in srgb, var(--text-secondary) 45%, transparent); }
+.ra-key.target { border: 1.5px dashed var(--text-primary); }
+.ra-read { position: sticky; top: -14px; z-index: 2; display: flex; flex-wrap: wrap; gap: 2px 18px; min-height: 66px; align-content: center; margin: 8px -16px 4px; padding: 8px 16px;
+  background: var(--bg); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.ra-read span { display: grid; }
+.ra-read small { font-size: 11px; color: var(--text-secondary); }
+.ra-read b { font-size: 16px; font-weight: 650; }
+.ra-read em { flex-basis: 100%; font-style: normal; font-size: 12px; color: var(--text-secondary); }
+.ra-charts { touch-action: pan-y; user-select: none; -webkit-user-select: none; outline-offset: 4px; }
+.ra-c { margin: 12px 0 0; }
+.ra-c figcaption { font-size: 12px; color: var(--text-secondary); margin-bottom: 2px; }
+.ra-c figcaption b { font-size: 13px; color: var(--text-primary); }
+.ra-c svg { display: block; width: 100%; }
+.ra-c .gridline.zero { stroke: var(--text-secondary); }
+.ra-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke: var(--c); }
+.s-pace { --c: var(--series-1); } .s-hr { --c: var(--series-2); } .s-alt { --c: var(--text-secondary); } .s-cad { --c: var(--series-3); } .s-grade { --c: var(--text-primary); }
+.ra-fill { fill: color-mix(in srgb, var(--c) 18%, transparent); }
+.ra-hill.up { fill: var(--series-2); } .ra-hill.down { fill: var(--series-1); }
+.ra-band.hard { fill: color-mix(in srgb, var(--series-1) 20%, transparent); }
+.ra-band.easy { fill: color-mix(in srgb, var(--series-1) 7%, transparent); }
+.ra-band.rec { fill: color-mix(in srgb, var(--text-secondary) 14%, transparent); }
+.ra-target { fill: none; stroke: var(--text-primary); stroke-opacity: .65; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.ra-cross { stroke: var(--text-primary); stroke-opacity: .6; }
+.ra-dot { fill: var(--c); stroke: var(--bg); stroke-width: 2; }
+.ra-scroll { overflow-x: auto; }
+.ra-t { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.ra-t th { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.ra-t th, .ra-t td { text-align: right; padding: 7px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.ra-t th:first-child, .ra-t td:first-child { text-align: left; padding-left: 0; }
+.ra-t td small { display: block; font-size: 12px; color: var(--text-secondary); white-space: normal; }
+.ra-t .ra-barh { width: 45%; text-align: left; }
+.ra-barh i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--series-1); }
+.ra-note { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary); }

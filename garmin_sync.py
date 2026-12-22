@@ -176,6 +176,7 @@ def fetch_efforts(runs: list[dict], limit: int = 60, client=None) -> int:
     import zipfile
     from garminconnect import Garmin
     import efforts
+    import streams
 
     cache = load_efforts()
     todo = [r for r in runs if r.get("source") != "strava" and (r.get("distance_m") or 0) >= 1000
@@ -192,6 +193,10 @@ def fetch_efforts(runs: list[dict], limit: int = 60, client=None) -> int:
                 if not r.get("efforts") and str(r["id"]) not in cache:
                     cache[str(r["id"])] = efforts.efforts_from_file(name, data, r.get("distance_m"))
                 save_track(str(r["id"]), efforts.track_from_file(name, data))
+            try:                                 # its pace, heart rate and laps, for Run analysis (else fetched when opened)
+                streams.save(str(r["id"]), streams.from_file(name, data, r.get("distance_m")))
+            except Exception:
+                pass
         except Exception:
             cache.setdefault(str(r["id"]), {})   # don't retry a file that can't be read
             save_track(str(r["id"]), [])
