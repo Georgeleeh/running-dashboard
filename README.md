@@ -670,9 +670,8 @@ on the map; **Show other ideas** gives three more that avoid the roads of those 
 The same ideas appear when you open a workout on the **Workout Schedule** that's still to do: three routes of about
 the workout's estimated distance (rounded to 100 m), with a map of the one you pick. They sit behind a
 **Route ideas** row that you tap to open or close, so looking at your week away from home doesn't plan routes for
-wherever you are. Its second line says where they'd come from (*3 saved from home*, or *Plan from where you are*).
-They open by themselves only near your usual start, where they're the ones saved ahead (see below); once you've
-opened or closed them, they stay that way until you next open the app. The route on that map is coloured
+wherever you are. It always starts closed. Its second line says where they'd come from (*3 saved from home*, or
+*Plan from where you are*). The route on that map is coloured
 by the workout's steps: effort in blue, warm-up and cool-down in light blue, recovery in grey, with each step's
 estimated distance stretched to fit the route, so you can see roughly where each rep falls. Each direction is drawn on
 its own side of the road, so on an out-and-back the way back doesn't hide the way out. A run with one kind of step all

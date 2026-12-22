@@ -836,8 +836,7 @@
           : "a new mix of your roads"}</span></div></button>`;
   }
   // a workout pop-up's route ideas, behind Show / Hide so looking at your week away from home doesn't plan routes for
-  // wherever you are. They open by themselves near your usual start, where they're the ones saved ahead (nothing to
-  // plan); once you've tapped Show or Hide, that's how they stay for the rest of the visit.
+  // wherever you are. They always start closed.
   async function workoutIdeasBox(w) {
     const box = $("#w-ideas"), btn = $("#w-ideas-toggle"), body = $("#w-ideas-body"), m = Math.round(w.est_m / 100) * 100;
     const sub = $("#w-ideas-sub");
@@ -845,16 +844,14 @@
       body.hidden = !on; btn.setAttribute("aria-expanded", on);
       if (on && !box._loaded) { box._loaded = true; workoutIdeas(w); }
     };
-    btn.onclick = () => { state.wIdeasOpen = body.hidden; open(state.wIdeasOpen); };
+    btn.onclick = () => open(body.hidden);
     // the line under the title says where the ideas would come from, before you open them
     const home = state.homeRoutes, saved = home?.home && home.routes?.[m];
-    if (state.wIdeasOpen != null) open(state.wIdeasOpen);
-    if (!saved || box._loaded) return;
+    if (!saved) return;
     const at = await Promise.race([whereAmI(), new Promise((ok) => setTimeout(() => ok(null), 3000))]);
     if (!box.isConnected || box._loaded) return;
     const near = at && metresApart(at, home.home) <= home.near_m;
     sub.textContent = near || !at ? `${saved.routes.length} saved from home` : "Plan from where you are";
-    if (near && state.wIdeasOpen == null && body.hidden) open(true);
   }
   // route ideas inside a workout's pop-up: three routes of about the workout's distance, and a map of the one picked
   // where a set of ideas came from, in a few words, for the line under the title
@@ -1086,8 +1083,7 @@
     };
   }
   function runEditForm(r) {
-    const recent = Date.now() - r.date < 2 * 864e5;   // just-finished runs open ready to edit
-    return `<details class="r-edit" ${recent ? "open" : ""}><summary>Edit title${r.walk ? " and description" : ", description, tags and shoe"}</summary>
+    return `<details class="r-edit"><summary>Edit title${r.walk ? " and description" : ", description, tags and shoe"}</summary>
       <form id="r-edit">
         ${runFields({ title: r.title || r.name, description: r.description, tags: r.tags, shoe: r.shoe }, r.walk)}
         <div class="r-actions"><button class="sync" type="submit">Save</button>
