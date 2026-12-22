@@ -30,39 +30,34 @@ _lock = threading.Lock()
 
 
 def _read_fit(data: bytes) -> tuple[list[dict], list[dict], dict, str | None]:
-    import fitdecode
     recs, laps, steps, title = [], [], {}, None
-    with fitdecode.FitReader(io.BytesIO(data)) as fit:
-        for f in fit:
-            if f.frame_type != fitdecode.FIT_FRAME_DATA:
-                continue
-
-            def get(*names):
-                for n in names:
-                    v = f.get_value(n, fallback=None)
-                    if isinstance(v, (int, float)):
-                        return float(v)
-                return None
-            if f.name == "record":
-                ts, d = f.get_value("timestamp", fallback=None), get("distance")
-                if ts is not None and d is not None:
-                    cad = get("cadence")
-                    recs.append({"t": ts.timestamp(), "d": d, "hr": get("heart_rate") or None,
-                                 "alt": get("enhanced_altitude", "altitude"),
-                                 "cad": 2 * (cad + (get("fractional_cadence") or 0)) if cad else None})
-            elif f.name == "lap":
-                start, secs = f.get_value("start_time", fallback=None), get("total_elapsed_time")
-                if start is not None and secs:
-                    laps.append({"t": start.timestamp(), "s": secs, "step": get("wkt_step_index"),
-                                 "kind": KINDS.get(str(f.get_value("intensity", fallback=None)), "interval")})
-            elif f.name == "workout":
-                title = f.get_value("wkt_name", fallback=None) or title
-            elif f.name == "workout_step" and get("message_index") is not None:
-                speed = f.get_value("target_type", fallback=None) == "speed"
-                steps[int(get("message_index"))] = {
-                    "kind": KINDS.get(str(f.get_value("intensity", fallback=None)), "interval"),
-                    "slow": get("custom_target_speed_low") if speed else None,
-                    "fast": get("custom_target_speed_high") if speed else None}
+    for f in efforts.fit_frames(data):
+        def get(*names):
+            for n in names:
+                v = f.get_value(n, fallback=None)
+                if isinstance(v, (int, float)):
+                    return float(v)
+            return None
+        if f.name == "record":
+            ts, d = f.get_value("timestamp", fallback=None), get("distance")
+            if ts is not None and d is not None:
+                cad = get("cadence")
+                recs.append({"t": ts.timestamp(), "d": d, "hr": get("heart_rate") or None,
+                             "alt": get("enhanced_altitude", "altitude"),
+                             "cad": 2 * (cad + (get("fractional_cadence") or 0)) if cad else None})
+        elif f.name == "lap":
+            start, secs = f.get_value("start_time", fallback=None), get("total_elapsed_time")
+            if start is not None and secs:
+                laps.append({"t": start.timestamp(), "s": secs, "step": get("wkt_step_index"),
+                             "kind": KINDS.get(str(f.get_value("intensity", fallback=None)), "interval")})
+        elif f.name == "workout":
+            title = f.get_value("wkt_name", fallback=None) or title
+        elif f.name == "workout_step" and get("message_index") is not None:
+            speed = f.get_value("target_type", fallback=None) == "speed"
+            steps[int(get("message_index"))] = {
+                "kind": KINDS.get(str(f.get_value("intensity", fallback=None)), "interval"),
+                "slow": get("custom_target_speed_low") if speed else None,
+                "fast": get("custom_target_speed_high") if speed else None}
     return recs, laps, steps, title
 
 

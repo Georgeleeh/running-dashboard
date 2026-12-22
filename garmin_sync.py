@@ -7,6 +7,7 @@ import math
 import os
 import random
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -101,6 +102,15 @@ def _slim_strength(a: dict) -> dict:
     }
 
 
+def _activities_since(client, since: str, today: str, limit: int) -> list[dict]:
+    """Every activity from `since` on, in one request for your newest `limit`. The library's own search by date asks for
+    20 at a time, one page after another, so it's only for when there are more than that."""
+    newest = client.get_activities(0, limit)
+    if len(newest) >= limit and (newest[-1].get("startTimeLocal") or "")[:10] >= since:
+        return client.get_activities_by_date(since, today)
+    return [a for a in newest if (a.get("startTimeLocal") or "")[:10] >= since]
+
+
 def sync_from_garmin(days: int = 365, client=None, full: bool | None = None) -> dict:
     """Pull runs and strength activities using saved tokens; write and return the cache.
 
@@ -118,7 +128,7 @@ def sync_from_garmin(days: int = 365, client=None, full: bool | None = None) -> 
     today = date.today().isoformat()
     first = (date.today() - timedelta(days=days)).isoformat()
     since = first if full else (date.today() - timedelta(days=RECENT_DAYS)).isoformat()
-    activities = client.get_activities_by_date(since, today)
+    activities = _activities_since(client, since, today, 1000 if full else 100)
     fresh_runs = [_slim(a) for a in activities if (a.get("activityType") or {}).get("typeKey") in RUN_TYPES]
     fresh_strength = [_slim_strength(a) for a in activities if (a.get("activityType") or {}).get("typeKey") in STRENGTH_TYPES]
     fresh_walks = [_slim_walk(a) for a in activities if (a.get("activityType") or {}).get("typeKey") in WALK_TYPES]
@@ -353,7 +363,7 @@ def fetch_plan(client=None) -> dict | None:
         phases = [{"phase": p.get("trainingPhase"), "start": p.get("startDate"), "end": p.get("endDate")}
                   for p in detail.get("adaptivePlanPhases") or []]
         current = next((p["phase"] for p in phases if p["start"] <= today <= p["end"]), None)
-        workouts, week, typical = [], None, _typical_speed()
+        workouts, week, typical, wanted = [], None, _typical_speed(), []
         for t in sorted(detail.get("taskList") or [], key=lambda t: (t.get("calendarDate") or "", t.get("workoutOrder") or 0)):
             w = t.get("taskWorkout") or {}
             week = week or t.get("weekId")
@@ -369,10 +379,15 @@ def fetch_plan(client=None) -> dict | None:
                 "status": w.get("adaptiveCoachingWorkoutStatus"),
             })
             if adaptive and w.get("workoutUuid") and not w.get("restDay"):
-                try:
-                    workouts[-1].update(_workout_steps(client, w["workoutUuid"], typical))
-                except Exception:
-                    pass   # the card still shows; just without steps
+                wanted.append((workouts[-1], w["workoutUuid"]))
+
+        def steps(job):
+            try:
+                job[0].update(_workout_steps(client, job[1], typical))
+            except Exception:
+                pass       # the card still shows; just without steps
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(steps, wanted))
         plan = {
             "id": pid, "name": detail.get("name") or meta.get("name"),
             "adaptive": adaptive,

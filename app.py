@@ -131,6 +131,8 @@ def _memoized(name: str, build) -> Response:
 # The plan and Garmin's fitness data go stale (Coach re-plans each day). Opening the app shows what's saved and
 # fetches them in the background, so it never waits on Garmin; the page asks again until X-Refreshing goes.
 _refreshing = threading.Lock()
+_finishing: list = []      # syncs whose background part (see _finish_sync) is still going
+_finish_lock = threading.Lock()
 _refresh_failed = [0.0]   # when it last failed: wait 10 minutes before trying again
 
 
@@ -138,6 +140,8 @@ def _refresh_in_background() -> bool:
     """Start fetching a stale plan or fitness data; True while that's going."""
     if app.config["DEMO"] or not garmin_sync.TOKENSTORE.exists():
         return False
+    if _finishing:
+        return True            # a sync is fetching them now
     if not (garmin_sync.plan_stale() or garmin_sync.fitness_stale(12)) or time.time() - _refresh_failed[0] < 600:
         return False
     if not _refreshing.acquire(blocking=False):
@@ -785,7 +789,11 @@ def runs():
     if app.config["DEMO"]:
         return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
     if garmin_sync.CACHE_FILE.exists():
-        return _memoized("runs", lambda: _with_extras(garmin_sync.load_cache()))
+        working = bool(_finishing)      # before it's built: if it finishes meanwhile, the page asks once more
+        resp = _memoized("runs", lambda: _with_extras(garmin_sync.load_cache()))
+        if working:
+            resp.headers["X-Refreshing"] = "1"
+        return resp
     return sync()
 
 
@@ -882,7 +890,7 @@ def plan():
 @app.get("/api/goals")
 def goals_list():
     """Your running goals in order, each with the run that hit it (if one has)."""
-    return jsonify({"goals": goals.status(_all_runs())})
+    return _memoized("goals", lambda: {"goals": goals.status(_all_runs())})
 
 
 @app.post("/api/goals/<op>")
@@ -903,7 +911,7 @@ def _all_runs() -> list[dict]:
 @app.get("/api/review")
 def review_years():
     """Your years of running, counted from your first run: those finished (with a review ready) and the current one."""
-    return jsonify(review.years(_all_runs()))
+    return _memoized("review", lambda: review.years(_all_runs()))
 
 
 @app.get("/api/review/<int:n>/places")
@@ -998,55 +1006,35 @@ def sync():
         return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
     with _sync_lock:
         try:
-            return jsonify(run_sync())
+            resp = jsonify(run_sync())
+            resp.headers["X-Refreshing"] = "1"      # the rest is on its way: see _finish_sync
+            return resp
         except Exception as e:  # surface a readable error in the UI
             log.exception("Garmin sync failed")
             return jsonify({"error": str(e)}), 502
 
 
-def run_sync() -> dict:
-    """Fetch runs, Strava data, best efforts, the training plan and fitness data. Call under _sync_lock.
+@app.get("/api/sync")
+def sync_state():
+    """Is the background part of a sync still going? The page asks after a sync, and fetches its data again when it's done."""
+    return jsonify({"working": bool(_finishing)})
 
-    One sign-in for all of it, and the plan and fitness data are fetched alongside the runs rather than after
-    them: each Garmin call is quick, but one after another they took about 10 seconds."""
+
+def run_sync() -> dict:
+    """Fetch what you're waiting to see: your runs, walks and gym sessions, and the training plan, side by side with one
+    sign-in. Call under _sync_lock. The rest takes longer and carries on in the background (_finish_sync)."""
     old = garmin_sync.load_cache() or {}
     old_ids = {str(r["id"]) for r in old.get("runs", [])}
     # walks only count as new once a sync has kept walks before (else every past walk would be "new")
     old_walks = {str(w["id"]) for w in old.get("walks", [])} if "walks" in old else None
     client = garmin_sync.connect()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        later = {"training plan": pool.submit(garmin_sync.fetch_plan, client)}   # Coach adapts the week as you train
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        plan = pool.submit(garmin_sync.fetch_plan, client)     # Coach adapts the week as you train
         payload = garmin_sync.sync_from_garmin(client=client)
-        # Garmin's fitness data (VO2max, race predictions…) only moves after a run, so it's fetched when there's a
-        # new one, or every 6 hours
-        if {str(r["id"]) for r in payload["runs"]} - old_ids or garmin_sync.fitness_stale(6):
-            later["fitness data"] = pool.submit(garmin_sync.fetch_fitness, client)
-        payload = _sync_rest(payload, client)
-        for what, job in later.items():
-            try:
-                job.result()
-            except Exception:
-                log.exception("Fetching the %s failed", what)
-    # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
-    added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
-                                     garmin_sync.load_plan_history())
-    if old_walks is not None:
-        added += run_notes.queue_new_runs(old_walks, [w for w in payload.get("walks") or [] if w.get("source") != "strava"], {})
-    if added:
-        log.info("Sync found %d new run(s) or walk(s): %s", len(added), ", ".join(added))
-    payload["new_runs"] = run_notes.pending_runs(payload["runs"] + (payload.get("walks") or []))
-    try:
-        hit = goals.check(_all_runs())          # a run that's just hit your goal: your phone hears about it
-        if hit:
-            log.info("Goal hit: %s", ", ".join(hit))
-    except Exception:
-        log.exception("Checking goals failed")
-    build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
-    return payload
-
-
-def _sync_rest(payload: dict, client) -> dict:
-    """Strava, then best efforts and routes for new runs (their files downloaded from Garmin)."""
+        try:
+            plan.result()
+        except Exception:
+            log.exception("Fetching the training plan failed")
     note = None
     # Once you've imported a Strava export, Sync leaves Strava alone (the API app is inactive
     # without a Strava subscription). Delete data/strava.json to go back to the API.
@@ -1057,17 +1045,46 @@ def _sync_rest(payload: dict, client) -> dict:
             log.exception("Strava sync failed")
             note = f"Strava sync failed: {e}"
     payload = _with_extras(payload, note)
-    try:  # best efforts for new runs: download their files from Garmin
-        if garmin_sync.fetch_efforts(payload["runs"], client=client):
-            garmin_sync.apply_efforts(payload["runs"])
-    except Exception:
-        log.exception("Fetching best efforts failed")
-    try:  # and the routes of new walks and hikes, for their maps
-        if garmin_sync.fetch_walk_tracks(payload.get("walks") or [], client=client):
-            _attach_tracks(payload["walks"])
-    except Exception:
-        log.exception("Fetching walk routes failed")
+    # Runs this sync found for the first time go in the "new run" pop-up, with the workout they were for.
+    added = run_notes.queue_new_runs(old_ids, [r for r in payload["runs"] if r.get("source") != "strava"],
+                                     garmin_sync.load_plan_history())
+    if old_walks is not None:
+        added += run_notes.queue_new_runs(old_walks, [w for w in payload.get("walks") or [] if w.get("source") != "strava"], {})
+    if added:
+        log.info("Sync found %d new run(s) or walk(s): %s", len(added), ", ".join(added))
+    payload["new_runs"] = run_notes.pending_runs(payload["runs"] + (payload.get("walks") or []))
+    # Garmin's fitness data (VO2max, race predictions…) only moves after a run, so it's fetched when there's a new one,
+    # or every 6 hours
+    fitness = bool({str(r["id"]) for r in payload["runs"]} - old_ids) or garmin_sync.fitness_stale(6)
+    job = object()
+    _finishing.append(job)
+    threading.Thread(target=_finish_sync, args=(job, client, list(payload["runs"]), list(payload.get("walks") or []), fitness), daemon=True).start()
     return payload
+
+
+def _finish_sync(job, client, runs: list[dict], walks: list[dict], fitness: bool) -> None:
+    """The slower part of a sync, after your runs are on screen: fitness data, then each new run's file from Garmin (best
+    efforts, map and analysis) and new walks' maps, then whether a goal's been hit."""
+    def step(what, fn, *args):
+        try:
+            return fn(*args)
+        except Exception:
+            log.exception("%s failed", what)
+    try:
+        with _finish_lock:
+            started = time.time()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                if fitness:
+                    pool.submit(step, "Fetching the fitness data", garmin_sync.fetch_fitness, client)
+                step("Fetching best efforts", lambda: garmin_sync.fetch_efforts(runs, client=client))
+                step("Fetching walk routes", lambda: garmin_sync.fetch_walk_tracks(walks, client=client))
+            hit = step("Checking goals", lambda: goals.check(_all_runs()))    # your phone hears about one a run has just hit
+            if hit:
+                log.info("Goal hit: %s", ", ".join(hit))
+            log.info("Sync's background part took %.1f s", time.time() - started)
+    finally:
+        _finishing.remove(job)
+    build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
 
 
 def _scheduled_sync_loop(hours: float) -> None:

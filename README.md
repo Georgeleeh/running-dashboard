@@ -106,12 +106,15 @@ deleting `secret_key`. Scripts can still use HTTP Basic auth (user `runner`, or 
 
 ### Speed
 
-- **Sync** signs in to Garmin once, fetches only the last 30 days of activities (the whole year again once a week,
-  to catch anything edited or deleted on Garmin since), and fetches the plan and fitness data alongside the runs.
-  About 2–3 seconds, against about 10 when it did each step in turn.
-- **Opening the app** never waits on Garmin, and draws the copy of your data saved on the device at once, then the
-  fresh one when it comes. The server gzips its responses and keeps worked-out data (runs with everything added,
-  predictions) until a data file changes.
+- **Sync** answers as soon as it has your runs, walks, gym sessions and plan: about 1.5 seconds. It signs in once and
+  asks for the last 30 days of activities in one request (the whole year again once a week, to catch anything edited or
+  deleted on Garmin since), alongside the plan.
+- **The slower part carries on in the background:** fitness data, and each new run's file for its best efforts, map and
+  analysis. The page checks every 2 seconds and fills them in when they're ready. A new run's file is decoded once and
+  used for all three. A goal it hits is only spotted once this part is done.
+- **Opening the app** never waits on Garmin, and draws the copy of your data saved on the device at once (runs, plan,
+  predictions, goals and year in review), then the fresh one when it comes. The server gzips its responses and keeps
+  worked-out data until a data file changes.
 - **Updates still show straight away:** the page itself is always fetched first, its JS and CSS addresses change
   with each update (`?v=`), and data saved on the device is only drawn when it's from the same version of the app.
 

@@ -12,6 +12,7 @@ import io
 import math
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from functools import lru_cache
 
 DISTANCES = {           # key: metres
     "1k": 1000.0,
@@ -47,25 +48,33 @@ def _from_points(pts: list[tuple[float, float, float]]) -> list[tuple[float, flo
     return out
 
 
-def _fit_stream(data: bytes) -> list[tuple[float, float]]:
+@lru_cache(maxsize=1)
+def fit_frames(data: bytes) -> list:
+    """The records, laps and workout of a FIT file. Decoding one is slow (a second or more on a Raspberry Pi) and a new
+    run's is read three times over, for its best efforts, map and analysis, so the last file's are kept. Its checksum
+    isn't checked: that takes a third of the time, and Garmin's zip has one of its own."""
     import fitdecode
+    with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.DISABLED) as fit:
+        return [f for f in fit if f.frame_type == fitdecode.FIT_FRAME_DATA and f.name in ("record", "lap", "workout", "workout_step")]
+
+
+def _fit_stream(data: bytes) -> list[tuple[float, float]]:
     dist_pts, gps_pts = [], []
-    with fitdecode.FitReader(io.BytesIO(data)) as fit:
-        for frame in fit:
-            if frame.frame_type != fitdecode.FIT_FRAME_DATA or frame.name != "record":
-                continue
-            ts = frame.get_value("timestamp", fallback=None)
-            if ts is None:
-                continue
-            t = ts.timestamp()
-            d = frame.get_value("distance", fallback=None)
-            if d is not None:
-                dist_pts.append((t, float(d)))
-            lat = frame.get_value("position_lat", fallback=None)
-            lon = frame.get_value("position_long", fallback=None)
-            if lat is not None and lon is not None:
-                k = 180.0 / 2 ** 31  # semicircles -> degrees
-                gps_pts.append((t, lat * k, lon * k))
+    for frame in fit_frames(data):
+        if frame.name != "record":
+            continue
+        ts = frame.get_value("timestamp", fallback=None)
+        if ts is None:
+            continue
+        t = ts.timestamp()
+        d = frame.get_value("distance", fallback=None)
+        if d is not None:
+            dist_pts.append((t, float(d)))
+        lat = frame.get_value("position_lat", fallback=None)
+        lon = frame.get_value("position_long", fallback=None)
+        if lat is not None and lon is not None:
+            k = 180.0 / 2 ** 31  # semicircles -> degrees
+            gps_pts.append((t, lat * k, lon * k))
     # The watch's own distance (GPS + accelerometer, works on treadmills) beats raw GPS.
     return dist_pts if len(dist_pts) > 1 else _from_points(gps_pts)
 
@@ -185,17 +194,15 @@ def _positions(name: str, data: bytes) -> list[tuple[float, float, float]]:
         data, name = gzip.decompress(data), name[:-3]
     pts: list[tuple[float, float, float]] = []
     if name.endswith(".fit"):
-        import fitdecode
         k = 180.0 / 2 ** 31  # semicircles -> degrees
-        with fitdecode.FitReader(io.BytesIO(data)) as fit:
-            for frame in fit:
-                if frame.frame_type != fitdecode.FIT_FRAME_DATA or frame.name != "record":
-                    continue
-                ts = frame.get_value("timestamp", fallback=None)
-                lat = frame.get_value("position_lat", fallback=None)
-                lon = frame.get_value("position_long", fallback=None)
-                if ts is not None and lat is not None and lon is not None:
-                    pts.append((ts.timestamp(), lat * k, lon * k))
+        for frame in fit_frames(data):
+            if frame.name != "record":
+                continue
+            ts = frame.get_value("timestamp", fallback=None)
+            lat = frame.get_value("position_lat", fallback=None)
+            lon = frame.get_value("position_long", fallback=None)
+            if ts is not None and lat is not None and lon is not None:
+                pts.append((ts.timestamp(), lat * k, lon * k))
     elif name.endswith((".gpx", ".tcx")):
         for el in ET.fromstring(data.strip()).iter():
             tag = _local(el.tag)

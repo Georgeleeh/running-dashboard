@@ -2411,13 +2411,16 @@
   const GOAL_DISTANCES = [[5000, "5 km"], [10000, "10 km"], [16000, "16 km"], [21097.5, "Half marathon"], [42195, "Marathon"]];
   const EFFORT_AT = { 1609.344: "1mi", 5000: "5k", 10000: "10k", 21097.5: "half", 42195: "marathon" };
   function loadGoals() {
-    return fetch("/api/goals").then((r) => (r.ok ? r.json() : null)).then((b) => { if (b) { state.goals = b.goals; render(); } }).catch(() => {});
+    let fresh = false;
+    if (!state.goals) savedCopy("/api/goals").then((b) => { if (b && !fresh) { state.goals = b.goals; render(); } });
+    return fetch("/api/goals").then((r) => (r.ok ? r.json() : null)).then((b) => { if (b) { fresh = true; state.goals = b.goals; render(); } }).catch(() => {});
   }
   const goalPost = async (op, body) => {
     if (isOff()) throw new Error("Goals can be changed when you're back online");
     const res = await fetch(`/api/goals/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const out = await res.json(); if (!res.ok) throw new Error(out.error || res.statusText);
-    state.goals = out.goals; render(); return out.goals;
+    state.goals = out.goals; render(); loadGoals();      // fetched again so the copy saved on this device is up to date
+    return out.goals;
   };
   const currentGoal = () => (state.goals || []).find((g) => !g.hit) || null;
   const goalSince = (g) => new Date(g.since);
@@ -2461,6 +2464,7 @@
   };
   const closeWord = (c) => (c >= 1 ? "Within reach" : c >= 0.95 ? "Nearly there" : c >= 0.75 ? "Getting close" : c >= 0.4 ? "On the way" : "Early days");
   function goalCard() {
+    if (!state.goals) return "";                    // not here yet: no card, rather than one saying there's no goal
     const g = currentGoal(), last = (state.goals || []).filter((x) => x.hit).at(-1);
     const recent = last && (Date.now() - parseDate(last.hit.start)) / 864e5 < 14 ? last : null;
     const hitLine = recent ? `<div class="g-sub"><span class="up">Hit ${dfmt(parseDate(recent.hit.start), { day: "numeric", month: "short" })}:</span> ${escapeHtml(recent.label)}</div>` : "";
@@ -4531,6 +4535,7 @@
 
   // ---------- Year in review: each year of your running, counted from your first run (review.py) ----------
   function loadReview() {
+    if (!state.review) savedCopy("/api/review").then((b) => { if (b && !state.review) { state.review = b; render(); } });
     return fetch("/api/review").then((r) => (r.ok ? r.json() : null)).then((b) => { if (b) { state.review = b; render(); } }).catch(() => {});
   }
   const EFFORT_NAMES = [["1k", "1 km"], ["1mi", "1 mile"], ["5k", "5 km"], ["10k", "10 km"], ["half", "Half marathon"], ["marathon", "Marathon"]];
@@ -5247,14 +5252,30 @@
     clearTimeout(fn.timer); fn.timer = setTimeout(fn, 4000);
   };
 
-  async function load(url, opts) {
-    const btn = $("#sync"); btn.classList.add("busy");
+  // a sync answers as soon as it has your runs and plan, then fetches new runs' maps and best efforts and your fitness data
+  // in the background: ask whether that's done, then get everything it added
+  function followSync(tries = 0) {
+    clearTimeout(followSync.timer);
+    if (tries > 90) return;
+    followSync.timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/sync"), b = await res.json();
+        if (res.headers.get("x-offline")) return;
+        if (b.working) return followSync(tries + 1);
+      } catch { return; }
+      load("/api/runs", null, true); loadPred(); loadGoals(); loadPathsAgain();
+    }, 2000);
+  }
+
+  async function load(url, opts, quiet = false) {
+    const btn = $("#sync"); if (!quiet) btn.classList.add("busy");
     if (!opts && !state.data) savedCopy(url).then((b) => { if (b && !state.data) { state.data = overlay(b); render(); } });
     try {
       const res = await fetch(url, opts);
       if (!opts) state.offline = res.headers.get("x-offline") ? (res.headers.get("x-saved-at") || true) : null;
       const body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
+      if (res.headers.get("x-refreshing")) followSync();
       state.data = overlay(body); $("#error").hidden = true; render(); renderOffline();
       if (!maybeShowConflict()) maybeShowNewRun();
       if (!isOff()) flush();
@@ -5264,7 +5285,7 @@
       $("#error").textContent = unreachable ? `Can't reach Run Log right now${opts ? ", so it can't sync with Garmin" : ""}.` : `Couldn't load runs: ${e.message}`;
       $("#error").hidden = false;
       if (!state.data) $("#meta").textContent = "No data yet";
-    } finally { btn.classList.remove("busy"); }
+    } finally { if (!quiet) btn.classList.remove("busy"); }
   }
 
   const seg = (id, attr, apply) => $(id).addEventListener("click", (e) => {
