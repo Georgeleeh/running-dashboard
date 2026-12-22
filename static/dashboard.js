@@ -632,15 +632,79 @@
     host.className = `map skin-${skinKey}${dark && !skin.vector ? " filtered" : ""}`;
     host.insertAdjacentHTML("beforeend", `${base}
       <svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
-        <polyline points="${line}" class="route-halo"/><polyline points="${line}" class="route"/>
+        <polyline points="${line}" class="route-halo"/><g class="route-g"><polyline points="${line}" class="route"/></g>
         ${marks.filter((_, i) => (i + 1) % every === 0).map(([[x, y], km]) => `<g class="km"><circle cx="${x}" cy="${y}" r="7.5"/><text x="${x}" y="${y + 3}">${km}</text></g>`).join("")}
         ${flag}<circle cx="${sx}" cy="${sy}" r="6" class="start"/>
       </svg>
       <div class="map-credit"><a href="https://www.openstreetmap.org/#map=${zoom}/${latC.toFixed(5)}/${lonC.toFixed(5)}" target="_blank" rel="noopener">Open map ↗</a> ·
         ${skin.vector ? `<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · ` : ""}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>`);
     host.setAttribute("aria-label", `Map of the route: ${dist(pts.at(-1)[2], 2)} ${state.unit}, start in green, finish chequered`);
-    host._toXY = toXY; host._mkey = mkey;
+    host._toXY = toXY; host._mkey = mkey; host._line = line; host._xy = xy;
+    host._recolour?.();                              // drawn after a colour was picked
     drawPins(host);
+  }
+  // ----- the route coloured by pace, heart rate or gradient (from the run's detail, streams.py) -----
+  const ROUTE_BY = [["", "Route"], ["pace", "Pace"], ["hr", "Heart rate"], ["grade", "Gradient"]];
+  const routeByBar = (r) => (canAnalyse(r) ? `<div class="r-by"><div class="seg small" role="group" aria-label="Colour the route by">${ROUTE_BY.map(([k, t]) =>
+    `<button type="button" data-rby="${k}" aria-pressed="${!k}" class="${k ? "" : "on"}">${t}</button>`).join("")}</div><div class="r-key" aria-live="polite"></div></div>` : "");
+  // what each colour stands for: { v: a value for each point of the detail, edges: where one colour ends and the next
+  // begins, cls: each colour's class, names: what the key says }, or a sentence when there's nothing to show
+  function routeScale(D, by) {
+    const n = D.t.length, U = perUnit();
+    if (by === "hr") {
+      if (!D.hr) return "There's no heart rate in this run.";
+      const v = D.hr, seen = v.filter((x) => x != null).sort((a, b) => a - b), at = (f) => seen[Math.round(f * (seen.length - 1))];
+      const e = D.zones ? D.zones.slice(1) : [...new Set([0.2, 0.4, 0.6, 0.8].map(at))];
+      return { v, edges: e, cls: [..."12345"].map((k) => `rz${k}`), unit: "bpm",
+        names: [...e, null].map((x, i) => `${D.zones ? `Z${i + 1} ` : ""}${i === 0 ? `under ${e[0]}` : x == null ? `${e[i - 1]}+` : `${e[i - 1]}–${x - 1}`}`) };
+    }
+    if (by === "grade") {
+      if (!D.grade) return "There are no heights in this run, so no gradient.";
+      return { v: D.grade, edges: [-3, -1, 1, 3], cls: ["rg1", "rg2", "rg3", "rg4", "rg5"], unit: "",
+        names: ["Down 3%+", "Down 1–3%", "Flat", "Up 1–3%", "Up 3%+"] };
+    }
+    // pace: evened out over about 100 m, then in four parts, a quarter of the run each
+    const v = D.d.map((m, i) => { let a = i, b = i; while (a > 0 && m - D.d[a] < 50) a--; while (b < n - 1 && D.d[b] - m < 50) b++;
+      const run = D.d[b] - D.d[a]; return run > 5 ? (D.t[b] - D.t[a]) / (run / U) : null; });
+    const seen = v.filter((x) => x != null).sort((a, b) => a - b);
+    if (!seen.length) return "There's no pace in this run.";
+    const e = [...new Set([0.25, 0.5, 0.75].map((f) => Math.round(seen[Math.round(f * (seen.length - 1))] / 5) * 5))];
+    return { v, edges: e, cls: ["rp4", "rp3", "rp2", "rp1"], unit: `/${state.unit}`,
+      names: [...e, null].map((x, i) => (i === 0 ? `under ${fmtPace(e[0])}` : x == null ? `${fmtPace(e[i - 1])}+` : `${fmtPace(e[i - 1])}–${fmtPace(x)}`)) };
+  }
+  function colourRoute(host, key, D, by) {
+    const g = host.querySelector(".route-g"); if (!g || !host._xy) return;
+    host.classList.toggle("by", !!by);
+    const plain = `<polyline points="${host._line}" class="route"/>`;
+    if (!by) { g.innerHTML = plain; key.innerHTML = ""; return; }
+    const S = routeScale(D, by);
+    if (typeof S === "string") { g.innerHTML = plain; host.classList.remove("by"); key.textContent = S; return; }
+    // the saved route and the detail measure the run slightly differently, so they're matched by how far through it is
+    const pts = host._pts, k = D.d.at(-1) / pts.at(-1)[2]; let j = 0, out = "", from = 0, was = null;
+    const flush = (to) => { if (was != null && to > from) out += `<polyline class="route ${S.cls[was]}" points="${host._xy.slice(from, to + 1).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`; };
+    for (let i = 1; i < pts.length; i++) {
+      const m = ((pts[i - 1][2] + pts[i][2]) / 2) * k; while (j < D.d.length - 1 && D.d[j] < m) j++;
+      const v = S.v[j], bin = v == null ? was ?? 0 : S.edges.filter((e) => v >= e).length;
+      if (bin !== was) { flush(i - 1); from = i - 1; was = bin; }
+    }
+    flush(pts.length - 1);
+    g.innerHTML = out;
+    key.innerHTML = S.names.map((t, i) => `<span><i class="${S.cls[i]}"></i>${t}</span>`).join("") + (S.unit ? `<span class="u">${S.unit}</span>` : "");
+  }
+  function routeByButtons(r) {
+    const bar = $("#wkt-body .r-by"), host = $("#r-map"); if (!bar || !host) return;
+    const key = bar.querySelector(".r-key"); let by = "", D = null;
+    host._recolour = () => { if (by && D) colourRoute(host, key, D, by); };
+    bar.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-rby]"); if (!b) return;
+      by = b.dataset.rby;
+      bar.querySelectorAll("[data-rby]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+      if (by && !D) {
+        key.textContent = "Loading this run…";
+        try { D = await runDetail(r); } catch (err) { if (by) key.textContent = err.message; return; }
+      }
+      if (bar.isConnected) colourRoute(host, key, D, by);
+    });
   }
   // photos pinned where they were taken, as small round pictures on the route; tap one to see it
   function drawPins(host) {
@@ -1275,6 +1339,15 @@
       <svg class="wr-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
       <span class="wr-text"><b>Run analysis</b><small>Pace, heart rate, hills, splits and intervals</small></span>
       <svg class="wr-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>` : "");
+  // a run's detail, kept while the page is open (the first time, the server may have to fetch it from Garmin)
+  const details = new Map();
+  async function runDetail(r) {
+    if (details.has(r.id)) return details.get(r.id);
+    let res, out;
+    try { res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/detail`); out = await res.json(); } catch { throw new Error("Couldn't reach the server."); }
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    details.set(r.id, out); return out;
+  }
   async function openAnalysis(r) {
     const p = openPanel("granal"), sheet = p.firstElementChild, back = document.activeElement;
     sheet.innerHTML = `<header class="gp-top"><button type="button" data-a="close">Close</button><h3>Run analysis</h3><span></span></header>
@@ -1288,11 +1361,8 @@
     addEventListener("resize", onSize); addEventListener("keydown", onKey, true);
     p.addEventListener("click", (e) => { if (e.target === p || e.target.closest('[data-a="close"]')) close(); });
     sheet.querySelector('[data-a="close"]').focus();
-    try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(r.id)}/detail`), out = await res.json();
-      if (!res.ok) throw new Error(out.error || res.statusText);
-      D = out;
-    } catch (e) { if (p.isConnected) main.innerHTML = `<p class="empty">${escapeHtml(e instanceof TypeError ? "Couldn't reach the server." : e.message)}</p>`; return; }
+    try { D = await runDetail(r); }
+    catch (e) { if (p.isConnected) main.innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
     if (!p.isConnected) return;
 
     const U = perUnit(), u = state.unit, n = D.t.length, end = D.t[n - 1], metres = D.d[n - 1];
@@ -1451,7 +1521,7 @@
         ${stat("Cadence", r.cadence && `${Math.round(r.cadence)} spm`)}${stat("Calories", r.calories && Math.round(r.calories))}
         ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
       </div>
-      ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
+      ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>${routeByBar(r)}` : ""}
       ${analysisRow(r)}
       ${mediaSection(`run:${r.id}`)}
       ${runEditForm(r)}
@@ -1485,7 +1555,7 @@
       } finally { $("#wkt-body").classList.remove("busy"); }
     };
     wireRunEdit(r);
-    if (r.track) drawRoute($("#r-map"), r.track, `run:${r.id}`);
+    if (r.track) { routeByButtons(r); drawRoute($("#r-map"), r.track, `run:${r.id}`); }
     $("#allout").onchange = (e) => save(e.target.checked);
     if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
   }

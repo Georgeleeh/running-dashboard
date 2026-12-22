@@ -714,6 +714,10 @@ device), with the start (green), finish (chequered flag) and a marker at each km
 saves the ones in your Strava export. They're kept slimmed down (a point every ~8 m, a few KB each) in
 `data/tracks/` (or `runlog-data/tracks/` in Docker). Treadmill runs have no GPS, so they have no map.
 
+The buttons under a run's map colour its route by **pace** (four parts, about a quarter of the run each, evened out over
+about 100 m), **heart rate** (your Garmin zones) or **gradient** (blue downhill, grey flat, orange uphill), with a key below. They use the same
+detail as [Run analysis](#run-analysis), so runs that are only on Strava don't have them. Where you ran the same road twice, the later pass is on top.
+
 The map is [OpenFreeMap](https://openfreemap.org)'s OpenStreetMap data (free, no account or key), drawn in your browser
 by [MapLibre](https://maplibre.org) (5.24.1, BSD licence, kept in `static/vendor/maplibre/`). If the map data can't be reached,
 the map falls back to plain openstreetmap.org tiles. Nothing about your runs is sent to them beyond which part of the map to show.

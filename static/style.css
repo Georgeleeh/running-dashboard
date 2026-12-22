@@ -1270,3 +1270,21 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .ra-t .ra-barh { width: 45%; text-align: left; }
 .ra-barh i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--series-1); }
 .ra-note { margin: 8px 0 0; font-size: 12px; color: var(--text-secondary); }
+
+/* the route coloured by pace, heart rate or gradient */
+.r-by { margin-top: 8px; }
+.r-by .seg { display: flex; }
+.r-by .seg button { flex: 1; padding: 7px 4px; font-size: 13px; }
+.r-key { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.r-key:empty { display: none; }
+.r-key span { display: inline-flex; align-items: center; gap: 5px; }
+.r-key i { width: 14px; height: 5px; border-radius: 3px; background: var(--rc); }
+.map.by .route { stroke: var(--rc); stroke-width: 4.5; }
+.map.by .route-halo { stroke-width: 8; }
+.rp1 { --rc: #9cc5f5; } .rp2 { --rc: #4f98ec; } .rp3 { --rc: #1c62bd; } .rp4 { --rc: #0b2f66; }
+.rz1 { --rc: #9ea4ad; } .rz2 { --rc: #3e8ef0; } .rz3 { --rc: #36b37e; } .rz4 { --rc: #f2a93b; } .rz5 { --rc: #e0483e; }
+.rg1 { --rc: #1c62bd; } .rg2 { --rc: #7db3f2; } .rg3 { --rc: #a3a7ad; } .rg4 { --rc: #f5a57a; } .rg5 { --rc: #d9480f; }
+@media (prefers-color-scheme: dark) {
+  .rp1 { --rc: #174a8c; } .rp2 { --rc: #2f7fdd; } .rp3 { --rc: #7ab4f5; } .rp4 { --rc: #e0eeff; }
+  .rg1 { --rc: #338ced; } .rg2 { --rc: #7ea6d3; } .rg3 { --rc: #777b80; } .rg4 { --rc: #cf9474; } .rg5 { --rc: #ff6a1f; }
+}
