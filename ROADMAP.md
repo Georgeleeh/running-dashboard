@@ -4,10 +4,12 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 
 ## Up next
 
-- [ ] **Year in review: a map of everywhere you ran**
-  A page with all the year's routes on one map, building up month by month as it opens.
+Nothing planned: pick the next idea.
 
 ## Done
+- [x] **Year in review: a map of everywhere you ran**: the year's routes building up month by month, with a small
+  map for each place away from home.
+- [x] **Run analysis**: pace, heart rate, hills and splits through a run, with a workout's steps shaded behind.
 - [x] **Progress nudges in the logger** (double progression): stay at a weight until every working set gets its
   target reps, then the next step up in each weight box (dumbbells 2 kg each, so 4 kg for a logged pair; a per-exercise one-or-two dumbbell setting).
 - [x] **Shareable pictures, like Strava**: a share button on runs, walks and gym sessions, making a see-through
@@ -17,7 +19,6 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
   faster sessions and what the goal needs; the goal is set in its pop-up.
 - [x] **Year in review**: each year counted from your first run, as full-screen pages like Spotify Wrapped, each
   shareable as a 1080×1920 picture, with a notification on the anniversary (Web Push to the Home Screen app).
-  Still to come: a map of everywhere you ran.
 - [x] **Goals**: one after another (16 km, then a marathon, then a marathon under 4:30), the current one on Plan's
   carousel, ticked off by the run that hits it (with a notification), and a page for each in the year in review.
 - [x] **Photos on runs and strength sessions, like Strava**: cards, pop-ups, full-screen viewer, uploads from the

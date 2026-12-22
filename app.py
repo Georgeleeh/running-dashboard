@@ -911,6 +911,16 @@ def review_years():
     return jsonify(review.years(_all_runs()))
 
 
+@app.get("/api/review/<int:n>/places")
+def review_places(n: int):
+    """Every route of one of those years, grouped by place, for its map page."""
+    runs = _all_runs()
+    year = next((y for y in review.years(runs)["years"] if y["n"] == n), None)
+    if not year:
+        return jsonify({"error": "no such year"}), 404
+    return jsonify(review.places(runs, year["start"], year["end"]))
+
+
 @app.post("/api/push")
 def push_state():
     """The key to subscribe with, and whether the browser whose endpoint is sent is subscribed."""

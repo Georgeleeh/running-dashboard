@@ -293,6 +293,9 @@ and a goal's route draws itself from start to finish (none of this if your phone
 share sheet: Instagram Stories, WhatsApp, Messages and the rest. It's always the finished page, even mid-animation. Where a browser can't share pictures it saves one. The pages:
 - the year, then distance, runs, time and climb; and, for year one, your first run against your longest since
 - distance month by month, the biggest month and the biggest week
+- everywhere you ran: your routes drawing themselves month by month, the place you run most in a big box (the roads you
+  run most end up brightest) and everywhere else in a small box each. Runs starting within 8 km of each other are one
+  place, named from the town Garmin puts in a run's name, else the run's title or date; nothing is looked up online
 - your goals that year as a row of trophies that fill with gold one after another (with sparkles for each goal hit, and
   the one you're still on filled as far as you've got), then a page for each goal hit: when, on which run, its distance
   and time, and its route

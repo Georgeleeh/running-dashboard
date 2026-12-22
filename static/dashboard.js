@@ -4562,6 +4562,12 @@
       c.kicker("MONTH BY MONTH", 300); c.bars(D.months, 420, 760);
       c.kicker("BIGGEST MONTH", 1360); c.line(`${day(D.bestMonth.a, { month: "long" })} · ${km(D.bestMonth.m)}`, 1440, 64, 800);
       if (D.bestWeek) { c.kicker("BIGGEST WEEK", 1580); c.line(`${day(new Date(D.bestWeek[0] + "T00:00"), { day: "numeric", month: "long" })} · ${km(D.bestWeek[1], 1)}`, 1660, 64, 800); } } });
+    if (D.runs.some((r) => r.track)) add({ alt: "Everywhere you ran", places: `/api/review/${D.y.n}/places`, draw: (c, a) => {
+      const L = a.placeList; c.kicker("EVERYWHERE YOU RAN", 260);
+      if (!L?.length) { c.para("The map couldn't load. Open this page again when you're online.", 340, 52, 600); return; }
+      for (const p of L) p.name ||= day(new Date(p.routes[0].date + "T00:00"), { day: "numeric", month: "short" });
+      c.big(L.length > 1 ? `${L.length} places` : L[0].name, 400, 130);
+      c.places(a, 450); } });
     if (D.goalsSet.length) add({ alt: `Goals: ${D.goalsHit.length} hit`, draw: (c) => {
       c.kicker("YOUR GOALS", 300); c.big(`${D.goalsHit.length} hit`, 470, 150);
       // a trophy for each, filling one after another: full for a goal hit, part-full for the one you're on
@@ -4692,6 +4698,54 @@
         if (box > 0) dot(0, "#1fa45a", 18 * box);
         const end = t === Infinity ? 1 : easeOut(Math.min(1, Math.max(0, (t - start - 200 - ROUTE_LEN) / 300)));
         if (end > 0) dot(xs.length - 1, "#e5384f", 18 * end); },
+      // everywhere you ran: the place you run most in the big box, the others small below it. The routes draw
+      // themselves month by month, bright as they're new, then settling, so the roads you run most end up brightest.
+      // Settled routes are kept on a layer of their own (a.layer), so each frame only draws the ones still moving.
+      places: (a, y) => {
+        const L = a.placeList, all = L.slice(1), COLS = all.length > 12 ? 5 : 4, gap = 20, away = all.length > COLS * 3 ? all.slice(0, COLS * 3 - 1) : all, cells = away.length + (all.length > away.length ? 1 : 0);
+        const rows = Math.ceil(cells / COLS), tw = (RW - 2 * RM - gap * (COLS - 1)) / COLS, th = 132, rowH = th + 82, W = RW - 2 * RM, H = RH - 200 - y - (rows ? rows * rowH + gap : 0);
+        const plan = (a.plan ||= (() => {
+          const boxes = [{ x: RM, y, w: W, h: H, pad: 36, r: 40 }, ...away.map((_, i) => ({ x: RM + (i % COLS) * (tw + gap), y: y + H + gap + Math.floor(i / COLS) * rowH, w: tw, h: th, pad: 18, r: 22 }))];
+          const routes = [];
+          [L[0], ...away].forEach((pl, b) => {
+            const box = boxes[b], k = Math.cos((pl.routes[0].pts[0][0] * Math.PI) / 180), q = b ? pl.routes.reduce((m, r) => (r.m > m.m ? r : m)).pts : pl.routes.flatMap((r) => r.pts);
+            // the big box leaves the odd far-flung stretch to run off its edge, so the rest isn't tiny; a small one is fitted to its longest run
+            const cut = pl.routes.length > 10 ? 0.01 : 0, span = (vs) => { vs.sort((m, n) => m - n); return [vs[Math.floor(cut * (vs.length - 1))], vs[Math.ceil((1 - cut) * (vs.length - 1))]]; };
+            const [x0, x1] = span(q.map((v) => v[1] * k)), [y0, y1] = span(q.map((v) => -v[0]));
+            const s = Math.min((box.w - 2 * box.pad) / Math.max(1e-6, x1 - x0), (box.h - 2 * box.pad) / Math.max(1e-6, y1 - y0));
+            const ox = box.x + (box.w - (x1 - x0) * s) / 2, oy = box.y + (box.h - (y1 - y0) * s) / 2;
+            for (const r of pl.routes) routes.push({ b, date: r.date, m: r.m, pts: r.pts.map((v) => [ox + (v[1] * k - x0) * s, oy + (-v[0] - y0) * s]),
+              rest: Math.max(0.32, 1 - (pl.routes.length - 1) * 0.12), width: 5 });
+          });
+          routes.sort((m, n) => (m.date < n.date ? -1 : 1));
+          const months = [...new Set(routes.map((r) => r.date.slice(0, 7)))], each = Math.min(420, 4600 / months.length);
+          for (const [i, mo] of months.entries()) { const rs = routes.filter((r) => r.date.startsWith(mo)); rs.forEach((r, j) => { r.at = i * each + (j / rs.length) * each; }); }
+          return { boxes, routes, months, each };
+        })());
+        const { boxes, routes, months, each } = plan, inAt = at(), t0 = inAt + 350, DRAW = 500, FADE = 700, now = t === Infinity ? Infinity : t - t0;
+        const clipTo = (g, b) => { g.beginPath(); g.roundRect ? g.roundRect(b.x, b.y, b.w, b.h, b.r) : g.rect(b.x, b.y, b.w, b.h); g.clip(); };
+        const stroke = (g, r, upto, alpha) => { g.save(); clipTo(g, boxes[r.b]); g.beginPath(); for (let i = 0; i <= upto; i++) i ? g.lineTo(...r.pts[i]) : g.moveTo(...r.pts[i]);
+          g.lineWidth = r.width; g.lineJoin = g.lineCap = "round"; g.strokeStyle = `rgba(255,255,255,${alpha})`; g.stroke(); g.restore(); };
+        boxes.forEach((b, i) => { const first = routes.find((r) => r.b === i), p = i ? prog(t0 + first.at) : prog(inAt);
+          enter(p, () => { ctx.fillStyle = "rgba(0,0,0,.22)"; round(b.x, b.y, b.w, b.h, b.r); ctx.fill();
+            if (i) { set(25, 700, 0.95); ctx.textAlign = "center"; const ls = wrap(away[i - 1].name, tw); if (ls.length > 2) ls[1] += "…";
+              ls.slice(0, 2).forEach((l, j) => { while (ctx.measureText(l).width > tw && l.length > 3) l = l.slice(0, -2) + "…"; ctx.fillText(l, b.x + b.w / 2, b.y + b.h + 32 + j * 29); }); ctx.textAlign = "left"; } }, 0, 0); });
+        if (cells > away.length) enter(prog(t0 + months.length * each), () => { const i = away.length; set(34, 800); ctx.textAlign = "center";
+          ctx.fillText(`+${all.length - away.length} more`, RM + (i % COLS) * (tw + gap) + tw / 2, y + H + gap + Math.floor(i / COLS) * rowH + th / 2 + 12); ctx.textAlign = "left"; });
+        // settled routes, on their layer
+        const cw = ctx.canvas.width, ch = ctx.canvas.height, settled = routes.filter((r) => now >= r.at + DRAW + FADE);
+        if (!a.layer || a.layer.cv.width !== cw || a.layer.n > settled.length) { const cv = document.createElement("canvas"); cv.width = cw; cv.height = ch; cv.getContext("2d").scale(cw / RW, cw / RW); a.layer = { cv, n: 0 }; }
+        const g = a.layer.cv.getContext("2d");
+        for (; a.layer.n < settled.length; a.layer.n++) { const r = settled[a.layer.n]; stroke(g, r, r.pts.length - 1, r.rest); }
+        ctx.drawImage(a.layer.cv, 0, 0, RW, RH);
+        for (const r of routes) if (now >= r.at && now < r.at + DRAW + FADE)
+          stroke(ctx, r, Math.max(1, Math.round(easeInOut(Math.min(1, (now - r.at) / DRAW)) * (r.pts.length - 1))), 1 - (1 - r.rest) * Math.max(0, (now - r.at - DRAW) / FADE));
+        // in the corner: the month it's got to, then the name of the place
+        const mi = Math.floor(now / each), box = boxes[0];
+        if (now >= 0) { const label = mi < months.length ? dfmt(new Date(months[mi] + "-01T00:00"), { month: "long" }) : L.length > 1 ? L[0].name : plural(routes.length, "route");
+          set(40, 800); const lw = ctx.measureText(label).width; ctx.fillStyle = "rgba(0,0,0,.45)"; round(box.x + 24, box.y + box.h - 92, lw + 48, 68, 34); ctx.fill();
+          set(40, 800); ctx.fillText(label, box.x + 48, box.y + box.h - 44); }
+        slot += Math.ceil((350 + months.length * each + DRAW + FADE) / ANIM_STEP); },
       // trophies in rows of three, coming in together, then filling with gold one after another
       trophies: (list, y) => { const n = list.length, cols = Math.min(3, n), cw = (RW - 2 * RM) / 3, sc = n > 3 ? 2.9 : 3.4, tw = 64 * sc, th = 72 * sc;
         const rowH = th + 230, inAt = at(), fill0 = inAt + 500, FILL = 900;
@@ -4758,6 +4812,8 @@
     page.track = page.trackPts || null;
     if (page.photos && !page.loaded) page.loaded = page.photos = await Promise.all(page.photos.map((m) => new Promise((ok) => {
       const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = mediaSrc(m, true); })));
+    if (page.places && !page.placeList) { try { const res = await fetch(page.places); if (res.ok) page.placeList = await res.json(); } catch {}
+      if (!page.placeList) return page; }                          // offline: tried again next time it's opened
     page.ready = true; return page;
   }
 
