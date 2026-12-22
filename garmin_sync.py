@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 import math
 import os
 import random
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import config
+
+log = logging.getLogger(__name__)
 
 TOKENSTORE = config.GARMIN_TOKENS
 DATA_DIR = config.DATA_DIR
@@ -176,71 +181,130 @@ def has_track_file(key: str) -> bool:
     return (TRACKS_DIR / f"{key}.json").exists()
 
 
+class NoFile(Exception):
+    """Garmin has no file for this activity that can be read, and asking again won't change that. Any other error from
+    download_file (no connection, too many requests, a download cut short) might go away, so it's worth another go."""
+
+
+def download_file(activity_id: str, client) -> tuple[str, bytes]:
+    """An activity's original file from Garmin: its name and contents. Raises NoFile if there isn't one."""
+    from garminconnect import Garmin, GarminConnectNotFoundError
+    try:
+        raw = client.download_activity(str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
+    except GarminConnectNotFoundError as e:
+        raise NoFile(str(e)) from e
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        name = next((n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx"))), None)
+        if not name:
+            raise NoFile("nothing to read in the zip")
+        return name, z.read(name)
+
+
+def _track_empty(key: str) -> bool:
+    f = TRACKS_DIR / f"{key}.json"
+    return f.exists() and f.stat().st_size <= 2           # "[]"
+
+
+def _download_each(acts: list[dict], client, use) -> int:
+    """Download each activity's file and pass it to use(key, name, data), or use(key, None, None) when there's none to
+    be had. One that fails for any other reason is left as it was, for the next sync. Returns how many were done."""
+    from garminconnect import GarminConnectAuthenticationError, GarminConnectTooManyRequestsError
+    client = client or connect()
+    done = failed = 0
+    for a in reversed(acts):      # newest first: old ones that keep failing can't hold up today's
+        key = str(a["id"])
+        try:
+            name, data = download_file(key, client)
+        except NoFile:
+            name = data = None
+        except Exception as e:
+            log.warning("Couldn't download activity %s, so it'll be tried again next sync: %s", key, e)
+            failed += 1
+            if failed == 3 or isinstance(e, (GarminConnectAuthenticationError, GarminConnectTooManyRequestsError)):
+                break                                     # Garmin's down or wants us to stop: don't work through the rest
+            continue
+        failed = 0
+        use(key, name, data)
+        done += 1
+    return done
+
+
+# In EFFORTS_FILE beside the efforts: the activities checked and found to have nothing to read. One with no efforts and
+# no route that isn't listed was lost by a failed download before those were told apart, so it's fetched again.
+CHECKED = "_checked"
+
+
 def fetch_efforts(runs: list[dict], limit: int = 60, client=None) -> int:
     """Download the original file for runs with no best efforts or route yet, and work them out.
 
     Capped per sync to stay polite to Garmin; the rest are picked up on later syncs (newest first).
     Returns how many runs were processed.
     """
-    import io
-    import zipfile
-    from garminconnect import Garmin
     import efforts
     import streams
 
     cache = load_efforts()
-    todo = [r for r in runs if r.get("source") != "strava" and (r.get("distance_m") or 0) >= 1000
-            and ((not r.get("efforts") and str(r["id"]) not in cache) or not has_track_file(str(r["id"])))][-limit:]
+    checked = set(cache.get(CHECKED) or [])
+
+    def wanted(r):
+        key = str(r["id"])
+        if r.get("source") == "strava" or (r.get("distance_m") or 0) < 1000:
+            return False
+        lost = cache.get(key) == {} and _track_empty(key) and key not in checked
+        return lost or (not r.get("efforts") and key not in cache) or not has_track_file(key)
+
+    by_id = {str(r["id"]): r for r in runs if wanted(r)}
+    todo = list(by_id.values())[-limit:]
     if not todo:
         return 0
-    client = client or connect()
-    for r in todo:
-        try:
-            raw = client.download_activity(str(r["id"]), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
-                data = z.read(name)
-                if not r.get("efforts") and str(r["id"]) not in cache:
-                    cache[str(r["id"])] = efforts.efforts_from_file(name, data, r.get("distance_m"))
-                save_track(str(r["id"]), efforts.track_from_file(name, data))
+
+    def use(key, name, data):
+        r, track = by_id[key], []
+        if name:
+            try:
+                if not r.get("efforts") and not cache.get(key):
+                    cache[key] = efforts.efforts_from_file(name, data, r.get("distance_m"))
+                track = efforts.track_from_file(name, data)
+            except Exception:
+                log.exception("Couldn't read the file of run %s", key)
             try:                                 # its pace, heart rate and laps, for Run analysis (else fetched when opened)
-                streams.save(str(r["id"]), streams.from_file(name, data, r.get("distance_m")))
+                streams.save(key, streams.from_file(name, data, r.get("distance_m")))
             except Exception:
                 pass
-        except Exception:
-            cache.setdefault(str(r["id"]), {})   # don't retry a file that can't be read
-            save_track(str(r["id"]), [])
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    _write(EFFORTS_FILE, json.dumps(cache))
-    return len(todo)
+        cache.setdefault(key, {})
+        if not cache[key] and not track:
+            checked.add(key)
+        save_track(key, track)
+
+    done = _download_each(todo, client, use)
+    if done:
+        cache[CHECKED] = sorted(checked)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _write(EFFORTS_FILE, json.dumps(cache))
+    return done
 
 
 def fetch_walk_tracks(walks: list[dict], limit: int = 30, client=None) -> int:
     """The route of each walk or hike that has none yet, from its original file, for its map."""
+    import efforts
     todo = [w for w in walks if not w.get("manual") and (w.get("distance_m") or 0) >= 200 and not has_track_file(str(w["id"]))][-limit:]
     if not todo:
         return 0
-    client = client or connect()
-    for w in todo:
+
+    def use(key, name, data):
         try:
-            refresh_track(str(w["id"]), client)
+            track = efforts.track_from_file(name, data) if name else []
         except Exception:
-            save_track(str(w["id"]), [])           # don't retry a file that can't be read
-    return len(todo)
+            log.exception("Couldn't read the file of walk %s", key)
+            track = []
+        save_track(key, track)
+    return _download_each(todo, client, use)
 
 
 def refresh_track(activity_id: str, client=None) -> list:
     """Download an activity's original file from Garmin and save its route, times included. Returns the points."""
-    import io
-    import zipfile
-    from garminconnect import Garmin
     import efforts
-
-    client = client or connect()
-    raw = client.download_activity(str(activity_id), dl_fmt=Garmin.ActivityDownloadFormat.ORIGINAL)
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        name = next(n for n in z.namelist() if n.lower().endswith((".fit", ".gpx", ".tcx")))
-        pts = efforts.track_from_file(name, z.read(name))
+    pts = efforts.track_from_file(*download_file(activity_id, client or connect()))
     save_track(str(activity_id), pts)
     return pts
 
@@ -444,73 +508,92 @@ def _hms(v) -> float | None:
     return None
 
 
+def _saved_fitness() -> dict:
+    try:
+        return json.loads(FITNESS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def fetch_fitness(client=None) -> dict:
-    """Garmin's race predictions (today + monthly history) and heart-rate zones."""
+    """Garmin's race predictions (today + monthly history), heart-rate zones, VO2max, resting heart rate, HRV and
+    fitness age. A part that can't be fetched keeps its last saved value, and is tried again within the hour. Raises
+    when none of them can be, leaving what's saved as it was."""
     client = client or connect()
-    out: dict = {"fetched_at": datetime.now().isoformat(timespec="seconds")}
-    keys = {"5k": "time5K", "10k": "time10K", "half": "timeHalfMarathon", "marathon": "timeMarathon"}
-    try:
-        latest = client.get_race_predictions() or {}
-        out["race_predictions"] = {k: _hms(latest.get(v)) for k, v in keys.items()}
-        hist = client.get_race_predictions((date.today() - timedelta(days=200)).isoformat(),
-                                           date.today().isoformat(), "monthly") or []
-        out["race_history"] = [{"date": h.get("calendarDate"), **{k: _hms(h.get(v)) for k, v in keys.items()}}
-                               for h in hist if isinstance(h, dict)]
-    except Exception:
-        out["race_predictions"] = None
-    try:
-        zones = client.get_heart_rate_zones() or []
-        z = next((z for z in zones if z.get("sport") in ("RUNNING", "DEFAULT")), zones[0] if zones else None)
-        if z:
-            out["hr_zones"] = {k: z.get(k) for k in ("zone1Floor", "zone2Floor", "zone3Floor", "zone4Floor",
-                                                    "zone5Floor", "maxHeartRateUsed")}
-    except Exception:
-        pass
-    # fitness metrics, a year of history each, kept as [date, value] pairs
     today, start = date.today().isoformat(), (date.today() - timedelta(days=365)).isoformat()
-    try:
-        out["vo2max"] = [[g["calendarDate"], g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue")]
-                         for g in (m.get("generic") for m in client.get_max_metrics_range(start, today) or [])
-                         if g and (g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue"))]
-    except Exception:
-        pass
-    try:
+    since = lambda days: (date.today() - timedelta(days=days)).isoformat()
+    keys = {"5k": "time5K", "10k": "time10K", "half": "timeHalfMarathon", "marathon": "timeMarathon"}
+
+    def predictions():
+        latest = client.get_race_predictions() or {}
+        return {"race_predictions": {k: _hms(latest.get(v)) for k, v in keys.items()} if latest else None}
+
+    def prediction_history():
+        hist = client.get_race_predictions(since(200), today, "monthly") or []
+        return {"race_history": [{"date": h.get("calendarDate"), **{k: _hms(h.get(v)) for k, v in keys.items()}}
+                                 for h in hist if isinstance(h, dict)]}
+
+    def zones():
+        got = client.get_heart_rate_zones() or []
+        z = next((z for z in got if z.get("sport") in ("RUNNING", "DEFAULT")), got[0] if got else None)
+        return {"hr_zones": z and {k: z.get(k) for k in ("zone1Floor", "zone2Floor", "zone3Floor", "zone4Floor",
+                                                        "zone5Floor", "maxHeartRateUsed")}}
+
+    # fitness metrics, up to a year of history each, kept as [date, value] pairs
+    def vo2max():
+        return {"vo2max": [[g["calendarDate"], g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue")]
+                           for g in (m.get("generic") for m in client.get_max_metrics_range(start, today) or [])
+                           if g and (g.get("vo2MaxPreciseValue") or g.get("vo2MaxValue"))]}
+
+    def resting_hr():
         r = client.connectapi(f"{client.garmin_connect_rhr_url}/{client.display_name}",
                               params={"fromDate": start, "untilDate": today, "metricId": 60})
-        out["rhr"] = [[x["calendarDate"], x["value"]]
-                      for x in r["allMetrics"]["metricsMap"]["WELLNESS_RESTING_HEART_RATE"] if x.get("value")]
-    except Exception:
-        pass
-    try:
-        hrv = (client.get_hrv_data_range((date.today() - timedelta(days=180)).isoformat(), today) or {}).get("hrvSummaries") or []
-        out["hrv"] = [[h["calendarDate"], h.get("weeklyAvg"), h.get("lastNightAvg")] for h in hrv if h.get("weeklyAvg")]
-        if hrv:
-            last = hrv[-1]
-            out["hrv_now"] = {k: last.get(k) for k in ("calendarDate", "weeklyAvg", "lastNightAvg", "status", "baseline")}
-    except Exception:
-        pass
-    try:   # Garmin rates VO2max against men's or women's norms ("MALE" / "FEMALE")
-        out["sex"] = ((client.get_user_profile() or {}).get("userData") or {}).get("gender")
-    except Exception:
-        pass
-    try:
+        return {"rhr": [[x["calendarDate"], x["value"]]
+                        for x in r["allMetrics"]["metricsMap"]["WELLNESS_RESTING_HEART_RATE"] if x.get("value")]}
+
+    def hrv():
+        got = (client.get_hrv_data_range(since(180), today) or {}).get("hrvSummaries") or []
+        return {"hrv": [[h["calendarDate"], h.get("weeklyAvg"), h.get("lastNightAvg")] for h in got if h.get("weeklyAvg")],
+                "hrv_now": {k: got[-1].get(k) for k in ("calendarDate", "weeklyAvg", "lastNightAvg", "status", "baseline")} if got else None}
+
+    def sex():     # Garmin rates VO2max against men's or women's norms ("MALE" / "FEMALE")
+        return {"sex": ((client.get_user_profile() or {}).get("userData") or {}).get("gender")}
+
+    def fitness_age():
         fa = client.get_fitnessage_data(today) or {}
-        out["fitness_age"] = {k: fa.get(k) for k in ("chronologicalAge", "fitnessAge", "achievableFitnessAge")}
-        out["fitness_age_history"] = [[w["calendarDate"], w["values"]["fitnessAge"]]
-                                      for w in client.get_fitness_age_weekly(weeks=52) or []
-                                      if (w.get("values") or {}).get("fitnessAge")]
-    except Exception:
-        pass
+        return {"fitness_age": {k: fa.get(k) for k in ("chronologicalAge", "fitnessAge", "achievableFitnessAge")} if fa else None}
+
+    def fitness_age_history():
+        return {"fitness_age_history": [[w["calendarDate"], w["values"]["fitnessAge"]]
+                                        for w in client.get_fitness_age_weekly(weeks=52) or []
+                                        if (w.get("values") or {}).get("fitnessAge")]}
+
+    parts = (predictions, prediction_history, zones, vo2max, resting_hr, hrv, sex, fitness_age, fitness_age_history)
+    out, failed, error = _saved_fitness(), [], None
+    for part in parts:
+        try:
+            out.update({k: v for k, v in part().items() if v or k not in out})    # an empty answer doesn't replace a real one
+        except Exception as e:
+            failed.append(part.__name__)
+            error = e
+    if len(failed) == len(parts):
+        raise RuntimeError(f"none of the fitness data could be fetched: {error}") from error
+    if failed:
+        log.warning("Kept the last saved value of: %s (%s)", ", ".join(failed), error)
+    out["fetched_at"] = datetime.now().isoformat(timespec="seconds")
+    out["failed"] = failed
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _write(FITNESS_FILE, json.dumps(out, indent=1))
     return out
 
 
 def fitness_stale(max_age_h: float = 6) -> bool:
+    saved = _saved_fitness()
+    if saved.get("failed"):
+        max_age_h = min(max_age_h, 1)      # part of it couldn't be fetched last time
     try:
-        fetched = json.loads(FITNESS_FILE.read_text())["fetched_at"]
-        return datetime.now() - datetime.fromisoformat(fetched) >= timedelta(hours=max_age_h)
-    except (OSError, KeyError, ValueError):
+        return datetime.now() - datetime.fromisoformat(saved["fetched_at"]) >= timedelta(hours=max_age_h)
+    except (KeyError, ValueError):
         return True
 
 

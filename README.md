@@ -112,6 +112,8 @@ deleting `secret_key`. Scripts can still use HTTP Basic auth (user `runner`, or 
 - **The slower part carries on in the background:** fitness data, and each new run's file for its best efforts, map and
   analysis. The page checks every 2 seconds and fills them in when they're ready. A new run's file is decoded once and
   used for all three. A goal it hits is only spotted once this part is done.
+- **When Garmin can't be reached** part way through, nothing saved is lost. A run whose file didn't download is tried
+  again on the next sync, and any fitness data that couldn't be fetched keeps its last value and is tried again after an hour.
 - **Opening the app** never waits on Garmin, and draws the copy of your data saved on the device at once (runs, plan,
   predictions, goals and year in review), then the fresh one when it comes. The server gzips its responses and keeps
   worked-out data until a data file changes.
@@ -468,6 +470,7 @@ files it downloads the picture instead.
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
+- `tests/`: checks of what a sync does when Garmin fails, on made-up data. Run them with `python -m unittest discover tests`
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
