@@ -1434,8 +1434,6 @@
   function openRun(id) {
     const r = allRuns().find((x) => String(x.id) === String(id));
     if (!r) return;
-    const used = state.pred?.races_used?.some((u) => String(u.id) === String(r.id));
-    const ignored = r.all_out && state.pred?.races_used && !used && r.all_out_source !== "you";
     const effs = PB_DISTANCES.filter(([k]) => r.efforts?.[k]).map(([k, name, m]) =>
       `<div><span>${name}</span><b>${fmtDur(Math.round(r.efforts[k]))}</b><small>${fmtPace(r.efforts[k] / (m / perUnit()))} /${state.unit}</small></div>`).join("");
     const stat = (k, v) => (v ? `<div><span>${k}</span><b>${v}</b></div>` : "");
@@ -1460,11 +1458,9 @@
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
       <div class="allout">
         <label class="switch"><input type="checkbox" id="allout" ${r.all_out ? "checked" : ""}><span class="knob" aria-hidden="true"></span>
-          <span><b>All-out effort</b><small>Races and time trials. Race predictions use these to learn how well you hold pace over distance.</small></span></label>
+          <span><b>All-out effort</b><small>Races and time trials. They count as races in your year in review, and the race predictions are checked against them.</small></span></label>
         <div class="src">${SOURCE_TXT[r.all_out_source] || ""}
           ${r.all_out_source === "you" ? ` <button class="linkish online-only" id="allout-reset">Go back to automatic</button>` : ""}</div>
-        ${ignored ? `<div class="src warn">Not used in predictions right now: it was much slower than your fitness at the time, so it looks like it wasn't all-out.
-          <button class="linkish" id="allout-force">Count it anyway</button></div>` : ""}
       </div>
       <p class="foot">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${r.source === "strava" ? "From Strava" : "From Garmin"}${r.type ? ` · ${r.type.replace(/_/g, " ")}` : ""}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
@@ -1492,7 +1488,6 @@
     if (r.track) drawRoute($("#r-map"), r.track, `run:${r.id}`);
     $("#allout").onchange = (e) => save(e.target.checked);
     if ($("#allout-reset")) $("#allout-reset").onclick = () => save(null);
-    if ($("#allout-force")) $("#allout-force").onclick = () => save(true);
   }
   const rowOpen = (e) => {
     const tr = e.target.closest("tr[data-id]"); if (!tr || e.target.closest("a")) return;
@@ -1665,23 +1660,17 @@
       $("#preds").innerHTML = `<p class="empty">${escapeHtml(P.error || "No efforts of a mile or longer yet: sync some runs first.")}</p>`; return;
     }
     const fmtT = (s) => (s ? fmtDur(Math.round(s)) : "–");
-    const head = (p) => p.personal ?? p.vdot;
-    const ago = P.history.length > 3 ? P.history[P.history.length - 4] : null;   // ~3 months back
-    $("#pred-hint").textContent = `based on ${P.reference.key === "1mi" ? "a 1 mile" : `a ${P.reference.key}`} effort on ${dfmt(parseDate(P.reference.date + " 12:00:00"))} · VDOT ${P.vdot.toFixed(1)}`;
+    $("#pred-hint").textContent = `${P.garmin ? "Garmin's predictions. VDOT and Riegel are " : ""}based on ${P.reference.key === "1mi" ? "a 1 mile" : `a ${P.reference.key}`} effort on ${dfmt(parseDate(P.reference.date + " 12:00:00"))} · VDOT ${P.vdot.toFixed(1)}`;
     $("#preds").innerHTML = PRED_DISTANCES.map(([key, name, metres]) => {
-      const p = P.predictions[key], g = P.garmin?.[key];
-      const mm = key === "marathon" ? marathonMain(P) : null, t = mm ? mm.t : head(p);
-      const was = mm ? mm.ago : ago?.[key];
-      const delta = was ? t - was : null;
-      const chg = delta == null || Math.abs(delta) < (mm?.garmin ? 60 : 1) ? `<div class="when">No change in 3 months</div>`   // Garmin moves by seconds
+      const p = P.predictions[key];
+      const mm = mainPred(P, key), t = mm.t, delta = mm.ago ? t - mm.ago : null;
+      const chg = delta == null || Math.abs(delta) < (mm.garmin ? metres / 700 : 1) ? `<div class="when">No change in 3 months</div>`   // Garmin moves by seconds
         : `<div class="when ${delta < 0 ? "up" : "down"}">${delta < 0 ? "▲" : "▼"} ${fmtT(Math.abs(delta))} ${delta < 0 ? "faster" : "slower"} than 3 months ago</div>`;
       const rows = [
-        mm?.garmin ? ["Run Log", head(p), "Run Log's own estimate from your best efforts (VDOT, adjusted for your endurance)"] : null,
-        g && !mm?.garmin ? ["Garmin", g, "Garmin's prediction from VO2max and recent training"] : null,
-        p.personal && Math.abs(p.personal - p.vdot) > 1 ? ["VDOT", p.vdot, "If your endurance matched your speed (fully trained for this distance)"] : null,
-        ["Riegel", p.riegel, "Classic formula: T₂ = T₁ × (D₂/D₁)^1.06"],
+        mm.garmin ? ["VDOT", p.vdot, "Jack Daniels' formulas, from your best recent effort"] : null,
+        ["Riegel", p.riegel, "Classic formula: T₂ = T₁ × (D₂/D₁)^1.06, from the same effort"],
       ].filter(Boolean);
-      return `<div class="pb pred"><div class="label">${name}${mm?.garmin ? " · Garmin" : ""}</div>
+      return `<div class="pb pred"><div class="label">${name} · ${mm.garmin ? "Garmin" : "VDOT"}</div>
         <div class="value">${fmtT(t)}</div>
         <div class="pace">${fmtPace(t / (metres / perUnit()))} /${state.unit}</div>
         ${chg}
@@ -1699,7 +1688,7 @@
     const mine = P.history.filter((h) => h[key]).map((h) => ({ t: parseDate(h.date + " 12:00:00").getTime(), v: h[key] }));
     const garmin = (P.garmin_history || []).filter((h) => h[key] && h.date).map((h) => ({ t: parseDate(h.date + " 12:00:00").getTime(), v: h[key] }));
     if (P.garmin?.[key]) garmin.push({ t: Date.now(), v: P.garmin[key] });
-    const series = [["s1", "Your prediction", mine], ["", "Garmin", garmin]].filter((s) => s[2].length);
+    const series = [["s1", "Garmin", garmin], ["", "VDOT", mine]].filter((s) => s[2].length);
     const all = series.flatMap((s) => s[2]);
     if (all.length < 2) { host.innerHTML = `<p class="empty">Not enough history yet.</p>`; return; }
     const W = host.clientWidth || 500, H = 220, Pd = { l: 58, r: 12, t: 10, b: 24 };
@@ -1759,34 +1748,29 @@
 
   function renderMethod() {
     const P = state.pred, ref = P.reference, fmtT = (s) => fmtDur(Math.round(s));
-    const c = P.endurance_c;
-    const keep = (d) => (c == null ? null : Math.round((1 - c * Math.log(Math.max(d, 10000) / 10000)) * 100));
-    const bt = P.backtest.filter((b) => b.all_out);
+    const bt = P.backtest.filter((b) => b.all_out && b.riegel);
     const mae = (k) => bt.length ? bt.reduce((t, b) => t + Math.abs(pctErr(b[k], b.actual)), 0) / bt.length : null;
-    const mP = mae("personal"), mV = mae("vdot");
-    $("#bt-hint").textContent = bt.length ? `tested on ${bt.length} past race${bt.length === 1 ? "" : "s"}: typically within ${mP.toFixed(0)}%` : "";
+    const mV = mae("vdot"), mR = mae("riegel");
+    $("#bt-hint").textContent = bt.length ? `checked against ${plural(bt.length, "past race")}` : "";
     const sign = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
     $("#pred-method").innerHTML = `<div class="method">
-      <div><h3>1 · How fit you are right now</h3>
+      <div><h3>Garmin</h3>
+        <p>From your VO₂max and recent training. It's the main figure whenever Garmin has one, and the one your goals and the marathon pace check use.</p></div>
+      <div><h3>VDOT</h3>
         <p>Your strongest effort in the last 12 weeks: <b>${ref.key === "1mi" ? "1 mile" : ref.key} in ${fmtT(ref.seconds)}</b>, within <b>${escapeHtml(ref.run)}</b> (${dfmt(parseDate(ref.date + " 12:00:00"), { day: "numeric", month: "short", year: "numeric" })}).
-        Jack Daniels' VDOT formulas turn that into a fitness score of <b>${P.vdot.toFixed(1)}</b> and an equivalent time at every distance. That's the <b>VDOT</b> figure.
-        It assumes you're as well trained for long races as for short ones.</p></div>
-      <div><h3>2 · How well you hold it over distance</h3>
-        <p>${c == null ? "No long races yet, so the headline uses VDOT as is." : `Comparing your races with your fitness at the time, you keep about <b>${keep(21097.5)}%</b> of it over a half marathon and <b>${keep(42195)}%</b> over a marathon
-        (a fully endurance-trained runner keeps ~100%). The headline prediction applies this to the VDOT figure. Up to 10 km it's the same as VDOT.`}
-        All-out efforts are runs with the Race run type in Strava (or a race-like title if Strava doesn't have them).
-        To change one, click it on the <a href="#/runs">Runs</a> page and use the <b>All-out effort</b> switch.</p>
-        ${P.races_used.length ? `<ul class="used">${P.races_used.map((r) => `<li><span>${escapeHtml(r.title)}</span><span class="d">${dfmt(parseDate(r.date + " 12:00:00"), { month: "short", year: "numeric" })}</span><span class="n">${Math.round(r.ratio * 100)}%</span></li>`).join("")}</ul>` : ""}</div>
-      <div><h3>3 · Other views</h3>
-        <p><b>Garmin</b> estimates from your VO₂max and recent training load. <b>Riegel</b> is the classic formula most apps used to use (it assumes the same drop-off for everyone).
-        Treat the spread between them as the real uncertainty: a prediction is what you'd run all-out today, not after the rest of your plan.</p></div>
+        Jack Daniels' formulas turn that into a fitness score of <b>${P.vdot.toFixed(1)}</b> and an equivalent time at every distance.</p></div>
+      <div><h3>Riegel</h3>
+        <p>The classic formula, T₂ = T₁ × (D₂/D₁)<sup>1.06</sup>, from the same effort.</p></div>
+      <div><h3>How to read them</h3>
+        <p>Each is what you could run all-out today, not after the rest of your plan. VDOT and Riegel assume you're as well trained for long races as for short ones,
+        so they're often too fast for a half or a marathon until you've built the long runs. The spread between the three is a fair guide to the uncertainty.</p></div>
     </div>
     ${P.backtest.length ? `<h3 class="bt-h">Checked against your past races</h3>
-    <p class="note">Each race predicted using only the runs before it.${mP != null ? ` Average miss: <b>${mP.toFixed(1)}%</b> for the headline method vs ${mV.toFixed(1)}% for VDOT alone.` : ""}</p>
-    <div class="table-wrap"><table class="bt"><thead><tr><th>Race</th><th>Date</th><th class="n">Actual</th><th class="n">Predicted</th><th class="n">Miss</th><th class="n">VDOT alone</th></tr></thead><tbody>
-    ${P.backtest.map((b) => `<tr class="${b.all_out ? "" : "dim"}" ${b.all_out ? "" : 'title="Much slower than your fitness at the time, so treated as not all-out and left out"'}>
+    <p class="note">Each race predicted using only the runs before it.${mV != null ? ` Average miss: <b>${mV.toFixed(1)}%</b> for VDOT and <b>${mR.toFixed(1)}%</b> for Riegel.` : ""} Garmin's isn't here because it only keeps monthly figures. To change which runs count, use the <b>All-out effort</b> switch on a run.</p>
+    <div class="table-wrap"><table class="bt"><thead><tr><th>Race</th><th>Date</th><th class="n">Actual</th><th class="n">VDOT</th><th class="n">Miss</th><th class="n">Riegel</th><th class="n">Miss</th></tr></thead><tbody>
+    ${P.backtest.map((b) => `<tr class="${b.all_out ? "" : "dim"}" ${b.all_out ? "" : 'title="Much slower than your fitness at the time, so left out of the averages"'}>
       <td>${escapeHtml(b.title)}${b.all_out ? "" : " <small>not all-out</small>"}</td><td>${dfmt(parseDate(b.date + " 12:00:00"), { day: "numeric", month: "short", year: "2-digit" })}</td>
-      <td class="n">${fmtT(b.actual)}</td><td class="n">${fmtT(b.personal)}</td><td class="n">${sign(pctErr(b.personal, b.actual))}</td><td class="n">${sign(pctErr(b.vdot, b.actual))}</td></tr>`).join("")}
+      <td class="n">${fmtT(b.actual)}</td><td class="n">${fmtT(b.vdot)}</td><td class="n">${sign(pctErr(b.vdot, b.actual))}</td>${b.riegel ? `<td class="n">${fmtT(b.riegel)}</td><td class="n">${sign(pctErr(b.riegel, b.actual))}</td>` : "<td></td><td></td>"}</tr>`).join("")}
     </tbody></table></div>` : ""}`;
   }
 
@@ -2270,15 +2254,14 @@
   }
   function vo2Band(v, edges) { const i = edges.findIndex((x) => v < x); return VO2_BANDS[i < 0 ? 4 : i]; }
 
-  // your main marathon prediction is Garmin's when it has one (with its own history for the change over 3 months),
-  // else Run Log's (predictions.py)
-  function marathonMain(P) {
-    const mp = P?.predictions?.marathon, own = mp ? mp.personal ?? mp.vdot : null, g = P?.garmin?.marathon;
-    if (!g && !own) return null;
+  // the prediction shown for a distance ("5k", "10k", "half", "marathon"): Garmin's when it has one, else VDOT's
+  // (predictions.py), with what it was about 3 months ago
+  function mainPred(P, key) {
+    const g = P?.garmin?.[key], v = P?.predictions?.[key]?.vdot;
+    if (!g && !v) return null;
     const back = Date.now() - 90 * 864e5;
-    const gAgo = (P.garmin_history || []).filter((h) => h.marathon && h.date && new Date(h.date + "T12:00") <= back).at(-1)?.marathon;
-    const ownAgo = P.history?.length > 3 ? P.history[P.history.length - 4]?.marathon : null;
-    return g ? { t: g, ago: gAgo || null, own, garmin: true } : { t: own, ago: ownAgo, own, garmin: false };
+    return g ? { t: g, garmin: true, ago: (P.garmin_history || []).filter((h) => h[key] && h.date && new Date(h.date + "T12:00") <= back).at(-1)?.[key] || null }
+      : { t: v, garmin: false, ago: P.history?.length > 3 ? P.history[P.history.length - 4]?.[key] || null : null };
   }
   function weekStreak(all, gym = false) {   // weeks in a row with a run or a gym session (or just the gym); this week counts once it has one
     const weeks = new Set([...(gym ? [] : all.map((r) => r.date)), ...allSessions().map((x) => x.date)].map((d) => dayKey(mondayOf(d))));
@@ -2334,12 +2317,12 @@
         <div class="g-sub">${edges ? `For ${sex === "MALE" ? "men" : "women"} aged ${age}, on Garmin's scale · ${dfmt(new Date(vo2.t))}` : "Choose men's or women's ratings in More to see where this sits"}</div></a>`);
     }
     // marathon prediction
-    const P = state.pred, mm = marathonMain(P);
+    const P = state.pred, mm = mainPred(P, "marathon");
     if (mm) {
-      const { t, ago, own, garmin } = mm, d = ago ? t - ago : null, race = state.plan?.end;
-      cards.push(`<a class="gcard" href="#/predictions"><div class="g-h">Marathon prediction${garmin ? " · Garmin" : ""}</div>
+      const { t, ago, garmin } = mm, d = ago ? t - ago : null, race = state.plan?.end;
+      cards.push(`<a class="gcard" href="#/predictions"><div class="g-h">Marathon prediction · ${garmin ? "Garmin" : "VDOT"}</div>
         <div class="g-big">${fmtDur(Math.round(t))}</div>
-        <div class="g-sub">${fmtPace(t / (42195 / perUnit()))} /${state.unit}${garmin && own ? ` · Run Log's own estimate ${fmtDur(Math.round(own))}` : ""}</div>
+        <div class="g-sub">${fmtPace(t / (42195 / perUnit()))} /${state.unit}${garmin && P.predictions?.marathon ? ` · VDOT says ${fmtDur(Math.round(P.predictions.marathon.vdot))}` : ""}</div>
         <div class="g-sub">${d == null || Math.abs(d) < 60 ? "About the same as 3 months ago" : `<span class="${d < 0 ? "up" : "down"}">${fmtDur(Math.round(Math.abs(d)))} ${d < 0 ? "faster" : "slower"}</span> than 3 months ago`}${race ? ` · race day ${dfmt(new Date(race + "T00:00"), { day: "numeric", month: "short" })}` : ""}</div></a>`);
     }
     // marathon pace check: your goal time against the prediction
@@ -2381,7 +2364,7 @@
     let best = null;
     if (g.time_s) for (const r of runs) { const t = timeAt(r, g.distance_m); if (t && (!best || t < best.t)) best = { t, r }; }
     const k = EFFORT_AT[g.distance_m], P = state.pred;
-    const pred = !g.time_s ? null : g.distance_m === 42195 ? marathonMain(P)?.t : k && P?.predictions?.[k] ? P.predictions[k].personal ?? P.predictions[k].vdot : null;
+    const pred = !g.time_s ? null : k ? mainPred(P, k)?.t ?? null : null;
     return { longest, best, pred, days: Math.round((Date.now() - since) / 864e5) };
   }
   // a trophy that fills with gold from the bottom as you get closer; full, with sparkles, once it's hit
@@ -2512,7 +2495,7 @@
     return g && { ...g, marathon_s: g.time_s }; };
   function paceCheck() {
     const g = paceGoal(); if (!g) return null;
-    const G = g.marathon_s, gp = G / (42195 / perUnit()), mm = marathonMain(state.pred), race = state.plan?.end;
+    const G = g.marathon_s, gp = G / (42195 / perUnit()), mm = mainPred(state.pred, "marathon"), race = state.plan?.end;
     const today = new Date(dayKey(new Date()) + "T00:00"), raceDay = race ? new Date(race + "T00:00") : null;
     const weeks = raceDay && raceDay > today ? Math.round((raceDay - today) / 6048e5) : 0;
     const t = mm?.t || null, gap = t ? t - G : null;
@@ -2638,12 +2621,12 @@
     const host = $("#pred-card"), P = state.pred;
     if (!host || !P?.predictions?.marathon) { if (host) host.hidden = true; return; }
     const rows = PRED_DISTANCES.map(([key, name, metres]) => {
-      const p = P.predictions[key], mm = key === "marathon" ? marathonMain(P) : null, t = mm ? mm.t : p ? p.personal ?? p.vdot : null;
-      return t ? `<div class="g-pred"><span>${name}${mm?.garmin ? " <small>Garmin</small>" : ""}</span>
+      const t = mainPred(P, key)?.t;
+      return t ? `<div class="g-pred"><span>${name}</span>
         <span class="g-pace">${fmtPace(t / (metres / perUnit()))} /${state.unit}</span><b>${fmtDur(Math.round(t))}</b></div>` : "";
     }).join("");
     host.innerHTML = `<div class="g-h">Race predictions</div><div class="g-preds">${rows}</div>
-      <div class="g-sub">From your best efforts${P.vdot ? ` · VDOT ${P.vdot.toFixed(1)}` : ""}</div>`;
+      <div class="g-sub">${P.garmin ? "Garmin's predictions, from your VO₂max and training" : `VDOT ${P.vdot.toFixed(1)}, from your best recent effort`}</div>`;
     host.hidden = false;
     glideDots($("#runs-glide"), $("#runs-dots"));
   }

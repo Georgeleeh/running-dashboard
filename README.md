@@ -11,7 +11,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Overview | `#/` | Headline stats, fitness (VDOT, VO₂max, resting HR, HRV, fitness age, training load), weekly distance, pace trend, highlights, consistency calendar (uses the date range) |
 | Workout Schedule | `#/schedule` | Your Garmin Coach plan: phases, this week's total and training load, workouts and their steps. Click a workout to mark it as one you'll skip |
 | All-time PBs | `#/pbs` | Fastest 1 km, mile, 5 km, 10 km, half and marathon, each with your top 5 efforts |
-| Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how accurate the method has been on your past races |
+| Predictions | `#/predictions` | Race predictions for 5 km to marathon, how they've changed, easy-pace outlook, training paces, and how close the formulas came on your past races |
 | Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, for the all-out switch, and for **Run analysis** (pace, heart rate, hills, splits and intervals: see [Run analysis](#run-analysis)) |
 | Year in review | `#/review` | A look back at each year of your running, counted from your first run: distance, time, climb, month by month, fastest efforts and PBs, races, habits, the gym, walks, shoes and photos (see "Year in review") |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
@@ -339,7 +339,7 @@ The **Fitness** panel on Overview shows where you are now, with a trend line and
 
 **VDOT vs VO₂max:** VO₂max is your aerobic engine size (Garmin estimates it from heart rate). VDOT is worked out
 from how fast you've actually run, so it also reflects running economy and how hard you've raced. It's usually lower
-than VO₂max, and it's what the race predictions use. Garmin data (VO₂max, resting HR, HRV, fitness age) refreshes
+than VO₂max, and it's what the VDOT race predictions use. Garmin data (VO₂max, resting HR, HRV, fitness age) refreshes
 on a Sync that finds a new run (or 6 hours since it last did), and in the background when the page opens if the
 saved copy is more than 12 hours old. Garmin's training status, lactate threshold and
 endurance score aren't shown because Garmin returns nothing for them for this watch.
@@ -348,18 +348,17 @@ endurance score aren't shown because Garmin returns nothing for them for this wa
 
 The **Predictions** page predicts what you'd run all-out *today* at 5 km, 10 km, half and marathon.
 
-1. **Current fitness (VDOT).** Your strongest effort of a mile or more in the last 12 weeks (from the
-   best-effort data above) gives a VDOT score using Jack Daniels' and Jimmy Gilbert's formulas. VDOT then gives an
-   equivalent time at every distance. That's the **VDOT** row. It assumes you're as well trained for long races as short ones.
-2. **Your endurance.** For each race, the app compares your result with your VDOT at the time. Beyond 10 km
-   it fits how much of that fitness you keep as distance grows (`ratio = 1 − c·ln(D / 10 km)`). The headline
-   prediction is VDOT scaled by that ratio, so up to 10 km it equals VDOT.
-   Short races run well below your fitness (a jogged parkrun) are treated as not all-out and ignored.
-3. **Comparisons:** Garmin's own race predictor (fetched along with the Garmin data above) and Riegel's classic formula (`T₂ = T₁ × (D₂/D₁)^1.06`).
+Three well-known measures, side by side:
 
-At the bottom of the page each past race is predicted using only the runs before it, and the
-prediction is compared with your actual time. This is how the method was chosen: the headline was about 6% off on
-average against about 10% for VDOT alone.
+1. **Garmin's** race predictor, from your VO₂max and recent training. It's the main figure at every distance, and the one
+   the goals and marathon pace check use. If Garmin has none, VDOT takes its place.
+2. **VDOT.** Your strongest effort of a mile or more in the last 12 weeks (from the best-effort data above) gives a fitness
+   score using Jack Daniels' and Jimmy Gilbert's formulas, and that gives an equivalent time at every distance.
+3. **Riegel's** classic formula (`T₂ = T₁ × (D₂/D₁)^1.06`), from the same effort.
+
+VDOT and Riegel assume you're as well trained for long races as short ones, so they're often too fast for a half or a marathon
+until you've built the long runs. At the bottom of the page each past race is predicted with them using only the runs before
+it, and compared with your actual time (Garmin only keeps monthly figures, so it isn't checked).
 
 **Which runs count as all-out efforts:**
 1. Anything you've set with the **All-out effort** switch (click a run on the Runs page). Saved in `races.json`.
@@ -367,7 +366,7 @@ average against about 10% for VDOT alone.
 3. Runs that aren't in your Strava data at all (e.g. newer than your last export) are guessed from the title
    ("10k", "Half", "parkrun"…).
 
-Short races that came out well below your fitness are assumed not all-out and left out, unless you switched them on yourself.
+Short races run well below your fitness (a jogged parkrun) are left out of the average miss, unless you switched them on yourself.
 
 **Easy-pace outlook.** On Overview, switch the pace chart to **Easy runs**. It shows your easy runs, a
 robust trend line (Theil–Sen, which odd runs don't throw off) through the last 16 weeks, and a dashed projection with a
@@ -447,7 +446,7 @@ files it downloads the picture instead.
 - `data/hevy.json` (created by the app, not committed): your last Hevy import. Each import replaces it
 - `strava_login.py`: one-time Strava connection (OAuth in your browser)
 - `strava_sync.py`: Strava token refresh, title and description sync, and matching Strava runs to Garmin runs
-- `predictions.py`: VDOT, Riegel and personal-endurance race predictions, and the easy-pace trend
+- `predictions.py`: VDOT and Riegel race predictions, and the easy-pace trend
 - `races.json` (created by the app, not committed): runs you've marked all-out or not with the switch on the Runs page (`add` / `remove` lists of activity IDs)
 - `skipped.json` (created by the app, not committed): planned workouts you've switched to **I'm skipping this one** on the Workout Schedule. They're left out of the week's distance estimate and training load. Entries are `date|workout name` and are forgotten after 4 weeks
 - `run_notes.json` (created by the app, not committed): titles, descriptions, tags and shoes you've set on a run's pop-up. They win over Strava and Garmin; **Undo my edits** removes them
@@ -497,7 +496,7 @@ with six sections; the web version keeps its usual tabs along the top.
   days to race day. Under them is a row of swipeable cards, all the same size on every tab.
 - **Plan**'s cards are your streak (weeks in a row with a run or gym session, with a flame once this week has one, and
   each day's planned distance in its circle), training load now and over the next 7 days, VO₂max on a gauge in
-  Garmin's five ratings for your age, and your marathon prediction (Garmin's, with Run Log's own beside it); then the
+  Garmin's five ratings for your age, and your marathon prediction (Garmin's, with VDOT's beside it); then the
   plan's phases, race day and this week's total, and the days of this week and next, one per line.
 - **Runs**' cards are distance a week over the last 12 weeks (tap a week for its distance, time and climb), calories
   burned running each week (Garmin's figure for each run; gym sessions don't count), your race predictions for 5 km to

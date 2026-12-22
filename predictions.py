@@ -1,14 +1,12 @@
 """Race predictions and easy-pace projection.
 
-Race predictions combine three independent estimates of your current fitness:
+Race predictions come from three well-known measures:
 
-1. VDOT (Jack Daniels / Jimmy Gilbert): the oxygen-cost and %VO2max-for-duration curves
-   turn any all-out effort into an equivalent "VDOT" fitness score, then solve for the time
-   at another distance. Uses your best recent effort (last 12 weeks) as the reference.
-2. Personal endurance (Riegel power law, T2 = T1 * (D2/D1)^k): instead of Riegel's generic
-   k = 1.06, k is fitted from your own races, so it reflects how well *you* hold pace as
-   distance grows. Same reference effort as VDOT.
-3. Garmin's own race predictor (from VO2max/heart-rate data), fetched separately.
+1. Garmin's own race predictor (from VO2max and recent training), fetched separately: the headline when there is one.
+2. VDOT (Jack Daniels / Jimmy Gilbert): the oxygen-cost and %VO2max-for-duration curves turn any all-out effort into
+   an equivalent "VDOT" fitness score, then solve for the time at another distance. Uses your best recent effort
+   (last 12 weeks) as the reference.
+3. Riegel's formula, T2 = T1 * (D2/D1)^1.06, from the same effort.
 
 Easy-pace projection: robust (Theil-Sen) linear trend of your easy-run paces over the last
 16 weeks, extrapolated forward with a widening uncertainty band.
@@ -110,11 +108,6 @@ def is_race(r: dict, overrides: dict | None = None) -> bool:
     return all_out_status(r, overrides)[0]
 
 
-def forced_ids(runs: list[dict], overrides: dict | None) -> set:
-    """Runs you marked all-out yourself: they skip the 'too slow to be all-out' check."""
-    return {r["id"] for r in runs if all_out_status(r, overrides) == (True, "you")}
-
-
 def race_result(r: dict) -> tuple[float, float] | None:
     """(distance, seconds) for a race: the whole run, snapped to a standard distance if close."""
     d, s = r.get("distance_m") or 0, r.get("duration_s") or 0
@@ -126,41 +119,13 @@ def race_result(r: dict) -> tuple[float, float] | None:
     return d, s
 
 
-def endurance_curve(runs: list[dict], races: list[dict], forced: set | None = None) -> tuple[float | None, list[dict]]:
-    """How much of your short-distance fitness you keep as races get longer.
-
-    For each race, ratio = VDOT of the race / your best VDOT in the 12 weeks before it.
-    A perfectly endurance-trained runner scores ~1.0 at every distance; most runners drop
-    off with distance. Up to 10 km most runners hold ~all of it, so we fit
-    ratio = 1 - c * ln(D / 10 km) beyond 10 km through those points (least
-    squares through the origin) and return c. Short races (<= 10 km) that are clearly not
-    all-out (ratio < 0.9, e.g. a jogged parkrun) are ignored unless you marked them all-out
-    yourself (`forced`); long races always count, because running slower over long
-    distances is exactly what's being measured.
-    """
-    forced = forced or set()
-    used, num, den = [], 0.0, 0.0
-    for r in races:
-        res = race_result(r)
-        ref = best_reference([x for x in runs if x is not r], _date(r))
-        if not res or not ref:
-            continue
-        d, secs = res
-        ratio = min(1.0, vdot(d, secs) / ref["vdot"])
-        if d <= 10500 and ratio < 0.9 and r["id"] not in forced:
-            continue
-        x = math.log(max(d, 10000) / 10000)
-        used.append({"id": r["id"], "title": r.get("title") or r.get("name"), "date": r["start"][:10],
-                     "distance_m": d, "ratio": ratio})
-        num += x * (1 - ratio)
-        den += x * x
-    if den == 0 or not any(u["distance_m"] > 10500 for u in used):
-        return None, used
-    return max(0.0, num / den), used
+def jogged(distance_m: float, seconds: float, ref: dict) -> bool:
+    """A short race run well below your fitness at the time (a jogged parkrun), so no test of a prediction."""
+    return distance_m <= 10500 and vdot(distance_m, seconds) < 0.9 * ref["vdot"]
 
 
-def endurance_ratio(c: float, distance_m: float) -> float:
-    return 1 - c * math.log(max(distance_m, 10000) / 10000)
+def riegel(ref: dict, distance_m: float) -> float:
+    return ref["seconds"] * (distance_m / ref["distance"]) ** RIEGEL_K
 
 
 def best_reference(runs: list[dict], as_of: datetime, weeks: int = 12) -> dict | None:
@@ -183,26 +148,13 @@ def best_reference(runs: list[dict], as_of: datetime, weeks: int = 12) -> dict |
     return best
 
 
-def predict(runs: list[dict], as_of: datetime | None = None, overrides: dict | None = None) -> dict:
+def predict(runs: list[dict], as_of: datetime | None = None) -> dict:
     as_of = as_of or datetime.now()
     ref = best_reference(runs, as_of) or best_reference(runs, as_of, weeks=52)
-    races = [r for r in runs if is_race(r, overrides) and _date(r) < as_of]
-    c, used = endurance_curve([r for r in runs if _date(r) < as_of], races, forced_ids(races, overrides))
-    out = {"reference": ref, "endurance_c": c, "races_used": used,
-           "races": [{"id": r["id"], "title": r.get("title") or r.get("name"), "date": r["start"][:10],
-                      "distance_m": r["distance_m"], "seconds": r["duration_s"]} for r in races],
-           "predictions": {}}
     if not ref:
-        return out
-    out["vdot"] = ref["vdot"]
-    out["training_paces"] = training_paces(ref["vdot"])
-    for key, dist in TARGETS.items():
-        p = {"vdot": vdot_time(ref["vdot"], dist),
-             "riegel": ref["seconds"] * (dist / ref["distance"]) ** RIEGEL_K}
-        if c is not None:
-            p["personal"] = vdot_time(ref["vdot"] * endurance_ratio(c, dist), dist)
-        out["predictions"][key] = p
-    return out
+        return {"reference": None, "predictions": {}}
+    return {"reference": ref, "vdot": ref["vdot"], "training_paces": training_paces(ref["vdot"]),
+            "predictions": {key: {"vdot": vdot_time(ref["vdot"], d), "riegel": riegel(ref, d)} for key, d in TARGETS.items()}}
 
 
 # ---------------- easy pace trend ----------------

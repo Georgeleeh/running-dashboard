@@ -809,32 +809,27 @@ def _predictions() -> dict:
     runs = payload["runs"]
     overrides = _race_overrides()
     now = datetime.now()
-    result = predictions.predict(runs, now, overrides)
+    result = predictions.predict(runs, now)
 
-    # how the headline prediction has moved: month by month over the last 6 months
+    # how the VDOT prediction has moved: month by month over the last 6 months
     history = []
     for months_back in range(6, -1, -1):
         when = now - timedelta(days=30.4 * months_back)
-        p = predictions.predict(runs, when, overrides)
-        history.append({"date": when.strftime("%Y-%m-%d"),
-                        **{k: v.get("personal") or v.get("vdot") for k, v in p["predictions"].items()}})
+        p = predictions.predict(runs, when)
+        history.append({"date": when.strftime("%Y-%m-%d"), **{k: v["vdot"] for k, v in p["predictions"].items()}})
 
     # backtest: predict each all-out race from data before it, compare with what you ran
     backtest = []
     for r in [r for r in runs if predictions.is_race(r, overrides)]:
-        when = predictions._date(r)
-        before = [x for x in runs if predictions._date(x) < when]
-        _, used = predictions.endurance_curve(before + [r], [r], predictions.forced_ids([r], overrides))
-        p = predictions.predict(runs, when, overrides)
+        ref = predictions.predict(runs, predictions._date(r))["reference"]
         res = predictions.race_result(r)
-        if not p["reference"] or not res:
+        if not ref or not res:
             continue
         d, actual = res
-        v = predictions.vdot_time(p["reference"]["vdot"], d)
-        c = p["endurance_c"]
-        pers = predictions.vdot_time(p["reference"]["vdot"] * predictions.endurance_ratio(c, d), d) if c is not None else v
+        yours = predictions.all_out_status(r, overrides) == (True, "you")      # you said it was: it counts, however slow
         backtest.append({"id": r["id"], "title": r.get("title") or r.get("name"), "date": r["start"][:10], "distance_m": d,
-                         "actual": actual, "vdot": v, "personal": pers, "all_out": bool(used)})
+                         "actual": actual, "vdot": predictions.vdot_time(ref["vdot"], d), "riegel": predictions.riegel(ref, d),
+                         "all_out": yours or not predictions.jogged(d, actual, ref)})
 
     zones = fitness.get("hr_zones") or {}
     hr_ceiling = zones.get("zone4Floor") or (0.8 * max((r.get("max_hr") or 0) for r in runs) or None)
