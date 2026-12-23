@@ -74,7 +74,7 @@ async function cacheFirst(req) {
 self.addEventListener("fetch", (e) => {
   const req = e.request, u = new URL(req.url);
   if (req.method !== "GET" || u.origin !== location.origin) return;           // edits and map tiles go straight out
-  if (["/login", "/logout", "/sw.js", "/healthz"].includes(u.pathname)) return;
+  if (["/login", "/logout", "/sw.js", "/healthz", "/backup/download"].includes(u.pathname)) return;
   if (u.pathname.startsWith("/static/")) e.respondWith(cacheFirst(req));
   else if (/^\/media\/[0-9a-f]+-t\.jpg$/.test(u.pathname)) e.respondWith(cacheFirst(req));   // photo thumbnails never change: keep them for offline
   else if (req.mode === "navigate" || u.pathname === "/" || u.pathname.startsWith("/api/") || u.pathname === "/manifest.webmanifest") e.respondWith(networkFirst(req));

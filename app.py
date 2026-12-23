@@ -20,7 +20,7 @@ import hmac
 import threading
 import time
 
-from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -30,6 +30,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import backup
 import config
 import efforts
 import garmin_sync
@@ -958,6 +959,23 @@ def push_test():
     return jsonify({"sent": sent}), (200 if sent else 502)
 
 
+@app.get("/api/backup")
+def backup_state():
+    return jsonify({"available": False} if app.config["DEMO"] else backup.status())
+
+
+@app.get("/backup/download")
+def backup_download():
+    """Everything in one zip, photos included, to keep somewhere other than the server."""
+    if app.config["DEMO"]:
+        abort(404)
+    f, size = backup.download()
+    resp = send_file(f, mimetype="application/zip", as_attachment=True, download_name=f"runlog-{datetime.now().date().isoformat()}.zip")
+    resp.content_length = size
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 def _review_loop() -> None:
     """Once an hour: is a year of running just finished? Then its review is ready, and your phone hears about it."""
     time.sleep(90)
@@ -1111,6 +1129,7 @@ def _scheduled_sync_loop(hours: float) -> None:
 def start_scheduler() -> None:
     if not app.config["DEMO"]:
         threading.Thread(target=_review_loop, daemon=True).start()
+        threading.Thread(target=backup.loop, daemon=True).start()
     if config.SYNC_EVERY_HOURS > 0 and not app.config["DEMO"]:
         log.info("Syncing from Garmin every %s hours", config.SYNC_EVERY_HOURS)
         threading.Thread(target=_scheduled_sync_loop, args=(config.SYNC_EVERY_HOURS,), daemon=True).start()

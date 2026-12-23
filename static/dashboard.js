@@ -5178,6 +5178,24 @@
     catch { pushView("Couldn't send it: try turning notifications off and on again"); }
   });
 
+  // ---------- backups (backup.py) ----------
+  async function backupView() {
+    const note = $("#backup-note");
+    try {
+      const res = await fetch("/api/backup"), b = await res.json();
+      if (!res.ok) throw new Error(b.error || res.statusText);
+      $("#backup-row").hidden = !b.available;
+      if (!b.available) return;
+      const at = b.last && new Date(b.last), days = at && Math.round((new Date(dayKey(new Date()) + "T00:00") - new Date(dayKey(at) + "T00:00")) / 864e5);
+      const when = at && (days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`);
+      const bad = b.error || days > 1;
+      note.classList.toggle("bad", !!bad);
+      note.textContent = b.error ? `The last backup failed: ${b.error}. ${at ? `Latest: ${when}` : "None made yet"}`
+        : !at ? "The first one is made a minute after the app starts"
+        : `Latest: ${when}, ${b.count} kept.${b.same_disk ? " They're on the same disk as the app, so download one now and then" : ""}`;
+    } catch { if ($("#backup-row").hidden) return; note.textContent = "Couldn't check"; }
+  }
+
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
   const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
@@ -5206,7 +5224,7 @@
     document.title = `${PAGES[page]} · Run Log`;
     hideTip();
     render();   // charts measure their width, so draw them once their page is visible
-    if (page === "more") pushView();
+    if (page === "more") { pushView(); backupView(); }
     if (page === "review") loadReview();
   }
   addEventListener("hashchange", () => { showPage(); scrollTo(0, 0); });

@@ -93,6 +93,7 @@ Logs: `docker compose logs -f runlog`.
 | `RUNLOG_SESSION_DAYS` | `90` | How long a browser stays signed in after its last visit. Every visit restarts the count |
 | `RUNLOG_SECRET_KEY` | generated | Signs the sign-in cookie. By default a random key is made once and kept in `secret_key` in the data folder |
 | `RUNLOG_DATA` | `/data` in the image | Where everything is stored |
+| `RUNLOG_BACKUPS` | `backups` in the data folder | Where nightly backups go (see [Backups](#backups)). Best on another disk |
 | `RUNLOG_DEMO` | off | `1` shows sample data |
 
 **Security:** the dashboard shows your runs, heart rate and HRV, and lets people press Sync. On your home network or
@@ -103,6 +104,33 @@ Signing in: the dashboard remembers each browser with a signed, HttpOnly cookie,
 over HTTPS (it trusts the proxy's `X-Forwarded-Proto`). Signing in again isn't needed for `RUNLOG_SESSION_DAYS` after
 the last visit, or until you press **Sign out**. Changing `RUNLOG_PASSWORD` signs every browser out, and so does
 deleting `secret_key`. Scripts can still use HTTP Basic auth (user `runner`, or `RUNLOG_USER`).
+
+### Backups
+
+Runs can be fetched from Garmin again; gym logs, goals, run notes, shoes, photos and past plan weeks can't. So each night
+after 3 am (or when the app is next running) it writes `runlog-data/backups/runlog-<date>.zip` with every data file and
+route map. The last 14 are kept, plus the first of each month for a year. Photos and videos are copied once to
+`backups/media/`, so expect that folder to take as much room as your photos do. A photo you delete from Run Log stays
+there until the last backup that mentions it goes, which can be a year.
+
+**More → Backups** says when the last one was made, or why it failed (it's tried again every hour). **Download** gives you
+one zip of everything as it is now, photos included.
+
+**Keep a copy somewhere else.** By default the backups are on the same disk as the app: they cover a mistake or a damaged
+file, but not a dead SD card. Either download one now and then, or put them on a USB drive or network share. Mount it
+on the Pi, make a folder there that you own (uid 1000), and uncomment the two backup lines in `docker-compose.yml`.
+
+**To restore**, put the zip in `runlog-data` if it isn't one of the nightly ones, then:
+```bash
+docker compose stop
+docker compose run --rm runlog python backup.py restore /data/backups/runlog-2026-12-23.zip
+docker compose up -d
+```
+It checks the zip first, and saves how things were as `backups/runlog-before-restore-….zip` so you can go back. Files the
+backup doesn't have are left alone. `python backup.py` makes a backup now and `python backup.py list` shows what's kept.
+
+Garmin and Strava sign-ins and the notification and sign-in keys are never in a backup. On a new server, sign in to Garmin
+again and turn notifications back on. The zip does have your routes, heart rate and photos in it, so keep it private.
 
 ### Speed
 
@@ -470,7 +498,9 @@ files it downloads the picture instead.
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
-- `tests/`: checks of what a sync does when Garmin fails, on made-up data. Run them with `python -m unittest discover tests`
+- `backup.py`: nightly backups, the download in More, and restoring one
+- `data/backups/` (created by the app, not committed): the nightly backups and a copy of your photos
+- `tests/`: checks of what a sync does when Garmin fails, and of backing up and restoring, on made-up data. Run them with `python -m unittest discover tests`
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")

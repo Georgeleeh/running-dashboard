@@ -8,9 +8,11 @@ services:
       - "5050:5050"        # change the left number to use another port on the Pi
     volumes:
       - ./runlog-data:/data   # runs, plan, settings and Garmin/Strava tokens
+      # - /mnt/usb/runlog:/backups   # keep the nightly backups on another disk (with RUNLOG_BACKUPS below)
     environment:
       TZ: Europe/London
       SYNC_EVERY_HOURS: "6"   # background sync from Garmin; remove to only sync with the button
+      # RUNLOG_BACKUPS: /backups
       # RUNLOG_PASSWORD: "choose-something"   # turn on if the dashboard is reachable beyond your home network
       # RUNLOG_USER: "runner"
       # RUNLOG_SESSION_DAYS: "90"             # how long a browser stays signed in after its last visit

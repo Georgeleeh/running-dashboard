@@ -5,17 +5,11 @@ Run with: python -m unittest discover tests"""
 import io
 import json
 import logging
-import os
-import sys
-import tempfile
 import unittest
 import zipfile
 from datetime import datetime, timedelta
-from pathlib import Path
 
-_tmp = tempfile.TemporaryDirectory()
-os.environ["RUNLOG_DATA"] = _tmp.name           # before the app's modules are imported, so they never see the real folder
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import tmpdata  # before the app's modules, so they never see the real folder
 
 from garminconnect import (GarminConnectAuthenticationError, GarminConnectConnectionError, GarminConnectNotFoundError,  # noqa: E402
                            GarminConnectTooManyRequestsError)
@@ -63,7 +57,7 @@ def run(i: int, **more) -> dict:
 
 class Folder(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(str(garmin_sync.DATA_DIR).startswith(_tmp.name))      # the real data is never touched
+        self.assertTrue(str(garmin_sync.DATA_DIR).startswith(tmpdata.FOLDER))      # the real data is never touched
         for f in sorted(garmin_sync.DATA_DIR.rglob("*"), reverse=True):
             f.rmdir() if f.is_dir() else f.unlink()
 

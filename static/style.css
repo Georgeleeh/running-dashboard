@@ -1162,6 +1162,7 @@ body.gym-open .tabbar, body.gym-open .gym-mini { display: none !important; }
 .st-msg { color: rgb(255 255 255 / .8); font-size: 13px; }
 .push-row small { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
 .push-row > span:first-child { min-width: 0; padding-right: 12px; }
+.push-row small.bad { color: var(--critical); }
 .push-btns { display: flex; gap: 14px; white-space: nowrap; }
 /* goals: the card on Plan's carousel and the Goals pop-up */
 .g-goal { cursor: pointer; }
