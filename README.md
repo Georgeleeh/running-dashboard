@@ -88,7 +88,7 @@ Logs: `docker compose logs -f runlog`.
 | Variable | Default | What it does |
 |---|---|---|
 | `TZ` | `Europe/London` | Your time zone. Run times, "today" and the plan's Done/Missed depend on it |
-| `SYNC_EVERY_HOURS` | `6` in the compose file | Sync from Garmin in the background this often. Remove it to only sync with the button |
+| `SYNC_EVERY_HOURS` | `1` in the compose file | Sync from Garmin in the background this often. Without it, syncs happen when you open the app or press the button. Much less than an hour risks Garmin limiting your account |
 | `RUNLOG_PASSWORD` | off | Ask for a password on a sign-in page. Each browser stays signed in (see below) |
 | `RUNLOG_SESSION_DAYS` | `90` | How long a browser stays signed in after its last visit. Every visit restarts the count |
 | `RUNLOG_SECRET_KEY` | generated | Signs the sign-in cookie. By default a random key is made once and kept in `secret_key` in the data folder |
@@ -134,6 +134,11 @@ again and turn notifications back on. The zip does have your routes, heart rate 
 
 ### Speed
 
+- **You rarely need to press Sync.** The server syncs with Garmin every hour, and when you open the app if the last sync was
+  over 10 minutes ago. That one runs in the background: you see what's saved at once, and new runs appear when it's done.
+  These syncs only fetch the training plan when there's a new run or it's over 3 hours old. If one fails, the server leaves
+  Garmin alone for 10 minutes, or for 1 hour, then 2, 4 and up to 8 when Garmin says there have been too many requests. The
+  button always tries.
 - **Sync** answers as soon as it has your runs, walks, gym sessions and plan: about 1.5 seconds. It signs in once and
   asks for the last 30 days of activities in one request (the whole year again once a week, to catch anything edited or
   deleted on Garmin since), alongside the plan.
@@ -144,7 +149,7 @@ again and turn notifications back on. The zip does have your routes, heart rate 
   again on the next sync, and any fitness data that couldn't be fetched keeps its last value and is tried again after an hour.
 - **Opening the app** never waits on Garmin, and draws the copy of your data saved on the device at once (runs, plan,
   predictions, goals and year in review), then the fresh one when it comes. The server gzips its responses and keeps
-  worked-out data until a data file changes.
+  worked-out data until a data file changes, and works it out again straight after each sync, so it's ready before you open the app.
 - **Updates still show straight away:** the page itself is always fetched first, its JS and CSS addresses change
   with each update (`?v=`), and data saved on the device is only drawn when it's from the same version of the app.
 
@@ -501,7 +506,7 @@ files it downloads the picture instead.
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
 - `backup.py`: nightly backups, the download in More, and restoring one
 - `data/backups/` (created by the app, not committed): the nightly backups and a copy of your photos
-- `tests/`: checks of what a sync does when Garmin fails, and of backing up and restoring, on made-up data. Run them with `python -m unittest discover tests`
+- `tests/`: checks of what a sync does when Garmin fails, of syncs in the background, and of backing up and restoring, on made-up data. Run them with `python -m unittest discover tests`
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
@@ -583,6 +588,8 @@ choose in **More**.
 
 Once you've opened the dashboard with a connection, it keeps a copy of the page and your latest data on the device, so
 it still opens with no signal (or when the Pi is off). A bar at the top says you're offline and when the data is from.
+It asks twice before saying so, as a phone's first request after waking up often goes missing: until then the bar says
+**Connecting…** over your saved data, for up to 15 seconds.
 
 - **Works offline:** everything you can look at, plus editing a run's title, description, tags and shoe (or a walk's
   title and description), the all-out switch, **How did it go?**, adding photos, marking a planned workout as skipped, and logging, editing or deleting a gym
@@ -591,7 +598,7 @@ it still opens with no signal (or when the Pi is off). A bar at the top says you
   *waiting to sync*.
 - **Needs a connection:** Sync, adding or changing shoes, uploading a Hevy export, **Undo my edits**, and signing out.
   They're greyed out while offline. Map backgrounds don't load, but routes you've opened before still draw.
-- **Back online:** the page notices (it retries every 30 seconds, and whenever you come back to the app) and sends
+- **Back online:** the page notices (it retries after 3 seconds, then less often, down to every 30, and whenever you come back to the app) and sends
   what's waiting. Each run is checked field by field against the server: anything nobody else changed is saved; a
   field that was also changed somewhere else in the meantime (another device, a Strava import) is a **sync conflict**.
   A pop-up shows a merged version to check: tags from both, both descriptions one after the other, and this

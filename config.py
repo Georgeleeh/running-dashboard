@@ -12,7 +12,7 @@ the app writes goes under that one folder, so a single volume keeps it all.
     RUNLOG_PASSWORD    if set, the dashboard asks for this password (user name: RUNLOG_USER, default "runner")
     RUNLOG_SESSION_DAYS  how long a sign-in lasts without visiting (default 90); each visit renews it
     RUNLOG_SECRET_KEY  signs the sign-in cookie (default: generated once and kept in the data folder)
-    SYNC_EVERY_HOURS   if set, sync from Garmin in the background this often (e.g. 6)
+    SYNC_EVERY_HOURS   if set, sync from Garmin in the background this often (e.g. 1)
 """
 
 from __future__ import annotations

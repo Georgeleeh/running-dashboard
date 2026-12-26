@@ -7,6 +7,8 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 Nothing planned: pick the next idea.
 
 ## Done
+- [x] **Fewer false "Offline" messages, and syncs by themselves**: a second try before saying offline, a sync every hour and
+  when the app is opened, and data worked out ahead.
 - [x] **Chest strap or wrist**: runs and walks say what measured their heart rate.
 - [x] **Backups**: a zip of everything Garmin can't give back each night, a download in More with the photos in it, and a
   command to restore one.

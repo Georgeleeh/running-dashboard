@@ -11,7 +11,7 @@ services:
       # - /mnt/usb/runlog:/backups   # keep the nightly backups on another disk (with RUNLOG_BACKUPS below)
     environment:
       TZ: Europe/London
-      SYNC_EVERY_HOURS: "6"   # background sync from Garmin; remove to only sync with the button
+      SYNC_EVERY_HOURS: "1"   # background sync from Garmin; remove to only sync with the button
       # RUNLOG_BACKUPS: /backups
       # RUNLOG_PASSWORD: "choose-something"   # turn on if the dashboard is reachable beyond your home network
       # RUNLOG_USER: "runner"

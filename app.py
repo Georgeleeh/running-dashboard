@@ -111,7 +111,7 @@ def _data_stamp() -> tuple:
     for d in {garmin_sync.DATA_DIR, config.SETTINGS_DIR}:
         try:
             files += [(e.path, e.stat().st_mtime_ns, e.stat().st_size) for e in os.scandir(d)
-                      if e.name.endswith(".json") and e.is_file()]
+                      if e.name.endswith(".json") and e.name != HOME_ROUTES_FILE.name and e.is_file()]
         except FileNotFoundError:
             pass
     try:
@@ -121,12 +121,27 @@ def _data_stamp() -> tuple:
     return datetime.now().date().isoformat(), tuple(sorted(files))
 
 
+_memo_locks: dict = {}
+
+
 def _memoized(name: str, build) -> Response:
-    stamp = _data_stamp()        # taken first: a file changing while it's built means it's built again next time
-    hit = _memo.get(name)
-    if not hit or hit[0] != stamp:
-        hit = _memo[name] = (stamp, app.json.dumps(build()))
+    with _memo_locks.setdefault(name, threading.Lock()):     # two asking at once: the second waits for the first's
+        stamp = _data_stamp()    # taken first: a file changing while it's built means it's built again next time
+        hit = _memo.get(name)
+        if not hit or hit[0] != stamp:
+            hit = _memo[name] = (stamp, app.json.dumps(build()))
     return Response(hit[1], mimetype="application/json")
+
+
+def _warm() -> None:
+    """Work out what the app asks for as it opens, so the next time it's opened the answers are ready."""
+    if app.config["DEMO"] or not garmin_sync.CACHE_FILE.exists():
+        return
+    try:
+        for name, build in {"runs": _runs, "predictions": _predictions, "goals": _goals, "review": _review}.items():
+            _memoized(name, build)
+    except Exception:
+        log.exception("Getting the app's data ready failed")
 
 
 # The plan and Garmin's fitness data go stale (Coach re-plans each day). Opening the app shows what's saved and
@@ -134,7 +149,66 @@ def _memoized(name: str, build) -> Response:
 _refreshing = threading.Lock()
 _finishing: list = []      # syncs whose background part (see _finish_sync) is still going
 _finish_lock = threading.Lock()
-_refresh_failed = [0.0]   # when it last failed: wait 10 minutes before trying again
+
+# Anything nobody pressed the button for (the sync every SYNC_EVERY_HOURS, and on opening the app) leaves Garmin alone for a
+# while after one fails: 10 minutes, or 1 hour, then 2, 4 and up to 8 when it says there have been too many requests.
+OPEN_SYNC_AFTER_S = 10 * 60        # opening the app syncs if the last one was longer ago than this
+_hold = {"until": 0.0, "limited": 0}
+
+
+def _sync_worked() -> None:
+    _hold.update(until=0.0, limited=0)
+
+
+def _sync_failed(e: Exception) -> None:
+    from garminconnect import GarminConnectTooManyRequestsError
+    if isinstance(e, GarminConnectTooManyRequestsError):
+        _hold["limited"] += 1
+        wait = 3600 * min(8, 2 ** (_hold["limited"] - 1))
+    else:
+        wait = 600
+    _hold["until"] = max(_hold["until"], time.time() + wait)
+
+
+def _sync_age_s() -> float:
+    try:
+        return time.time() - datetime.fromisoformat((garmin_sync.load_cache() or {})["synced_at"]).timestamp()
+    except (KeyError, ValueError):
+        return float("inf")
+
+
+def _sync_quietly(older_than_s: float) -> bool:
+    """A sync nobody's waiting for, unless there's been one since. True if it did one and it worked."""
+    with _sync_lock:
+        if _sync_age_s() < older_than_s or time.time() < _hold["until"]:
+            return False
+        try:
+            run_sync(quiet=True)
+            return True
+        except Exception as e:
+            _sync_failed(e)
+            log.exception("Background sync failed; leaving Garmin alone for %d minutes", (_hold["until"] - time.time()) / 60)
+            return False
+
+
+def _sync_on_opening() -> bool:
+    """The app's been opened: check Garmin in the background if it's been a while. True while any sync is going, so the page
+    knows to ask again when it's done."""
+    if _finishing:
+        return True
+    if app.config["DEMO"] or not garmin_sync.TOKENSTORE.exists() or time.time() < _hold["until"] or _sync_age_s() < OPEN_SYNC_AFTER_S:
+        return False
+    job = object()
+    _finishing.append(job)
+
+    def work():
+        try:
+            if _sync_quietly(OPEN_SYNC_AFTER_S):
+                log.info("Synced as the app was opened")
+        finally:
+            _finishing.remove(job)
+    threading.Thread(target=work, daemon=True).start()
+    return True
 
 
 def _refresh_in_background() -> bool:
@@ -143,7 +217,7 @@ def _refresh_in_background() -> bool:
         return False
     if _finishing:
         return True            # a sync is fetching them now
-    if not (garmin_sync.plan_stale() or garmin_sync.fitness_stale(12)) or time.time() - _refresh_failed[0] < 600:
+    if not (garmin_sync.plan_stale() or garmin_sync.fitness_stale(12)) or time.time() < _hold["until"]:
         return False
     if not _refreshing.acquire(blocking=False):
         return True
@@ -158,8 +232,8 @@ def _refresh_in_background() -> bool:
                         build_home_routes_soon()   # Coach may have changed the distances
                     if garmin_sync.fitness_stale(12):
                         garmin_sync.fetch_fitness(client)
-        except Exception:
-            _refresh_failed[0] = time.time()
+        except Exception as e:
+            _sync_failed(e)
             log.exception("Background refresh of the plan and fitness data failed")
         finally:
             _refreshing.release()
@@ -789,15 +863,20 @@ def set_all_out(run_id: str):
 
 @app.get("/api/runs")
 def runs():
+    """Your runs, walks and gym sessions as last synced. If that was a while ago, it also starts a sync in the background."""
     if app.config["DEMO"]:
         return jsonify({**garmin_sync.demo_data(), "strength": strength.demo_payload()})
     if garmin_sync.CACHE_FILE.exists():
-        working = bool(_finishing)      # before it's built: if it finishes meanwhile, the page asks once more
-        resp = _memoized("runs", lambda: _with_extras(garmin_sync.load_cache()))
+        working = _sync_on_opening()    # before it's built: if it finishes meanwhile, the page asks once more
+        resp = _memoized("runs", _runs)
         if working:
             resp.headers["X-Refreshing"] = "1"
         return resp
     return sync()
+
+
+def _runs() -> dict:
+    return _with_extras(garmin_sync.load_cache())
 
 
 @app.get("/api/predictions")
@@ -893,7 +972,11 @@ def plan():
 @app.get("/api/goals")
 def goals_list():
     """Your running goals in order, each with the run that hit it (if one has)."""
-    return _memoized("goals", lambda: {"goals": goals.status(_all_runs())})
+    return _memoized("goals", _goals)
+
+
+def _goals() -> dict:
+    return {"goals": goals.status(_all_runs())}
 
 
 @app.post("/api/goals/<op>")
@@ -914,7 +997,11 @@ def _all_runs() -> list[dict]:
 @app.get("/api/review")
 def review_years():
     """Your years of running, counted from your first run: those finished (with a review ready) and the current one."""
-    return _memoized("review", lambda: review.years(_all_runs()))
+    return _memoized("review", _review)
+
+
+def _review():
+    return review.years(_all_runs())
 
 
 @app.get("/api/review/<int:n>/places")
@@ -1030,6 +1117,7 @@ def sync():
             resp.headers["X-Refreshing"] = "1"      # the rest is on its way: see _finish_sync
             return resp
         except Exception as e:  # surface a readable error in the UI
+            _sync_failed(e)
             log.exception("Garmin sync failed")
             return jsonify({"error": str(e)}), 502
 
@@ -1040,19 +1128,23 @@ def sync_state():
     return jsonify({"working": bool(_finishing)})
 
 
-def run_sync() -> dict:
+def run_sync(quiet: bool = False) -> dict:
     """Fetch what you're waiting to see: your runs, walks and gym sessions, and the training plan, side by side with one
-    sign-in. Call under _sync_lock. The rest takes longer and carries on in the background (_finish_sync)."""
+    sign-in. Call under _sync_lock. The rest takes longer and carries on in the background (_finish_sync).
+    quiet: nobody pressed Sync, so the plan (several requests) is only fetched if it's stale or there's a new run."""
     old = garmin_sync.load_cache() or {}
     old_ids = {str(r["id"]) for r in old.get("runs", [])}
     # walks only count as new once a sync has kept walks before (else every past walk would be "new")
     old_walks = {str(w["id"]) for w in old.get("walks", [])} if "walks" in old else None
     client = garmin_sync.connect()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        plan = pool.submit(garmin_sync.fetch_plan, client)     # Coach adapts the week as you train
+        plan = None if quiet and not garmin_sync.plan_stale() else pool.submit(garmin_sync.fetch_plan, client)
         payload = garmin_sync.sync_from_garmin(client=client)
+        if not plan and {str(r["id"]) for r in payload["runs"]} - old_ids:
+            plan = pool.submit(garmin_sync.fetch_plan, client)     # Coach adapts the week as you train
         try:
-            plan.result()
+            if plan:
+                plan.result()
         except Exception:
             log.exception("Fetching the training plan failed")
     note = None
@@ -1076,6 +1168,7 @@ def run_sync() -> dict:
     # Garmin's fitness data (VO2max, race predictions…) only moves after a run, so it's fetched when there's a new one,
     # or every 6 hours
     fitness = bool({str(r["id"]) for r in payload["runs"]} - old_ids) or garmin_sync.fitness_stale(6)
+    _sync_worked()
     job = object()
     _finishing.append(job)
     threading.Thread(target=_finish_sync, args=(job, client, list(payload["runs"]), list(payload.get("walks") or []), fitness), daemon=True).start()
@@ -1103,34 +1196,30 @@ def _finish_sync(job, client, runs: list[dict], walks: list[dict], fitness: bool
             if hit:
                 log.info("Goal hit: %s", ", ".join(hit))
             log.info("Sync's background part took %.1f s", time.time() - started)
+            _warm()
     finally:
         _finishing.remove(job)
     build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
 
 
 def _scheduled_sync_loop(hours: float) -> None:
-    """Background sync every `hours`. The first one runs soon after start-up if the cache is older than that."""
+    """Background sync every `hours`, counted from the last sync of any kind."""
     interval = hours * 3600
     time.sleep(60)
     while True:
-        cached = garmin_sync.load_cache() or {}
         try:
-            age = time.time() - datetime.fromisoformat(cached["synced_at"]).timestamp()
-        except (KeyError, ValueError):
-            age = float("inf")
-        if age >= interval - 60 and garmin_sync.TOKENSTORE.exists():
-            with _sync_lock:
-                try:
-                    run_sync()
-                    log.info("Scheduled sync done")
-                except Exception:
-                    log.exception("Scheduled sync failed")
-            age = 0
-        time.sleep(max(60, interval - age))
+            if garmin_sync.TOKENSTORE.exists() and _sync_quietly(interval - 60):
+                log.info("Scheduled sync done")
+            wait = max(interval - _sync_age_s(), _hold["until"] - time.time())
+        except Exception:
+            log.exception("Scheduled sync failed")
+            wait = interval
+        time.sleep(min(interval, max(60, wait)))
 
 
 def start_scheduler() -> None:
     if not app.config["DEMO"]:
+        threading.Thread(target=_warm, daemon=True).start()
         threading.Thread(target=_review_loop, daemon=True).start()
         threading.Thread(target=backup.loop, daemon=True).start()
     if config.SYNC_EVERY_HOURS > 0 and not app.config["DEMO"]:

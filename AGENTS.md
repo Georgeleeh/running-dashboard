@@ -23,6 +23,7 @@ Claude Code ignores this file when a `CLAUDE.md` exists, so `CLAUDE.md` must con
 - Write data files to a temporary file, then rename it, as `garmin_sync._write` does. Page loads read them during a sync.
 - gunicorn must keep one worker: locks and caches live in memory.
 - A sync answers with runs and the plan, and does slower work afterwards in `app._finish_sync`. Put new Garmin requests there, capped per sync.
+- Garmin requests nobody pressed a button for must respect the back-off in `app._hold`.
 - A failed Garmin request must never be saved as "nothing there" or replace good data. Leave it for the next sync, and stop on a rate limit or sign-in error.
 - `static/sw.js` keeps copies of `/api/` replies and the page for offline use. Exclude any large or one-off download from it, as `/backup/download` is.
 - Settings files added outside `DATA_DIR` must be listed in `backup.SETTINGS` and `.gitignore`. New files holding keys or tokens must be listed in `backup.PRIVATE`.

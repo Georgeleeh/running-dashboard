@@ -3564,6 +3564,7 @@
     const saved = typeof state.offline === "string" ? new Date(state.offline) : null;
     const bits = [];
     if (off) bits.push(`<b>Offline</b>${state.pretendOffline ? " (pretend)" : ""} · showing what was saved on this device${saved && !isNaN(saved) ? ` at ${saved.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}. Edits are kept here and sync when you're back.`);
+    else if (state.connecting && state.data) bits.push("<b>Connecting…</b> showing what was saved on this device for now");
     const photos = state.mediaQueue?.length || 0;
     if (waiting || photos) bits.push(`${[waiting && plural(waiting, "change"), photos && plural(photos, "photo")].filter(Boolean).join(" and ")} waiting to sync${off ? "" : ` <button class="linkish" id="off-sync">Sync now</button>`}`);
     if (state.offline && !state.pretendOffline) bits.push(`<button class="linkish" id="off-retry">Try again</button>`);
@@ -3571,14 +3572,23 @@
     box.innerHTML = bits.join(" · ");
     box.hidden = !bits.length;
     if ($("#off-sync")) $("#off-sync").onclick = () => flush();
-    if ($("#off-retry")) $("#off-retry").onclick = () => { load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); };
+    if ($("#off-retry")) $("#off-retry").onclick = () => load("/api/runs");
     if ($("#off-fix")) $("#off-fix").onclick = () => { state.conflictsLater = new Set(); maybeShowConflict(); };
     if ($("#demo-off")) $("#demo-off").checked = !!state.pretendOffline;
   }
-  // the phone can be online while the Pi isn't: keep checking every 30 s while the page is open
-  setInterval(() => { if (state.offline && !state.pretendOffline && !document.hidden && $("#wkt").hidden) load("/api/runs"); }, 30000);
-  addEventListener("online", () => { state.offline = null; load("/api/runs"); loadPlan(); loadPred(); loadPathsAgain(); });
-  addEventListener("offline", () => { state.offline ||= true; renderOffline(); });
+  // the phone can be online while the Pi isn't: while the page is open, check again after 3 s, then 6, 12, 24 and every 30
+  function retrySoon() {
+    clearTimeout(retrySoon.timer);
+    if (!state.offline) { retrySoon.tries = 0; return; }
+    retrySoon.timer = setTimeout(() => {
+      if (state.pretendOffline || document.hidden) return retrySoon();
+      retrySoon.tries = (retrySoon.tries || 0) + 1;
+      load("/api/runs", null, true);
+    }, Math.min(30000, 3000 * 2 ** (retrySoon.tries || 0)));
+  }
+  addEventListener("online", () => load("/api/runs"));
+  // a phone waking up can say it's offline for a moment: only believe it if it lasts
+  addEventListener("offline", () => setTimeout(() => { if (!navigator.onLine) { state.offline ||= true; renderOffline(); retrySoon(); } }, 2500));
   // Sign out also forgets this device's saved copy (after a warning if edits haven't synced).
   document.querySelector("form[action='/logout']")?.addEventListener("submit", (e) => {
     if (outbox.length && !confirm(`${plural(outbox.length, "change")} made offline haven't synced yet and will be lost if you sign out. Sign out anyway?`)) { e.preventDefault(); return; }
@@ -5284,9 +5294,8 @@
     followSync.timer = setTimeout(async () => {
       try {
         const res = await fetch("/api/sync"), b = await res.json();
-        if (res.headers.get("x-offline")) return;
-        if (b.working) return followSync(tries + 1);
-      } catch { return; }
+        if (b.working || res.headers.get("x-offline")) return followSync(tries + 1);
+      } catch { return followSync(tries + 1); }
       load("/api/runs", null, true); loadPred(); loadGoals(); loadPathsAgain();
     }, 2000);
   }
@@ -5294,9 +5303,15 @@
   async function load(url, opts, quiet = false) {
     const btn = $("#sync"); if (!quiet) btn.classList.add("busy");
     if (!opts && !state.data) savedCopy(url).then((b) => { if (b && !state.data) { state.data = overlay(b); render(); } });
+    const began = Date.now(), overtaken = () => (load.answered || 0) > began;     // a later request has got through since
+    const slow = setTimeout(() => { if (!opts && !quiet && !overtaken()) { state.connecting = true; renderOffline(); } }, 1500);
     try {
-      const res = await fetch(url, opts);
-      if (!opts) state.offline = res.headers.get("x-offline") ? (res.headers.get("x-saved-at") || true) : null;
+      const res = await fetch(url, opts), saved = res.headers.get("x-offline");
+      if (saved && overtaken()) return;                      // don't put an old copy over newer data
+      const back = state.offline && !saved;
+      if (!opts || !saved) state.offline = saved ? (res.headers.get("x-saved-at") || true) : null;
+      if (!saved) { load.answered = Date.now(); state.connecting = false; }
+      if (back) { loadPlan(); loadPred(); loadReview(); loadGoals(); loadPathsAgain(); }      // those had saved copies too
       const body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
       if (res.headers.get("x-refreshing")) followSync();
@@ -5305,11 +5320,17 @@
       if (!isOff()) flush();
     } catch (e) {
       const unreachable = e instanceof TypeError;            // no connection to the dashboard at all
+      if (unreachable && overtaken()) return;
       if (unreachable) { state.offline ||= true; renderOffline(); }
       $("#error").textContent = unreachable ? `Can't reach Run Log right now${opts ? ", so it can't sync with Garmin" : ""}.` : `Couldn't load runs: ${e.message}`;
       $("#error").hidden = false;
       if (!state.data) $("#meta").textContent = "No data yet";
-    } finally { if (!quiet) btn.classList.remove("busy"); }
+    } finally {
+      clearTimeout(slow);
+      if (!quiet) btn.classList.remove("busy");
+      if (!opts && !quiet && state.connecting) { state.connecting = false; renderOffline(); }
+      retrySoon();
+    }
   }
 
   const seg = (id, attr, apply) => $(id).addEventListener("click", (e) => {

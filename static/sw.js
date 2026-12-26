@@ -38,17 +38,41 @@ async function fromCache(req) {
   const hit = await caches.match(keyFor(req));
   if (!hit) return null;
   const headers = new Headers(hit.headers);
+  headers.delete("x-refreshing");            // that was about the moment it was saved
   headers.set("x-offline", "1");             // tells the page it's looking at a saved copy
   return new Response(await hit.blob(), { status: hit.status, headers });
 }
 
-// a run's detail may have to be downloaded from Garmin the first time it's opened
-const waitFor = (req) => (/^\/api\/runs\/[^/]+\/detail$/.test(new URL(req.url).pathname) ? 40000 : TIMEOUT_MS);
+// How long to wait for the Pi before using the saved copy, and when to ask a second time if it hasn't answered. The page
+// draws its saved data straight away, so data can wait longer than the page itself. A run's detail may have to be
+// downloaded from Garmin the first time it's opened, so that's only asked for again if it fails.
+const waitFor = (req) => /^\/api\/runs\/[^/]+\/detail$/.test(new URL(req.url).pathname) ? { again: Infinity, most: 40000 }
+  : req.mode === "navigate" ? { again: 2500, most: TIMEOUT_MS } : { again: 4000, most: 15000 };
+
+// Ask the Pi, and once more if that fails or is slow: a phone reopening the app often sends its first request down a
+// connection that died while it was asleep. The first good answer wins; it only fails once both have, or time's up.
+function ask(req) {
+  const { again, most } = waitFor(req);
+  return new Promise((resolve, reject) => {
+    let tries = 0, failed = 0;
+    const timers = [setTimeout(() => finish(reject, new Error("timeout")), most)];
+    const finish = (how, what) => { timers.forEach(clearTimeout); tries = 2; how(what); };
+    const go = () => {
+      if (tries >= 2) return;
+      tries++;
+      fetch(req).then((res) => {
+        if ([502, 503, 504].includes(res.status)) throw new Error("server down");   // e.g. the container restarting
+        finish(resolve, res);
+      }).catch((err) => { if (++failed >= 2) finish(reject, err); else timers.push(setTimeout(go, 500)); });
+    };
+    go();
+    if (again < most) timers.push(setTimeout(go, again));
+  });
+}
 
 async function networkFirst(req) {
   try {
-    const res = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), waitFor(req)))]);
-    if ([502, 503, 504].includes(res.status)) throw new Error("server down");   // e.g. the container restarting
+    const res = await ask(req);
     save(req, res.clone());
     return res;
   } catch {
