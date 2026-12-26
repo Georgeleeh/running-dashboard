@@ -213,5 +213,55 @@ class Fitness(Folder):
         self.assertFalse(garmin_sync.fitness_stale(6))                        # all there again: back to normal
 
 
+class HeartRateSource(Folder):
+    HRM200 = {"manufacturer": "GARMIN", "fitProductNumber": 4606, "sourceType": "BLUETOOTH_LOW_ENERGY", "bleDeviceType": "HEART_RATE"}
+
+    class Lookup:
+        """A pretend Garmin that answers get_activity with each activity's sensors, or raises the error given."""
+        def __init__(self, sensors):
+            self.sensors, self.asked = sensors, []
+
+        def get_activity(self, key):
+            self.asked.append(key)
+            got = self.sensors.get(key, [])
+            if isinstance(got, Exception):
+                raise got
+            return {"metadataDTO": {"manualActivity": False, "sensors": got}}
+
+    def look_up(self, sensors, *ids):
+        g = self.Lookup(sensors)
+        garmin_sync.fetch_hr_sources([run(i, avg_hr=150, start=f"2026-01-{i:02} 09:00:00") for i in ids], client=g)
+        return g
+
+    def test_tells_a_strap_from_the_watch(self):
+        pod = {"manufacturer": "GARMIN", "antplusDeviceType": "STRIDE_SPEED_DISTANCE"}
+        other = {"manufacturer": "POLAR_ELECTRO", "bleDeviceType": "HEART_RATE"}
+        self.look_up({"1": [pod, self.HRM200], "2": None, "3": [pod], "4": [other]}, 1, 2, 3, 4)
+        self.assertEqual(garmin_sync.load_hr_sources(), {"1": {"kind": "strap", "name": "HRM 200"}, "2": {"kind": "wrist"},
+                                                         "3": {"kind": "wrist"}, "4": {"kind": "sensor"}})
+        acts = [run(1, avg_hr=150), run(9, avg_hr=150)]
+        garmin_sync.apply_hr_sources(acts)
+        self.assertEqual(acts[0]["hr_source"]["name"], "HRM 200")
+        self.assertNotIn("hr_source", acts[1])                                 # not looked up yet: says nothing
+
+    def test_each_is_asked_for_once_newest_first(self):
+        self.assertEqual(self.look_up({}, 1, 2).asked, ["2", "1"])
+        self.assertEqual(self.look_up({}, 1, 2, 3).asked, ["3"])
+
+    def test_a_failure_is_not_taken_for_the_watch(self):
+        self.look_up({"2": GarminConnectConnectionError("down")}, 1, 2)
+        self.assertEqual(set(garmin_sync.load_hr_sources()), {"1"})
+        self.look_up({"2": [self.HRM200]}, 1, 2)
+        self.assertEqual(garmin_sync.load_hr_sources()["2"]["kind"], "strap")
+
+    def test_stops_when_garmin_says_slow_down(self):
+        self.assertEqual(self.look_up({"3": GarminConnectTooManyRequestsError("429")}, 1, 2, 3).asked, ["3"])
+
+    def test_runs_without_a_heart_rate_are_left_out(self):
+        g = self.Lookup({})
+        garmin_sync.fetch_hr_sources([run(1), run(2, avg_hr=150, source="strava"), run(3, avg_hr=150, manual=True)], client=g)
+        self.assertEqual(g.asked, [])
+
+
 if __name__ == "__main__":
     unittest.main()

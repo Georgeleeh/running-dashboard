@@ -274,6 +274,7 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
         payload["runs"] = sorted(payload["runs"] + extra, key=lambda r: r.get("start") or "")
         info["synced_at"] = cache.get("synced_at")
     garmin_sync.apply_efforts(payload["runs"])
+    garmin_sync.apply_hr_sources(payload["runs"])
     garmin_sync.apply_pace_exclusions(payload)
     run_notes.apply(payload["runs"])            # your titles, descriptions, tags and shoes
     _attach_tracks(payload["runs"])
@@ -293,6 +294,7 @@ def _with_extras(payload: dict, strava_note: str | None = None) -> dict:
 def _walks(garmin: list[dict], cache: dict) -> list[dict]:
     """Walks and hikes from Garmin, with titles and descriptions from Strava, and those only on Strava (its export)."""
     walks = [dict(w) for w in garmin]
+    garmin_sync.apply_hr_sources(walks)
     strava = {"activities": cache.get("walks") or {}}
     strava_sync.merge_into(walks, strava)
     for w in walks:
@@ -1082,7 +1084,7 @@ def run_sync() -> dict:
 
 def _finish_sync(job, client, runs: list[dict], walks: list[dict], fitness: bool) -> None:
     """The slower part of a sync, after your runs are on screen: fitness data, then each new run's file from Garmin (best
-    efforts, map and analysis) and new walks' maps, then whether a goal's been hit."""
+    efforts, map and analysis), new walks' maps and which heart rate sensor each used, then whether a goal's been hit."""
     def step(what, fn, *args):
         try:
             return fn(*args)
@@ -1096,6 +1098,7 @@ def _finish_sync(job, client, runs: list[dict], walks: list[dict], fitness: bool
                     pool.submit(step, "Fetching the fitness data", garmin_sync.fetch_fitness, client)
                 step("Fetching best efforts", lambda: garmin_sync.fetch_efforts(runs, client=client))
                 step("Fetching walk routes", lambda: garmin_sync.fetch_walk_tracks(walks, client=client))
+                step("Looking up heart rate sensors", lambda: garmin_sync.fetch_hr_sources(runs + walks, client=client))
             hit = step("Checking goals", lambda: goals.check(_all_runs()))    # your phone hears about one a run has just hit
             if hit:
                 log.info("Goal hit: %s", ", ".join(hit))

@@ -337,6 +337,7 @@ tr.clickable:focus-visible { outline: none; }
 #wkt-body.busy { opacity: .6; pointer-events: none; }
 .foot a { color: var(--accent); }
 .r-stats { display: grid; gap: 12px; }
+.r-stats .hr-from { display: block; font-size: 12px; color: var(--text-secondary); }
 
 /* ---------- fitness panel (Overview) ---------- */
 .fit { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }

@@ -26,6 +26,7 @@ EFFORTS_FILE = DATA_DIR / "garmin_efforts.json"   # best efforts by Garmin activ
 PLAN_FILE = DATA_DIR / "plan.json"                 # active training plan + this week's workouts
 PLAN_HISTORY_FILE = DATA_DIR / "plan_history.json" # past weeks' workouts by date (Coach only shows this week)
 TRACKS_DIR = DATA_DIR / "tracks"                    # one GPS route per run, for the map ([] = no GPS)
+HR_FILE = DATA_DIR / "hr_source.json"              # what measured each activity's heart rate: a strap or the watch
 FITNESS_FILE = DATA_DIR / "garmin_fitness.json"    # Garmin's race predictions + heart-rate zones
 
 FULL_EVERY = timedelta(days=7)   # a sync fetches the last RECENT_DAYS; the whole year again once a week
@@ -316,6 +317,74 @@ def apply_efforts(runs: list[dict]) -> None:
         e = cache.get(str(r["id"]))
         if e:
             r["efforts"] = e
+
+
+def _hr_source(meta: dict) -> dict | None:
+    """What measured the heart rate, from an activity's metadata: {"kind": "strap" | "sensor" | "wrist", "name"}. Garmin
+    lists the sensors connected to the watch, so none that reads heart rate means the watch's own did. None = can't tell."""
+    if not meta or meta.get("manualActivity"):
+        return None
+    for s in meta.get("sensors") or []:
+        if not any("HEART_RATE" in str(s.get(k)).upper() for k in ("bleDeviceType", "antplusDeviceType", "localDeviceType")):
+            continue
+        name = ""
+        if str(s.get("manufacturer")).upper() == "GARMIN":
+            try:
+                from fitdecode.profile import FIELD_TYPES
+                name = str(FIELD_TYPES["garmin_product"].enum.get(s.get("fitProductNumber")) or "")
+            except Exception:
+                pass                                       # the name is only a nicety
+        if name.startswith("hrm"):                         # every Garmin HRM is a chest strap
+            return {"kind": "strap", "name": name.split("_single")[0].replace("_", " ").replace("hrm", "HRM")}
+        return {"kind": "sensor"}
+    return {"kind": "wrist"}
+
+
+def load_hr_sources() -> dict:
+    try:
+        return json.loads(HR_FILE.read_text()) if HR_FILE.exists() else {}
+    except ValueError:
+        return {}
+
+
+def fetch_hr_sources(acts: list[dict], limit: int = 60, client=None) -> int:
+    """Ask Garmin which sensors were connected for runs and walks with a heart rate not looked up yet: a small request
+    each, newest first and capped per sync. One that fails is tried again next sync. Returns how many were found out."""
+    from garminconnect import (GarminConnectAuthenticationError, GarminConnectNotFoundError,
+                               GarminConnectTooManyRequestsError)
+    saved = load_hr_sources()
+    todo = sorted((a for a in acts if a.get("avg_hr") and a.get("source") != "strava" and not a.get("manual")
+                   and str(a["id"]) not in saved), key=lambda a: a.get("start") or "", reverse=True)[:limit]
+    if not todo:
+        return 0
+    client = client or connect()
+    done = failed = 0
+    for a in todo:
+        key = str(a["id"])
+        try:
+            meta = (client.get_activity(key) or {}).get("metadataDTO")
+        except GarminConnectNotFoundError:
+            meta = None
+        except Exception as e:
+            log.warning("Couldn't look up the sensors of activity %s, so it'll be tried again next sync: %s", key, e)
+            failed += 1
+            if failed == 3 or isinstance(e, (GarminConnectAuthenticationError, GarminConnectTooManyRequestsError)):
+                break
+            continue
+        failed = 0
+        saved[key] = _hr_source(meta)
+        done += 1
+    if done:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _write(HR_FILE, json.dumps(saved))
+    return done
+
+
+def apply_hr_sources(acts: list[dict]) -> None:
+    saved = load_hr_sources()
+    for a in acts:
+        if saved.get(str(a["id"])) and a.get("avg_hr"):
+            a["hr_source"] = saved[str(a["id"])]
 
 
 STEP_LABELS = {"warmup": "Warm up", "cooldown": "Cool down", "interval": "Run", "recovery": "Recover",

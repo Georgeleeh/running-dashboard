@@ -487,6 +487,7 @@ files it downloads the picture instead.
 - `shoes.json` (created by the app, not committed): your shoes, their retirement distance and the default pair. A run's shoe is the one you picked, else its gear in your Strava export, else the default (for runs from the day it became the default)
 - `efforts.py`: reads FIT, GPX and TCX recordings and works out best efforts for standard distances, and the GPS route for the map
 - `streams.py`: a run in detail for Run analysis: pace, heart rate, height, gradient, cadence, laps and workout steps
+- `data/hr_source.json` (created by the app, not committed): whether each activity's heart rate came from a chest strap or the watch
 - `data/home_routes.json` (created by the app, not committed): route ideas saved ahead from your usual start
 - `data/media/` and `data/media.json` (created by the app, not committed): photos and videos on runs and gym sessions
 - `goals.py`: your running goals, the run that hit each one, and the notification when a run does
@@ -741,6 +742,11 @@ exactly where you ran them. **Show intervals** turns the shading off.
 It's read from the original watch file and kept slimmed down (about 900 points a run, 20-40 KB) in `data/streams/`. New runs are saved
 as they sync; an older run's file is downloaded from Garmin the first time you open its analysis. Pace is averaged over 12
 seconds or more and gradient over 100 m, and pauses are left out. Runs that are only on Strava, or typed in by hand, don't have it.
+
+**Chest strap or wrist:** under a run or walk's average heart rate it says what measured it, **Chest strap** or **Wrist** (or
+**HR sensor** for one that isn't a Garmin HRM), and so does the heart rate chart. It comes from the list of sensors Garmin
+keeps with each activity, looked up once for each during a sync (up to 60 a sync, newest first, so older ones fill in over
+the first few). It means the strap was connected: if it dropped out part way, the watch may have filled in from the wrist.
 
 ## Route maps
 

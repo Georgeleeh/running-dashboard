@@ -7,6 +7,7 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 Nothing planned: pick the next idea.
 
 ## Done
+- [x] **Chest strap or wrist**: runs and walks say what measured their heart rate.
 - [x] **Backups**: a zip of everything Garmin can't give back each night, a download in More with the photos in it, and a
   command to restore one.
 - [x] **Year in review: a map of everywhere you ran**: the year's routes building up month by month, with a small

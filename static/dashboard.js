@@ -218,7 +218,7 @@
       const cx = x(pts[i].r.date.getTime());
       cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
       const r = pts[i].r;
-      showTip(`<b>${r.label}</b><span class="muted">${dfmt(r.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span><br>Pace ${fmtPace(pts[i].p)} /${state.unit} · ${dist(r.distance_m)} ${state.unit}<br>${easy ? `Avg HR ${r.avg_hr ? Math.round(r.avg_hr) + " bpm" : "–"}` : `10-run avg ${fmtPace(avg[i])} /${state.unit}`}`, ev);
+      showTip(`<b>${r.label}</b><span class="muted">${dfmt(r.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span><br>Pace ${fmtPace(pts[i].p)} /${state.unit} · ${dist(r.distance_m)} ${state.unit}<br>${easy ? `Avg HR ${r.avg_hr ? Math.round(r.avg_hr) + " bpm" : "–"}${hrFrom(r) ? ` · ${hrFromLow(r)}` : ""}` : `10-run avg ${fmtPace(avg[i])} /${state.unit}`}`, ev);
     });
     hit.addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); if (last >= 0) dots[last].classList.remove("on"); });
   }
@@ -1423,7 +1423,7 @@
         ${steps.length ? `<label class="ra-tog"><input type="checkbox" checked> Show intervals</label>` : ""}</div>
       ${steps.length ? `<div class="ra-legend">${[...new Map(steps.map((s) => [raCls(s.kind), { easy: "Warm up / cool down", hard: "Effort", rec: "Recovery" }[raCls(s.kind)]]))].map(([c, t]) => `<span><i class="ra-key ${c}"></i>${t}</span>`).join("")}${steps.some((s) => s.fast && s.slow) ? `<span><i class="ra-key target"></i>Target pace</span>` : ""}</div>` : ""}
       <div class="ra-read" aria-live="off"></div>
-      <div class="ra-charts" tabindex="0" role="group" aria-label="Charts through the run. Left and right arrows move the marker.">${CH.map((c) => `<figure class="ra-c"><figcaption><b>${c.name}</b> ${c.unit}</figcaption><div class="chart" data-k="${c.k}"></div></figure>`).join("")}</div>
+      <div class="ra-charts" tabindex="0" role="group" aria-label="Charts through the run. Left and right arrows move the marker.">${CH.map((c) => `<figure class="ra-c"><figcaption><b>${c.name}</b> ${c.unit}${c.k === "hr" && hrFrom(r) ? ` · ${hrFromLow(r)}` : ""}</figcaption><div class="chart" data-k="${c.k}"></div></figure>`).join("")}</div>
       ${stepTable}${splitTable}${zoneBox}${hillBox}`;
     const read = main.querySelector(".ra-read"), charts = main.querySelector(".ra-charts"), P = { l: 38, r: 8, t: 6, b: 20 };
     const xs = () => (by === "d" ? D.d : D.t), xMax = () => xs()[n - 1];
@@ -1501,6 +1501,12 @@
 
   // the iPhone's share icon: a box with an arrow up out of it
   const shareBtn = `<button type="button" class="w-share" id="wkt-share" aria-label="Share a picture" title="Share a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M8 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-2"/></svg></button>`;
+  // what measured an activity's heart rate (garmin_sync.fetch_hr_sources): a chest strap, another sensor or the watch
+  const HR_FROM = { strap: "Chest strap", sensor: "HR sensor", wrist: "Wrist" };
+  const hrFrom = (a) => HR_FROM[a.hr_source?.kind] || "";
+  const hrFromLow = (a) => hrFrom(a).replace(/^[CW]/, (c) => c.toLowerCase());      // "chest strap", "HR sensor", "wrist"
+  const hrStat = (a) => (a.avg_hr ? `<div><span>Avg HR</span><b>${Math.round(a.avg_hr)} bpm</b>${hrFrom(a) ? `<small class="hr-from">${hrFrom(a)}</small>` : ""}</div>` : "");
+  const hrFoot = (a) => (a.hr_source?.name ? ` · Heart rate from ${escapeHtml(a.hr_source.name)}` : "");
   function openRun(id) {
     const r = allRuns().find((x) => String(x.id) === String(id));
     if (!r) return;
@@ -1516,7 +1522,7 @@
       ${r.description ? `<p class="r-desc">${escapeHtml(r.description)}</p>` : ""}
       <div class="w-stats r-stats">
         ${stat("Distance", `${dist(r.distance_m, 2)} ${state.unit}`)}${stat("Time", fmtDur(r.duration_s))}
-        ${stat("Pace", noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`)}${stat("Avg HR", r.avg_hr && `${Math.round(r.avg_hr)} bpm`)}
+        ${stat("Pace", noPace(r) ? "–" : `${fmtPace(paceSec(r))} /${state.unit}`)}${hrStat(r)}
         ${stat("Max HR", r.max_hr && `${Math.round(r.max_hr)} bpm`)}${stat("Elevation", elev(r.elevation_m || 0))}
         ${stat("Cadence", r.cadence && `${Math.round(r.cadence)} spm`)}${stat("Calories", r.calories && Math.round(r.calories))}
         ${r.shoe ? `<div title="${SHOE_SRC[r.shoe_source] || ""}"><span>Shoe</span><b>${escapeHtml(shoeName(r.shoe))}</b></div>` : ""}
@@ -1532,7 +1538,7 @@
         <div class="src">${SOURCE_TXT[r.all_out_source] || ""}
           ${r.all_out_source === "you" ? ` <button class="linkish online-only" id="allout-reset">Go back to automatic</button>` : ""}</div>
       </div>
-      <p class="foot">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${r.source === "strava" ? "From Strava" : "From Garmin"}${r.type ? ` · ${r.type.replace(/_/g, " ")}` : ""}</p>`;
+      <p class="foot">${r.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(r.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${r.source === "strava" ? "From Strava" : "From Garmin"}${r.type ? ` · ${r.type.replace(/_/g, " ")}` : ""}${hrFoot(r)}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
     $("#wkt-share").onclick = () => openShare("run", r);
@@ -4504,13 +4510,13 @@
         ${stat("Distance", `${dist(w.distance_m, 2)} ${state.unit}`)}${stat(stopped ? "Moving time" : "Time", fmtDur(w.duration_s))}
         ${stat("Total time", stopped && fmtDur(w.elapsed_s))}${stat("Pace", w.distance_m > 100 && `${fmtPace(w.duration_s / (w.distance_m / perUnit()))} /${state.unit}`)}
         ${stat("Elevation", elev(w.elevation_m || 0))}${stat("Steps", w.steps && Math.round(w.steps).toLocaleString())}
-        ${stat("Avg HR", w.avg_hr && `${Math.round(w.avg_hr)} bpm`)}${stat("Max HR", w.max_hr && `${Math.round(w.max_hr)} bpm`)}
+        ${hrStat(w)}${stat("Max HR", w.max_hr && `${Math.round(w.max_hr)} bpm`)}
         ${stat("Calories", w.calories && Math.round(w.calories))}
       </div>
       ${w.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
       ${mediaSection(`walk:${w.id}`)}
       ${runEditForm(w)}
-      <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}</p>`;
+      <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}${hrFoot(w)}</p>`;
     $("#wkt").hidden = false; document.body.classList.add("modal-open");
     $("#wkt-close").onclick = closeWorkout; $("#wkt-close").focus();
     $("#wkt-share").onclick = () => openShare("walk", w);
