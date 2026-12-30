@@ -329,7 +329,9 @@ Each page animates as it opens: words fade and slide in one after another, numbe
 and a goal's route draws itself from start to finish (none of this if your phone is set to reduce motion).
 **Share** sends the page you're on as a picture (1080×1920, the size Instagram Stories uses) through your phone's
 share sheet: Instagram Stories, WhatsApp, Messages and the rest. It's always the finished page, even mid-animation. Where a browser can't share pictures it saves one. The pages:
-- the year, then distance, runs, time and climb; and, for year one, your first run against your longest since
+- the year, then distance, runs, time and climb
+- your whole year, if you also walked or went to the gym: days with a run, walk or gym session, and the time spent on each
+- for year one, your first run against your longest since
 - distance month by month, the biggest month and the biggest week
 - everywhere you ran: your routes drawing themselves month by month, the place you run most in a big box (the roads you
   run most end up brightest) and everywhere else in a small box each. Runs starting within 8 km of each other are one
@@ -339,8 +341,9 @@ share sheet: Instagram Stories, WhatsApp, Messages and the rest. It's always the
   and time, and its route
 - your fastest 1 km, mile, 5 km, 10 km, half and marathon that year (PBs marked), and your races
 - habits: the time of day you usually run, favourite day, and the longest streak of weeks with a run or gym session
-- the gym: sessions, time, weight lifted and the biggest gains in estimated 1-rep max
-- walks and hikes, distance on each pair of shoes, 6 of the year's photos, and the year in numbers
+- the gym: sessions (in all and by month), sets, time, weight lifted and the biggest gains in estimated 1-rep max
+- walks and hikes: distance, time, climb and steps, the one with the most climb, and the longest with its route
+- distance on each pair of shoes, 6 of the year's photos, and the year in numbers
 
 **Notifications:** in More, **Notifications → Turn on**. On an iPhone this only works in the Run Log app on your
 Home Screen (iOS 16.4 or later), not in Safari: add it first (see "On your phone"), open it from there, then turn

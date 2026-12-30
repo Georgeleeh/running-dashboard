@@ -4568,7 +4568,7 @@
     D.first = allRuns().reduce((m, r) => (!m || r.date < m.date ? r : m), null);
     D.longest = runs.reduce((m, r) => (!m || r.distance_m > m.distance_m ? r : m), null);
     D.months = [...Array(12)].map((_, i) => { const a = new Date(start.getFullYear(), start.getMonth() + i, 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1);
-      return { a, m: sum(runs.filter((r) => r.date >= a && r.date < b), "distance_m") }; });
+      return { a, m: sum(runs.filter((r) => r.date >= a && r.date < b), "distance_m"), gym: gym.filter((g) => g.date >= a && g.date < b).length }; });
     D.bestMonth = D.months.reduce((m, x) => (x.m > m.m ? x : m));
     const weeks = new Map(); runs.forEach((r) => { const k = dayKey(mondayOf(r.date)); weeks.set(k, (weeks.get(k) || 0) + r.distance_m); });
     D.bestWeek = [...weeks].reduce((m, x) => (x[1] > (m?.[1] || 0) ? x : m), null);
@@ -4594,6 +4594,7 @@
     D.gains = D.hist.filter((h) => h.weighted && h.log.length >= 3 && h.log[0].best > 0).map((h) => ({ h, a: h.log[0].best, b: Math.max(...h.log.map((l) => l.best)) }))
       .filter((x) => x.b > x.a).sort((p, q) => q.b / q.a - p.b / p.a).slice(0, 3);
     D.longWalk = walks.reduce((m, w) => (!m || w.distance_m > m.distance_m ? w : m), null);
+    D.hillWalk = walks.reduce((m, w) => ((w.elevation_m || 0) > (m?.elevation_m || 0) ? w : m), null);
     const shoes = new Map(); runs.forEach((r) => { if (r.shoe) shoes.set(r.shoe, (shoes.get(r.shoe) || 0) + r.distance_m); });
     D.shoes = [...shoes].sort((a, b) => b[1] - a[1]);
     D.photos = [...runs.map((r) => [`run:${r.id}`, r]), ...walks.map((w) => [`walk:${w.id}`, w]), ...gym.map((g) => [`gym:${g.id}`, g])]
@@ -4614,7 +4615,7 @@
   function reviewPages(D) {
     const P = [], u = state.unit, Y = D.y.name, n = (x) => Math.round(x).toLocaleString();
     const km = (m, dp = 0) => `${(+dist(m, dp)).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp })} ${u}`;
-    const hrs = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : `${Math.round(s / 60)} min`);
+    const hrs = (s) => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`; };
     const day = (d, o = { day: "numeric", month: "long" }) => dfmt(d, o);
     const add = (p) => P.push({ ...p, pal: PALETTES[P.length % PALETTES.length] });
     add({ alt: `${Y}: your running year in review`, draw: (c) => {
@@ -4625,6 +4626,13 @@
       c.kicker("THIS YEAR YOU RAN", 420); c.big((+dist(D.dist, 0)).toLocaleString(), 640, 260); c.line(UNIT_WORD(), 740, 64, 700);
       let y = c.para(`in ${plural(D.runs.length, "run")}. That's ${hrs(D.time)} on your feet.`, 900, 58, 500);
       if (D.climb > 200) c.para(`You climbed ${n(D.climb)} m on the way: ${(D.climb / 1345).toFixed(1)} times up Ben Nevis.`, y + 60, 46, 500, 0.9); } });
+    // everything together, when there's more than running
+    if (D.walks.length || D.gym.length) add({ alt: `Your whole year: ${plural(D.active, "active day")}`, draw: (c) => {
+      c.kicker("YOUR WHOLE YEAR", 360); c.big(String(D.active), 600, 260); c.line(D.active === 1 ? "active day" : "active days", 700, 64, 700);
+      let y = c.para(`with a run, a walk or a gym session. That's ${hrs(D.sum([...D.runs, ...D.walks, ...D.gym], "duration_s"))} in all.`, 750, 52, 500, 0.9) + 90;
+      for (const [name, xs, sub] of [["Running", D.runs, `${plural(D.runs.length, "run")} · ${km(D.dist)}`],
+        ["Walking", D.walks, `${plural(D.walks.length, "walk")} · ${km(D.sum(D.walks, "distance_m"))}`],
+        ["Gym", D.gym, plural(D.gym.length, "session")]]) if (xs.length) y = c.row("", name, hrs(D.sum(xs, "duration_s")), y, false, sub); } });
     if (D.y.n === 1 && D.first && D.longest && D.runs.length > 1) add({ alt: "Where it started", draw: (c) => {
       c.kicker("WHERE IT STARTED", 360);
       let y = c.para(`${day(D.first.date)}: ${runName(D.first)}.`, 470, 60, 700);
@@ -4670,18 +4678,23 @@
       c.kicker("LONGEST STREAK", y + 400); c.line(`${plural(D.streak, "week")} in a row`, y + 500, 84, 800);
       c.line("with a run or a gym session", y + 570, 40, 500, 0.8); } });
     if (D.gym.length) add({ alt: `In the gym: ${D.gym.length} sessions`, draw: (c) => {
-      c.kicker("IN THE GYM", 300); c.big(String(D.gym.length), 470, 170); c.line(D.gym.length === 1 ? "session" : "sessions", 550, 56, 600);
-      const vol = D.sum(D.gym, "volume_kg");
+      c.kicker("IN THE GYM", 300); c.big(String(D.gym.length), 470, 170); const sets = D.sum(D.gym, "sets"), vol = D.sum(D.gym, "volume_kg");
+      c.line(`${D.gym.length === 1 ? "session" : "sessions"}${sets ? `, ${plural(sets, "set")}` : ""}`, 550, 56, 600);
       c.stats([["Time", hrs(D.sum(D.gym, "duration_s"))], vol ? ["Lifted", `${(wt(vol) / 1000).toFixed(1)} ${u === "km" ? "tonnes" : "k lb"}`] : null].filter(Boolean), 640);
       let y = 900;
       if (D.gains.length) { c.kicker("BIGGEST GAINS", y); y += 70; for (const x of D.gains) y = c.row("↑", short(x.h.name), `${Math.round(wt(x.a))} → ${wtTxt(x.b, 0)}`, y, true); }
       else if (D.hist.length) { c.kicker("MOST DONE", y); y += 70; for (const h of D.hist.slice(0, 3)) y = c.row("", short(h.name), plural(h.log.length, "session"), y); }
+      c.kicker("SESSIONS BY MONTH", 1385); c.bars(D.months.map((x) => ({ a: x.a, m: x.gym, label: x.gym || "" })), 1470, 185);
     } });
-    if (D.walks.length) add({ alt: `Walks and hikes: ${D.walks.length}`, draw: (c) => {
+    if (D.walks.length) add({ alt: `Walks and hikes: ${D.walks.length}`, track: D.longWalk.track, draw: (c, a) => {
+      const steps = D.sum(D.walks, "steps"), L = D.longWalk, H = D.hillWalk;
       c.kicker("WALKS AND HIKES", 300); c.big(km(D.sum(D.walks, "distance_m")), 500, 170);
       c.line(`on ${plural(D.walks.length, "walk")}`, 590, 56, 600);
-      c.stats([["Climb", elev(D.sum(D.walks, "elevation_m"))], ["Longest", km(D.longWalk.distance_m, 1)]], 680);
-      c.para(`Longest: ${plainText(D.longWalk.label)}, ${day(D.longWalk.date)}.`, 940, 46, 500, 0.9); } });
+      c.stats([["Time", hrs(D.sum(D.walks, "duration_s"))], ["Climb", elev(D.sum(D.walks, "elevation_m"))], steps ? ["Steps", n(steps)] : null].filter(Boolean), 660);
+      let y = 860;
+      if (H && H !== L) y = c.row("", plainText(H.label), elev(H.elevation_m), y, false, `Most climb · ${day(H.date)}`);
+      y = c.row("", plainText(L.label), km(L.distance_m, 1), y, false, `Longest${H === L ? ", and most climb" : ""} · ${day(L.date)}`);
+      if (a.track) c.route(a.track, RM, y + 10, RW - 2 * RM, RH - (y + 10) - 220); } });       // the longest one's
     if (D.shoes.length) add({ alt: "Your shoes", draw: (c) => {
       c.kicker("YOUR SHOES", 300); let y = 420;
       for (const [id, m] of D.shoes.slice(0, 6)) y = c.row("", shoeName(id) || "Shoe", km(m), y);
@@ -4693,9 +4706,9 @@
     }
     add({ alt: `${Y} in numbers`, summary: true, draw: (c) => {
       c.kicker(`${Y.toUpperCase()} IN NUMBERS`, 260);
-      c.tiles([["Distance", km(D.dist)], ["Runs", String(D.runs.length)], ["Time", hrs(D.time)], ["Longest run", D.longest ? km(D.longest.distance_m, 1) : "–"],
-        ["Biggest month", D.runs.length ? day(D.bestMonth.a, { month: "long" }) : "–"], ["Streak", `${D.streak} weeks`],
-        ["Goals hit", String(D.goalsHit.length)], ["Gym sessions", String(D.gym.length)]], 340); } });
+      c.tiles([["Active days", String(D.active)], ["Runs", String(D.runs.length)], ["Distance run", km(D.dist)], ["Time running", hrs(D.time)], ["Longest run", D.longest ? km(D.longest.distance_m, 1) : "–"],
+        ["Biggest month", D.runs.length ? day(D.bestMonth.a, { month: "long" }) : "–"], ["Streak", plural(D.streak, "week")],
+        ["Goals hit", String(D.goalsHit.length)], ["Distance walked", km(D.sum(D.walks, "distance_m"))], ["Gym sessions", String(D.gym.length)]], 330); } });
     return P;
   }
   // the drawing kit a page uses, on a 1080×1920 canvas. `t` is how long the page has been showing (ms): each thing
@@ -4746,16 +4759,16 @@
       stats: (pairs, y) => { const w = (RW - 2 * RM) / pairs.length;
         pairs.forEach(([k, v], i) => { const start = at();
           enter(prog(start), () => { set(32, 700, 0.8); ctx.fillText(k.toUpperCase(), RM + i * w, y + 40); fit(v, 76, 900, w - 30); ctx.fillText(countUp(v, prog(start, 1000)), RM + i * w, y + 130); }); }); },
-      tiles: (pairs, y) => { const w = (RW - 2 * RM - 30) / 2, h = 300;
+      tiles: (pairs, y) => { const w = (RW - 2 * RM - 30) / 2, h = Math.min(300, (RH - 200 - y) / Math.ceil(pairs.length / 2) - 30);
         pairs.forEach(([k, v], i) => { const x = RM + (i % 2) * (w + 30), yy = y + Math.floor(i / 2) * (h + 30), start = at();
           enter(prog(start), () => { ctx.fillStyle = "rgba(255,255,255,.14)"; round(x, yy, w, h, 32); ctx.fill();
-            set(30, 700, 0.8); ctx.fillText(k.toUpperCase(), x + 36, yy + 80); fit(v, 84, 900, w - 72); ctx.fillText(countUp(v, prog(start, 1000)), x + 36, yy + 200); }); }); },
-      // the months, growing from the bottom one after another
+            set(30, 700, 0.8); ctx.fillText(k.toUpperCase(), x + 36, yy + h * 0.27); fit(v, 84, 900, w - 72); ctx.fillText(countUp(v, prog(start, 1000)), x + 36, yy + h * 0.67); }); }); },
+      // the months, growing from the bottom one after another (with its label above, if it has one)
       bars: (months, y, h) => { const top = Math.max(1, ...months.map((x) => x.m)), gap = 18, bw = (RW - 2 * RM - gap * 11) / 12, best = months.reduce((m, x) => (x.m > m.m ? x : m)), start = at();
         months.forEach((x, i) => { const p = prog(start + i * 70, 700), bh = Math.max(8, (x.m / top) * h) * p, bx = RM + i * (bw + gap);
           if (p <= 0) return;
           ctx.fillStyle = x === best ? "#fff" : "rgba(255,255,255,.45)"; round(bx, y + h - bh, bw, bh, Math.min(14, bh / 2)); ctx.fill();
-          ctx.globalAlpha = p; set(32, 700, 0.85); ctx.textAlign = "center"; ctx.fillText(dfmt(x.a, { month: "narrow" }), bx + bw / 2, y + h + 56); ctx.textAlign = "left"; ctx.globalAlpha = 1; });
+          ctx.globalAlpha = p; set(32, 700, 0.85); ctx.textAlign = "center"; ctx.fillText(dfmt(x.a, { month: "narrow" }), bx + bw / 2, y + h + 56); if (x.label) ctx.fillText(String(x.label), bx + bw / 2, y + h - bh - 14); ctx.textAlign = "left"; ctx.globalAlpha = 1; });
         slot += 5; },
       // the route drawing itself from start to finish, then the finish dot
       route: (pts, x, y, w, h) => { if (!pts || pts.length < 2 || h < 200) return;
@@ -4898,7 +4911,7 @@
     if (!R.years.length) { host.innerHTML = `<p class="empty">Your year in review starts with your first run.</p>`; return; }
     const want = +location.hash.split("/")[2], ys = R.years;
     const y = ys.find((x) => x.n === want) || ys.filter((x) => x.ready).at(-1) || ys.at(-1);
-    const key = `${y.n}|${state.unit}|${allRuns().length}|${(state.goals || []).length}|${Object.keys(state.media?.items || {}).length}`;
+    const key = `${y.n}|${state.unit}|${allRuns().length}|${allWalks().length}|${allSessions().length}|${(state.goals || []).length}|${Object.keys(state.media?.items || {}).length}`;
     if (host._key === key) return;
     host._key = key;
     const D = reviewData(y), pages = reviewPages(D);
