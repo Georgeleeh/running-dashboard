@@ -1529,6 +1529,7 @@
       </div>
       ${r.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>${routeByBar(r)}` : ""}
       ${analysisRow(r)}
+      ${placesSection(`run:${r.id}`)}
       ${mediaSection(`run:${r.id}`)}
       ${runEditForm(r)}
       ${effs ? `<h4 class="r-h4">Best efforts in this run</h4><div class="r-efforts">${effs}</div>` : ""}
@@ -4524,6 +4525,7 @@
         ${stat("Calories", w.calories && Math.round(w.calories))}
       </div>
       ${w.track ? `<div class="map" id="r-map" role="img" aria-label="Map of the route"></div>` : ""}
+      ${placesSection(`walk:${w.id}`)}
       ${mediaSection(`walk:${w.id}`)}
       ${runEditForm(w)}
       <p class="foot">${w.strava_id ? `<a href="https://www.strava.com/activities/${encodeURIComponent(w.strava_id)}" target="_blank" rel="noopener">Open in Strava ↗</a> · ` : ""}${w.source === "strava" ? "From Strava" : garminLink(w.id, "Open in Garmin Connect ↗")}${hrFoot(w)}</p>`;
@@ -4548,6 +4550,66 @@
   $("#walk-kind").addEventListener("click", (e) => { const b = e.target.closest("[data-kind]"); if (b) { state.walkKind = b.dataset.kind; renderWalks(); } });
   let wq; $("#walk-q").addEventListener("input", (e) => { clearTimeout(wq); wq = setTimeout(() => { state.walkQuery = e.target.value; renderWalks(); }, 150); });
   $("#w-glide").addEventListener("scroll", () => glideDots($("#w-glide"), $("#w-dots")), { passive: true });
+
+  // ---------- Places: the towns, countries and points of interest your routes have been to (places.py) ----------
+  function loadPlaces() {
+    const got = (b) => { const s = JSON.stringify(b); if (s === loadPlaces.last) return;      // nothing new: leave the page as it is
+      loadPlaces.last = s; state.places = b; state.placesN = (state.placesN || 0) + 1; render(); refreshPlacesIn(); };
+    if (!state.places) savedCopy("/api/places").then((b) => { if (b && !state.places) got(b); });
+    return fetch("/api/places").then(async (r) => { if (!r.ok) return; got(await r.json()); askAgain(r, loadPlaces, 200); }).catch(() => {});
+  }
+  // the places one run or walk went to, on its pop-up: towns, then those new to you, then the rest
+  function placesSection(key) {
+    const isNew = (p) => p.acts[0][0] === key, rank = (p) => (p.group === "town" ? 0 : isNew(p) ? 1 : 2);
+    const ps = (state.places?.places || []).filter((p) => p.acts.some(([k]) => k === key)).sort((x, y) => rank(x) - rank(y));
+    const tag = (p) => { const kind = placeKind(p), dull = /^(City|Town|Attraction)$/.test(kind) || p.name.toLowerCase().endsWith(kind.toLowerCase());
+      return `<span class="pl-tag"><b>${escapeHtml(p.name)}</b>${dull ? "" : ` ${kind}`}${isNew(p) ? " <i>first time</i>" : ""}</span>`; };
+    const top = ps.length > 10 ? 8 : ps.length;
+    return `<div class="pl-sec" data-key="${escapeHtml(key)}">${ps.length ? `<h4 class="r-h4">Places</h4><div class="pl-tags">${ps.slice(0, top).map(tag).join("")}</div>
+      ${ps.length > top ? `<details class="pl-rest"><summary>${ps.length - top} more</summary><div class="pl-tags">${ps.slice(top).map(tag).join("")}</div></details>` : ""}` : ""}</div>`;
+  }
+  const refreshPlacesIn = () => document.querySelectorAll(".pl-sec").forEach((s) => { s.outerHTML = placesSection(s.dataset.key); });
+  const PLACE_GROUPS = [["town", "Cities and towns"], ["village", "Villages"], ["landmark", "Landmarks"], ["nature", "Nature and views"]];
+  const placeKind = (p) => escapeHtml(p.kind[0].toUpperCase() + p.kind.slice(1));
+  const PLACE_HOW = [["all", "All", () => true], ["run", "Runs", (k) => k.startsWith("run:")], ["walk", "Walks", (k) => k.startsWith("walk:")]];
+  function renderPlaces() {
+    const host = $("#places"), S = state.places;
+    if (!S) { host.innerHTML = `<p class="hint">Loading your places…</p>`; return; }
+    const how = PLACE_HOW.find(([k]) => k === state.placeHow) || PLACE_HOW[0], sort = state.placeSort || "most";
+    const only = (xs) => xs.map((x) => ({ ...x, acts: x.acts.filter(([k]) => how[2](k)) })).filter((x) => x.acts.length);
+    const all = only(S.places), countries = only(S.countries).sort((a, b) => b.acts.length - a.acts.length), of = (g) => all.filter((p) => p.group === g);
+    const group = PLACE_GROUPS.find(([g]) => g === state.placeGroup) || PLACE_GROUPS[0];
+    const key = `${state.placesN}|${state.unit}|${how[0]}|${sort}|${group[0]}|${allRuns().length}|${allWalks().length}`;
+    if (host._key === key) return;                 // so an open row stays open
+    host._key = key;
+    const date = (d) => dfmt(new Date(d + "T00:00"), { day: "numeric", month: "short", year: "numeric" });
+    const times = (acts) => { const w = acts.filter(([k]) => k.startsWith("walk:")).length, r = acts.length - w;
+      return [r && plural(r, "run"), w && plural(w, "walk")].filter(Boolean).join(", "); };
+    const newest = (a, b) => (a.acts[0][1] < b.acts[0][1] ? 1 : a.acts[0][1] > b.acts[0][1] ? -1 : 0);
+    const rows = of(group[0]).sort(sort === "new" ? newest : (a, b) => b.acts.length - a.acts.length || newest(a, b));
+    const seg = (id, label, opts, on) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, n]) => `<button type="button" data-${id}="${k}" class="${k === on ? "on" : ""}" aria-pressed="${k === on}">${n}</button>`).join("")}</div>`;
+    const waiting = S.waiting ? `<p class="hint">Still looking up ${plural(S.waiting, "area")} on your routes, so there may be more to come.</p>` : "";
+    if (!S.places.length) { host.innerHTML = `${waiting || `<p class="empty">The towns and landmarks you run and walk past will show here, once you have a run or walk with a map.</p>`}`; return; }
+    host.innerHTML = `<div class="pl-top">${[[countries.length, countries.length === 1 ? "country" : "countries"], [of("town").length, "cities and towns"], [of("landmark").length + of("nature").length, "points of interest"]]
+        .map(([n, t]) => `<div><b>${n}</b><span>${t}</span></div>`).join("")}</div>
+      ${countries.length ? `<p class="pl-c">${countries.map((c) => `<span><b>${escapeHtml(c.name)}</b> ${times(c.acts)}</span>`).join("")}</p>` : ""}
+      ${waiting}
+      <div class="pl-bar">${seg("how", "Runs or walks", PLACE_HOW, how[0])}${seg("sort", "Order", [["most", "Most visited"], ["new", "Newest"]], sort)}</div>
+      <div class="chips">${PLACE_GROUPS.map(([g, n]) => { const k = of(g).length; return `<button type="button" data-group="${g}" class="${g === group[0] ? "on" : ""}" ${k || g === group[0] ? "" : "disabled"}>${n} <span>${k}</span></button>`; }).join("")}</div>
+      <div class="pl-list">${rows.map((p) => { const last = p.acts.slice(-8).reverse();
+        return `<details><summary><span><b>${escapeHtml(p.name)}</b><small>${placeKind(p)}${p.country ? ` · ${escapeHtml(p.country)}` : ""} · first ${date(p.acts[0][1])}</small></span><em>${times(p.acts)}</em></summary>
+          <div>${last.map(([k, d]) => { const a = findAct(k.slice(k.indexOf(":") + 1)); return a ? `<button type="button" data-act="${escapeHtml(k)}"><b>${a.label}</b><span>${date(d)} · ${dist(a.distance_m, 1)} ${state.unit}</span></button>` : ""; }).join("")}
+          ${p.acts.length > last.length ? `<p class="hint">and ${p.acts.length - last.length} before that</p>` : ""}</div></details>`; }).join("") || `<p class="empty">None yet.</p>`}</div>
+      <p class="hint">A town counts when you pass within 1.5 km of its centre (2.5 km for a city, 600 m for a village), and a landmark within 75 m. Places from © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>`;
+  }
+  $("#places").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.act) { const [k, id] = b.dataset.act.split(/:(.*)/); state.lastTile = b; (k === "walk" ? openWalk : openRun)(id); return; }
+    if (b.dataset.how) state.placeHow = b.dataset.how;
+    if (b.dataset.sort) state.placeSort = b.dataset.sort;
+    if (b.dataset.group) state.placeGroup = b.dataset.group;
+    renderPlaces();
+  });
 
   // ---------- Year in review: each year of your running, counted from your first run (review.py) ----------
   function loadReview() {
@@ -5226,7 +5288,7 @@
   }
 
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", places: "Places", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page === "shoes" ? "runs" : page);
@@ -5255,6 +5317,7 @@
     render();   // charts measure their width, so draw them once their page is visible
     if (page === "more") { pushView(); backupView(); }
     if (page === "review") loadReview();
+    if (page === "places") loadPlaces();
   }
   addEventListener("hashchange", () => { showPage(); scrollTo(0, 0); });
 
@@ -5279,6 +5342,7 @@
     if (currentPage() === "predictions") renderPredictions();
     if (currentPage() === "routes") renderRoutes();
     if (currentPage() === "review") renderReview();
+    if (currentPage() === "places") renderPlaces();
   }
 
   // Opening the app: draw the copy of the data saved on this device straight away, then the fresh one when it
@@ -5309,7 +5373,7 @@
         const res = await fetch("/api/sync"), b = await res.json();
         if (b.working || res.headers.get("x-offline")) return followSync(tries + 1);
       } catch { return followSync(tries + 1); }
-      load("/api/runs", null, true); loadPred(); loadGoals(); loadPathsAgain();
+      load("/api/runs", null, true); loadPred(); loadPlaces(); loadGoals(); loadPathsAgain();
     }, 2000);
   }
 
@@ -5324,7 +5388,7 @@
       const back = state.offline && !saved;
       if (!opts || !saved) state.offline = saved ? (res.headers.get("x-saved-at") || true) : null;
       if (!saved) { load.answered = Date.now(); state.connecting = false; }
-      if (back) { loadPlan(); loadPred(); loadReview(); loadGoals(); loadPathsAgain(); }      // those had saved copies too
+      if (back) { loadPlan(); loadPred(); loadReview(); loadPlaces(); loadGoals(); loadPathsAgain(); }      // those had saved copies too
       const body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
       if (res.headers.get("x-refreshing")) followSync();
@@ -5395,6 +5459,7 @@
   };
   loadPred();
   loadReview();
+  loadPlaces();
   loadGoals();
 
   // Back to the app after a while (e.g. reopening it from the home screen after a run): pick up anything the
@@ -5402,6 +5467,6 @@
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadReview(); loadGoals(); loadPathsAgain(); }
+    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadReview(); loadPlaces(); loadGoals(); loadPathsAgain(); }
   });
 })();

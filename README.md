@@ -15,6 +15,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Runs | `#/runs` | After a sync finds new runs (or walks), a **How did it go?** pop-up asks for each one's title, description, tags and shoe (pre-filled from the planned workout; a walk has just title and description), with photos to add. Your shoes and their mileage, then every run in the selected date range, newest first, filterable by tag. Click a run for its details, its route on a map, to edit its title, description, tags and shoe, for the all-out switch, and for **Run analysis** (pace, heart rate, hills, splits and intervals: see [Run analysis](#run-analysis)) |
 | Year in review | `#/review` | A look back at each year of your running, counted from your first run: distance, time, climb, month by month, fastest efforts and PBs, races, habits, the gym, walks, shoes and photos (see "Year in review") |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
+| Places | `#/places` | The countries, cities, towns and villages your runs and walks have been to, and the landmarks, viewpoints and nature reserves they passed (see [Places](#places)) |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, the muscles it worked, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
@@ -507,9 +508,11 @@ files it downloads the picture instead.
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
+- `places.py`: looks up the towns, countries and points of interest on your routes, for the Places page
+- `data/osm/` (created by the app, not committed): what OpenStreetMap said about each map square, fetched again if deleted (so not in backups)
 - `backup.py`: nightly backups, the download in More, and restoring one
 - `data/backups/` (created by the app, not committed): the nightly backups and a copy of your photos
-- `tests/`: checks of what a sync does when Garmin fails, of syncs in the background, and of backing up and restoring, on made-up data. Run them with `python -m unittest discover tests`
+- `tests/`: checks of what a sync does when Garmin fails, of syncs in the background, of backing up and restoring, and of matching routes to places, on made-up data. Run them with `python -m unittest discover tests`
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
@@ -738,6 +741,27 @@ as before. **Show other ideas** is always planned fresh. They're brought up to d
 and whenever Garmin Coach changes the plan (it often re-plans after a skipped day): only distances that are new to the
 plan are planned again, unless your runs have changed, which redoes them all. Planning the full set takes a minute or
 so (longer on a Pi), mostly fetching OpenStreetMap streets to fill out the longest distances.
+
+## Places
+
+The towns, countries and points of interest you've been to, worked out from the routes of your runs and walks. Tap a place
+for the runs and walks that went there. Filter by runs or walks, and sort by most visited or newest. Each run's and
+walk's pop-up lists its places too, marking those you went to for the first time.
+
+- **Towns:** you've been to one when a route comes within 1.5 km of its centre (2.5 km for a city, 600 m for a village).
+  Where two overlap, each part of the route counts for the one it's closest to for its size, so passing a town on the far
+  side of a harbour usually doesn't count.
+- **Points of interest:** a route passes within 75 m, or goes inside. Landmarks are castles, forts, cathedrals, monuments,
+  ruins, ancient sites, piers, windmills, lighthouses and tourist attractions; nature is hilltops, beaches, waterfalls,
+  viewpoints and nature reserves. Only those with a name on OpenStreetMap count.
+- **Countries:** that of the nearest town. England, Scotland, Wales and Northern Ireland count separately.
+
+**What's sent:** the names come from OpenStreetMap's public Overpass service. The map is split into squares about 11 km
+across, and it's asked once about each square your routes touch. It learns which squares those are (your home's among
+them), but never a route, a date or which places you passed: the matching is done on your own server.
+The first time takes several minutes, as the service limits how fast it can be asked. After that it's only asked when you go
+somewhere new. If it can't be reached, the app leaves it half an hour and then tries again after the next sync, or when
+you next open the app.
 
 ## Run analysis
 

@@ -7,6 +7,8 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 Nothing planned: pick the next idea.
 
 ## Done
+- [x] **Places**: the towns, countries, landmarks and nature spots your runs and walks have been to, from OpenStreetMap,
+  on a page of their own and on each run and walk.
 - [x] **Year in review: walks and the gym**: a page for the whole year with active days, more on the walks and gym
   pages, and both in the year in numbers.
 - [x] **Fewer false "Offline" messages, and syncs by themselves**: a second try before saying offline, a sync every hour and

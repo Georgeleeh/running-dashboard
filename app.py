@@ -37,6 +37,7 @@ import garmin_sync
 import goals
 import osm
 import paths
+import places
 import planner
 import predictions
 import push
@@ -124,9 +125,9 @@ def _data_stamp() -> tuple:
 _memo_locks: dict = {}
 
 
-def _memoized(name: str, build) -> Response:
+def _memoized(name: str, build, also=None) -> Response:
     with _memo_locks.setdefault(name, threading.Lock()):     # two asking at once: the second waits for the first's
-        stamp = _data_stamp()    # taken first: a file changing while it's built means it's built again next time
+        stamp = _data_stamp(), also    # taken first: a file changing while it's built means it's built again next time
         hit = _memo.get(name)
         if not hit or hit[0] != stamp:
             hit = _memo[name] = (stamp, app.json.dumps(build()))
@@ -140,6 +141,7 @@ def _warm() -> None:
     try:
         for name, build in {"runs": _runs, "predictions": _predictions, "goals": _goals, "review": _review}.items():
             _memoized(name, build)
+        _places_response()
     except Exception:
         log.exception("Getting the app's data ready failed")
 
@@ -1004,6 +1006,44 @@ def _review():
     return review.years(_all_runs())
 
 
+@app.get("/api/places")
+def places_been():
+    """The towns, countries and points of interest you've run and walked to. Anywhere new is looked up in the background."""
+    if app.config["DEMO"] or not garmin_sync.CACHE_FILE.exists():
+        return jsonify({"places": [], "countries": [], "waiting": 0})
+    resp = _places_response()
+    if resp.get_json()["waiting"] and places.ready():
+        _find_places_soon()
+        resp.headers["X-Refreshing"] = "1"
+    return resp
+
+
+def _places_response() -> Response:
+    try:
+        stamp = places.SQUARES_DIR.stat().st_mtime_ns       # a square looked up since
+    except FileNotFoundError:
+        stamp = 0
+    return _memoized("places", _places, stamp)
+
+
+def _places() -> dict:
+    p = _runs()
+    return places.summary(p["runs"], p["walks"])
+
+
+def _find_places_soon() -> None:
+    """Look up the places in any map square your routes have just reached (places.py), without holding anything up."""
+    def go():
+        try:
+            p = _runs()
+            if places.fill(p["runs"] + p["walks"]):
+                _places_response()
+        except Exception:
+            log.exception("Looking up places failed")
+    if places.ready() and not places.filling():
+        threading.Thread(target=go, daemon=True).start()
+
+
 @app.get("/api/review/<int:n>/places")
 def review_places(n: int):
     """Every route of one of those years, grouped by place, for its map page."""
@@ -1200,6 +1240,7 @@ def _finish_sync(job, client, runs: list[dict], walks: list[dict], fitness: bool
     finally:
         _finishing.remove(job)
     build_home_routes_soon()   # new runs or a re-plan: saved route ideas brought up to date
+    _find_places_soon()
 
 
 def _scheduled_sync_loop(hours: float) -> None:
