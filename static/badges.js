@@ -1,6 +1,6 @@
 // The badge artwork: a patch for a place you've walked, a medal for one you've run. Badges.svg(place, how) gives the SVG.
 // Each scene is drawn once, on a square from -80 to 80, and framed either way. PLACES has the scenes drawn for one place,
-// by its name in lower case; anywhere else gets the scene for its kind, in colours picked by its name.
+// by its name in lower case, and FLAGS the countries' flags; anywhere else gets the scene for its kind, in colours picked by its name.
 // To draw another place: add its scene to PLACES, keeping what matters within 60 of the middle and above y = 40.
 window.Badges = (() => {
   "use strict";
@@ -126,18 +126,6 @@ window.Badges = (() => {
       + many([-30, -14, 2], (x) => R(x, -2, 10, 9, "#fff") + R(x + 2, 0, 6, 5, "#5b6b7c")) + R(-14, -28, 8, 9, "#5b3d2a") + P("M-24 30V22Q-10 10 4 22V30Z", "#2b2320") + R(-80, 26, 56, 60, "#8f8872") + R(4, 28, 80, 60, "#5a9643") + P("M-24 26H4L30 80H-44Z", "#4fa3bd") + L("M-18 30L-26 74M-10 30L-10 78M-2 30L10 76M-22 44Q-8 50 6 42M-28 60Q-6 68 16 58", "#eafafd", 3.4) },
     "catherington down": { shape: "hexagon", ring: "#6a8f3a", sub: "Hampshire", art: () => sky("#8fd0ea", "#bfe5f3") + cloud(-40, -44, .7) + P("M-80 -2Q-30 -26 20 -8T80 -6V80H-80Z", "#8fbf5a") + L("M-70 8Q-20 -10 30 6M-76 20Q-10 0 60 18", "#7aa84a", 2.4) + P("M-80 26Q0 12 80 30V80H-80Z", "#6fa445") + many([[-52, 40], [-36, 32], [50, 36], [38, 46], [-22, 46]], ([x, y]) => L(`M${x} ${y + 12}V${y - 6}`, "#4d7f34", 1.8) + C(x, y - 8, 3.4, "#b05fb8") + C(x - 2.5, y - 3, 2.8, "#c98ad0") + C(x + 2.5, y - 1, 2.6, "#b05fb8"))
       + G("translate(6 2) rotate(-14)", P("M0 0Q-8 -30 -32 -26Q-40 -8 -22 2Q-34 10 -24 22Q-8 24 0 4ZM0 0Q8 -30 32 -26Q40 -8 22 2Q34 10 24 22Q8 24 0 4Z", "#4f8fe0") + P("M-5 -8Q-12 -22 -26 -20Q-30 -10 -18 -4ZM5 -8Q12 -22 26 -20Q30 -10 18 -4Z", "#8fc0f7") + E(0, 0, 2.6, 13, "#2b2b3a") + L("M-1 -12Q-4 -20 -9 -22M1 -12Q4 -20 9 -22", "#2b2b3a", 1.4)) },
-    england: { shape: "square", ring: "#cf2e2e", art: () => sky("#f9c77e", "#fbdca8") + C(0, -4, 22, "#fff3cf") + P("M-80 18Q0 4 80 18V80H-80Z", "#6fa84f") + many([[-56, -18, 12, 42], [-32, -22, 12, 48], [-6, -24, 13, 50], [20, -22, 12, 48], [44, -16, 12, 40]], ([x, y, w, h]) => P(`M${x + 1} ${y}H${x + w}L${x + w + 1} ${y + h}H${x - 1}Z`, "#8d929c") + P(`M${x + 1} ${y}h4l-1 ${h}h-5Z`, "#6a6f7a"))
-      + P("M-60 -28H-18L-17 -18H-61Z", "#a4a9b3") + P("M-10 -32H36L37 -22H-11Z", "#a4a9b3") + P("M-61 -21H-17V-18H-61ZM-11 -25H37V-22H-11Z", "#6a6f7a") + P("M-80 28Q0 18 80 32V80H-80Z", "#5a9643") + flag(48, -46, george, 30) },                                                     // Stonehenge
-    scotland: { shape: "shield", ring: "#1f5fa8", art: () => sky("#a7cfe4", "#c5e1ee") + P("M-80 6L-52 -28L-28 -4L2 -38L34 -2L56 -22L80 4V80H-80Z", "#7c86a8") + P("M-52 -28L-44 -20L-52 -16L-59 -20ZM2 -38L12 -27L4 -22L-7 -28Z", "#fff") + P("M-80 24Q0 6 80 26V80H-80Z", "#8b6a9c")
-      // a Highland cow
-      + P("M-26 80Q-34 34 0 30Q34 34 26 80Z", "#b8632a") + L("M-20 -8Q-50 -6 -56 -34", "#f1e2c0", 7) + L("M20 -8Q50 -6 56 -34", "#f1e2c0", 7) + L("M-54 -26L-56 -34M54 -26L56 -34", "#5e4a3a", 6) + P("M-22 -2L-46 4L-38 16L-20 12ZM22 -2L46 4L38 16L20 12Z", "#a35522") + P("M-24 -8Q0 -24 24 -8Q28 20 17 44Q0 56 -17 44Q-28 20 -24 -8Z", "#cf7633")
-      + E(0, 40, 17, 12, "#eab58c") + E(-6, 39, 2.6, 3.4, "#6b3a22") + E(6, 39, 2.6, 3.4, "#6b3a22") + L("M-6 46Q0 50 6 46", "#6b3a22", 1.8) + P("M-26 -8Q-14 -26 0 -22Q14 -26 26 -8L20 14L14 8L10 22L4 10L0 26L-4 12L-9 24L-13 9L-20 16Z", "#e08a42") + L("M-14 -14L-15 6M-5 -18L-4 8M5 -18L6 8M14 -14L15 4", "#b8632a", 1.8) + many([-12, 12], (x) => C(x, 19, 3.6, "#22160e") + C(x + 1, 18, 1.1, "#fff")) },
-    malta: { shape: "wide", ring: "#c0392b", art: () => sky("#7fcdea", "#aee0f2") + P("M-80 6V-8H-62V-16H-48V-6H-36V-20H-22V-26Q-8 -48 6 -26V-20H16V-34L20 -42L24 -34V-12H38V-20H54V-6H80V6Z", "#ecc98e") + P("M-22 -26Q-8 -48 6 -26Z", "#d9774a") + R(-9, -46, 2, 8, "#b98a3a") + many([-56, -30, -14, 0, 30, 46, 62], (x) => R(x, -8, 4, 7, "#8a6a3e")) + sea(6, "#1c8fb0", "#7fd3e0")
-      // a luzzu, a fishing boat with eyes on its bow
-      + P("M-56 8Q-54 14 -44 14H40Q54 14 62 -2L58 24Q50 42 30 42H-28Q-48 42 -56 8Z", "#1f6fb5") + P("M-54.500 16H60L58.500 23H-51.500Z", "#ffd23f") + P("M-51.500 23H58.500Q57 28 54 31H-47Z", "#cf2e2e") + P("M-47 31H54Q46 42 30 42H-28Q-40 42 -47 31Z", "#2f8f4e") + R(-34, -6, 34, 20, "#fdf6e4") + R(-37, -9, 40, 4, "#cf2e2e") + R(-28, 0, 8, 8, "#3f7ea6") + R(-14, 0, 8, 8, "#3f7ea6")
-      + E(45, 17, 7, 4.5, "#fff") + C(46, 17, 3, "#22262e") + L("M37 11Q45 7 53 11", "#22262e", 2) + L("M-70 48q8 -6 16 0t16 0t16 0t16 0t16 0t16 0t16 0t16 0t16 0", "#bfeaf0", 3) },
-    austria: { shape: "peak", ring: "#b3262e", art: () => sky("#6db6e0", "#9bd0ec") + P("M-80 20L-44 -30L-22 -4L6 -56L36 -14L52 -30L80 12V80H-80Z", "#6f7f98") + P("M6 -56L36 -14L44 10L14 -10Z", "#56657d") + P("M6 -56L18 -39L11 -34L5 -39L-3 -34L-6 -34ZM-44 -30L-35 -19L-43 -20L-52 -19Z", "#fff") + P("M-80 26Q-20 0 80 24V80H-80Z", "#62a851") + many([[-60, 34], [-46, 30], [52, 34], [64, 40]], ([x, y]) => pine(x, y))
-      + G("translate(0 -8) scale(.92)", R(-24, 6, 48, 28, "#f5e9cf") + R(-24, 2, 48, 13, "#9a6236") + P("M-34 6L0 -18L34 6L30 10L0 -11L-30 10Z", "#6b3f22") + R(-26, 15, 52, 3, "#6b3f22") + many([-18, -5, 8], (x) => R(x, 5, 8, 7, "#ffe28a") + R(x, 12, 8, 2.5, "#cf2e2e")) + arch(-4, 34, 8, 13, "#6b3f22") + R(-18, 22, 8, 7, "#7fb8d6") + R(10, 22, 8, 7, "#7fb8d6")) + P("M-80 28Q0 18 80 32V80H-80Z", "#4f9443") },
     folkestone: { shape: "wide", ring: "#2a7f9c", sub: "England", art: () => sky("#8accea", "#b4e0f2") + gull(-48, -46) + P("M-80 -26L-30 -22L-14 -8L0 24H-80Z", "#fbf8ee") + P("M-80 -26L-30 -22L-26 -17L-80 -16Z", "#6aa84f") + sea(16) + R(-10, 14, 80, 7, "#b7aa92") + many(span(-6, 62, 12), (x) => R(x, 20, 4, 14, "#998c74")) + R(48, -28, 13, 42, "#fff") + R(45, -31, 19, 4, INK) + R(50, -41, 9, 10, "#ffe28a") + P("M48 -41L54.500 -49L61 -41Z", INK) },
   };
   const PLANE = P("M-34 -4L-46 -22H-37L-22 -5Z", INK) + P("M-40 -4L24 -7Q40 -5 42 1Q38 6 26 6L-24 6Q-36 4 -40 -4Z", "#fff") + P("M-37 1Q0 4 41.500 1.500Q38 6 26 6L-24 6Q-33 5 -37 1Z", "#c8d3dc") + P("M29 -5.500Q36 -4 38 -1.500H29Z", "#2b3a4d")
@@ -186,6 +174,66 @@ window.Badges = (() => {
 
   PLACES["bastion 1 hilsea lines"] = { shape: "octagon", ring: "#6b5a3c", name: "Hilsea Lines", sub: "Portsmouth", art: () => KINDS.Fort[2](0) };        // earth ramparts, not standing stones
 
+  // ----- countries: their flags, 90 by 60 unless they say otherwise. Any not here get the globe and their name -----
+  const bars = (down, cs, ws = cs.map(() => 1)) => { const all = ws.reduce((a, b) => a + b, 0), size = down ? 60 : 90; let at = 0;
+    return cs.map((c, i) => { const w = size * ws[i] / all, s = down ? R(0, +at.toFixed(2), 90, +(w + .3).toFixed(2), c) : R(+at.toFixed(2), 0, +(w + .3).toFixed(2), 60, c); at += w; return s; }).join(""); };
+  const V = (...cs) => bars(false, cs), H = (...cs) => bars(true, cs);
+  const nordic = (bg, a, b) => R(0, 0, 90, 60, bg) + R(24, 0, 14, 60, a) + R(0, 23, 90, 14, a) + (b ? R(28, 0, 6, 60, b) + R(0, 27, 90, 6, b) : "");
+  const star = (x, y, r, f, n = 5, k = .382, turn = 0) => P(Array.from({ length: n * 2 }, (_, i) => { const a = Math.PI * i / n - Math.PI / 2 + turn, q = i % 2 ? r * k : r; return `${i ? "L" : "M"}${(x + q * Math.cos(a)).toFixed(2)} ${(y + q * Math.sin(a)).toFixed(2)}`; }).join("") + "Z", f);
+  const crescent = (x, y, r, f, bg) => C(x, y, r, f) + C(x + r * .25, y, r * .8, bg);
+  const plus = (x, y, w, t, f) => R(x - w / 2, y - t / 2, w, t, f) + R(x - t / 2, y - w / 2, t, w, f);
+  const shield = (x, y, w, h, f, x2 = "") => P(`M${x} ${y}h${w}v${h * .55}q0 ${h * .3} ${-w / 2} ${h * .45}q${-w / 2} ${-h * .15} ${-w / 2} ${-h * .45}Z`, f, x2);
+  const jack = `<svg width="45" height="30" viewBox="0 0 60 30" preserveAspectRatio="none"><rect width="60" height="30" fill="#012169"/>${L("M0 0L60 30M60 0L0 30", "#fff", 6)}${P("M0 0L30 15H25L0 2.500ZM60 0L35 15H30L55 0ZM60 30L30 15H35L60 27.500ZM0 30L25 15H30L5 30Z", "#c8102e")}${L("M30 0V30M0 15H60", "#fff", 10)}${L("M30 0V30M0 15H60", "#c8102e", 6)}</svg>`;
+  const FLAGS = {
+    england: () => R(0, 0, 90, 60, "#fff") + R(39, 0, 12, 60, "#ce1124") + R(0, 24, 90, 12, "#ce1124"),
+    scotland: () => R(0, 0, 90, 60, "#005eb8") + L("M-5 -3.330L95 63.330M95 -3.330L-5 63.330", "#fff", 11),
+    malta: () => V("#fff", "#cf142b") + G("translate(12 12)", P("M-7 -2V2H-2V7H2V2H7V-2H2V-7H-2V-2Z", "#a9adb3", 'stroke="#cf142b" stroke-width="1"') + C(0, 0, 2, "#8b9097")),
+    austria: () => H("#ed2939", "#fff", "#ed2939"), germany: () => H("#111", "#d00", "#ffce00"), france: () => V("#0055a4", "#fff", "#ef4135"), italy: () => V("#009246", "#fff", "#ce2b37"),
+    ireland: () => V("#169b62", "#fff", "#ff883e"), belgium: () => V("#111", "#fdda24", "#ef3340"), netherlands: () => H("#ae1c28", "#fff", "#21468b"), luxembourg: () => H("#ef3340", "#fff", "#00a2e1"),
+    hungary: () => H("#ce2939", "#fff", "#477050"), bulgaria: () => H("#fff", "#00966e", "#d62612"), romania: () => V("#002b7f", "#fcd116", "#ce1126"), estonia: () => H("#0072ce", "#111", "#fff"),
+    latvia: () => bars(true, ["#9e3039", "#fff", "#9e3039"], [2, 1, 2]), lithuania: () => H("#fdb913", "#006a44", "#c1272d"), poland: () => H("#fff", "#dc143c"), ukraine: () => H("#0057b7", "#ffd700"),
+    monaco: () => H("#ce1126", "#fff"), indonesia: () => H("#ce1126", "#fff"), armenia: () => H("#d90012", "#0033a0", "#f2a800"), nigeria: () => V("#008751", "#fff", "#008751"),
+    "côte d'ivoire": () => V("#ff8200", "#fff", "#009a44"), peru: () => V("#d91023", "#fff", "#d91023"), mauritius: () => H("#ea2839", "#1a206d", "#ffd500", "#00a551"),
+    colombia: () => bars(true, ["#fcd116", "#003893", "#ce1126"], [2, 1, 1]), thailand: () => bars(true, ["#a51931", "#f4f5f8", "#2d2a4a", "#f4f5f8", "#a51931"], [1, 1, 2, 1, 1]), "costa rica": () => bars(true, ["#002b7f", "#fff", "#ce1126", "#fff", "#002b7f"], [1, 1, 2, 1, 1]),
+    denmark: () => R(0, 0, 90, 60, "#c8102e") + R(26, 0, 9, 60, "#fff") + R(0, 25.5, 90, 9, "#fff"), sweden: () => R(0, 0, 90, 60, "#006aa7") + R(27, 0, 11, 60, "#fecc02") + R(0, 24.5, 90, 11, "#fecc02"),
+    finland: () => nordic("#fff", "#002f6c"), norway: () => nordic("#ba0c2f", "#fff", "#00205b"), iceland: () => nordic("#02529c", "#fff", "#dc1e35"),
+    switzerland: { w: 60, art: () => R(0, 0, 60, 60, "#da291c") + plus(30, 30, 38, 11.5, "#fff") },
+    greece: () => many(span(0, 8, 1), (i) => R(0, +(i * 6.667).toFixed(2), 90, 6.8, i % 2 ? "#fff" : "#0d5eaf")) + R(0, 0, 33.3, 33.3, "#0d5eaf") + R(13.3, 0, 6.7, 33.3, "#fff") + R(0, 13.3, 33.3, 6.7, "#fff"),
+    czechia: () => H("#fff", "#d7141a") + P("M0 0L45 30L0 60Z", "#11457e"),
+    spain: () => bars(true, ["#aa151b", "#f1bf00", "#aa151b"], [1, 2, 1]) + R(17, 23, 3, 16, "#e8e8e8") + R(36, 23, 3, 16, "#e8e8e8") + shield(21.5, 23, 13, 17, "#aa151b") + R(28, 23, 6.5, 7, "#f4f4f4") + R(21.5, 30, 6.5, 5, "#f1bf00") + P("M22 23Q28 14 34 23Z", "#aa151b") + C(28, 17.5, 1.4, "#c99700"),
+    portugal: () => bars(false, ["#046a38", "#da291c"], [2, 3]) + `<circle cx="36" cy="30" r="13" fill="none" stroke="#ffe900" stroke-width="3"/>` + shield(28, 21, 16, 20, "#da291c", 'stroke="#fff" stroke-width="1"') + shield(31, 24, 10, 13, "#fff") + many([[36, 26.5], [33.5, 29.5], [36, 29.5], [38.5, 29.5], [36, 32.5]], ([x, y]) => R(x - 1, y - 1, 2, 2.4, "#002d73")),
+    croatia: () => H("#ff0000", "#fff", "#171796") + shield(33, 14, 24, 32, "#fff", 'stroke="#d00" stroke-width="1"') + `<svg x="33" y="14" width="24" height="26">${many(span(0, 24, 1), (i) => (i % 2 ? "" : R((i % 5) * 4.8, Math.floor(i / 5) * 5, 4.8, 5, "#e00")))}</svg>` + P("M32 14L34 7L39 10L45 6L51 10L56 7L58 14Z", "#3b7fc4"),
+    slovenia: () => H("#fff", "#005da4", "#ed1c24") + shield(15, 11, 16, 21, "#005da4", 'stroke="#ed1c24" stroke-width="1"') + P("M16 25L19 20L21 22L23 17L25 22L27 20L30 25Q27 31 23 32Q19 31 16 25Z", "#fff") + many([[20.5, 15], [25.5, 15], [23, 13]], ([x, y]) => star(x, y, 1.3, "#ffdd00", 6, .5)),
+    slovakia: () => H("#fff", "#0b4ea2", "#ee1c25") + shield(14, 14, 25, 33, "#ee1c25", 'stroke="#fff" stroke-width="1.6"') + P("M15.500 36Q20 31 23 35Q26.500 29 30 35Q33 31 37.500 36Q33 43 26.500 46Q20 43 15.500 36Z", "#0b4ea2") + R(25, 17, 3, 18, "#fff") + R(20.5, 25.5, 12, 3, "#fff") + R(22, 20.5, 9, 3, "#fff"),
+    türkiye: () => R(0, 0, 90, 60, "#e30a17") + crescent(32, 30, 15, "#fff", "#e30a17") + star(53, 30, 7.5, "#fff", 5, .382, -.31),
+    georgia: () => R(0, 0, 90, 60, "#fff") + R(39, 0, 12, 60, "#ff0000") + R(0, 24, 90, 12, "#ff0000") + many([[19.5, 12], [70.5, 12], [19.5, 48], [70.5, 48]], ([x, y]) => plus(x, y, 11, 3.2, "#ff0000")),
+    japan: () => R(0, 0, 90, 60, "#fff") + C(45, 30, 18, "#bc002d"), china: () => R(0, 0, 90, 60, "#ee1c25") + star(15, 15, 9, "#ffde00") + many([[30, 6], [36, 12], [36, 21], [30, 27]], ([x, y]) => star(x, y, 3, "#ffde00")), vietnam: () => R(0, 0, 90, 60, "#da251d") + star(45, 31, 18, "#ffff00"),
+    morocco: () => R(0, 0, 90, 60, "#c1272d") + L(Array.from({ length: 5 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI * .8; return `${i ? "L" : "M"}${(45 + 16 * Math.cos(a)).toFixed(1)} ${(31 + 16 * Math.sin(a)).toFixed(1)}`; }).join("") + "Z", "#006233", 2.6),
+    israel: () => R(0, 0, 90, 60, "#fff") + R(0, 6, 90, 8, "#0038b8") + R(0, 46, 90, 8, "#0038b8") + L("M45 19L54.500 35.500H35.500ZM45 41L35.500 24.500H54.500Z", "#0038b8", 2),
+    "united states": () => many(span(0, 12, 1), (i) => R(0, +(i * 4.615).toFixed(2), 90, 4.75, i % 2 ? "#fff" : "#b22234")) + R(0, 0, 38, 32.3, "#3c3b6e") + many(span(0, 8, 1), (r) => many(span(0, r % 2 ? 4 : 5, 1), (c) => star(3.2 + c * 6.3 + (r % 2 ? 3.15 : 0), 3.4 + r * 3.2, 1.5, "#fff"))),
+    canada: () => bars(false, ["#d80621", "#fff", "#d80621"], [1, 2, 1]) + P("M45 11L48.500 18L52.500 16L51 26L56 21.500L57.500 25L63 24L60.500 30.500L63.500 32L54 40L55 43.500L46 42V50H44V42L35 43.500L36 40L26.500 32L29.500 30.500L27 24L32.500 25L34 21.500L39 26L37.500 16L41.500 18Z", "#d80621"),
+    australia: () => R(0, 0, 90, 60, "#012169") + jack + star(22.5, 45, 8, "#fff", 7, .45) + many([[67.5, 50], [56, 27], [67.5, 10], [77.5, 23]], ([x, y]) => star(x, y, 4, "#fff", 7, .45)) + star(71.5, 32, 2.2, "#fff"),
+    "new zealand": () => R(0, 0, 90, 60, "#012169") + jack + many([[67.5, 49, 5], [57, 27, 4.4], [67.5, 12, 4.4], [77, 23, 3.8]], ([x, y, r]) => star(x, y, r, "#fff") + star(x, y, r * .7, "#c8102e")),
+    argentina: () => H("#74acdf", "#fff", "#74acdf") + star(45, 30, 8, "#f6b40e", 16, .6) + C(45, 30, 4.4, "#f6b40e"), chile: () => R(0, 0, 90, 30, "#fff") + R(0, 30, 90, 30, "#d52b1e") + R(0, 0, 30, 30, "#0039a6") + star(15, 15.5, 8, "#fff"),
+    cuba: () => H("#002a8f", "#fff", "#002a8f", "#fff", "#002a8f") + P("M0 0L52 30L0 60Z", "#cf142b") + star(17, 31, 9, "#fff"), jamaica: () => R(0, 0, 90, 60, "#009b3a") + P("M0 0L45 30L0 60ZM90 0L45 30L90 60Z", "#111") + L("M0 0L90 60M90 0L0 60", "#fed100", 10),
+    brazil: () => R(0, 0, 90, 60, "#009c3b") + P("M45 6L82 30L45 54L8 30Z", "#ffdf00") + C(45, 30, 14.5, "#002776") + L("M31.500 27Q46 24 58.500 35.500", "#fff", 2.4),
+    "south africa": () => R(0, 0, 90, 30, "#e03c31") + R(0, 30, 90, 30, "#001489") + L("M-4 -4L36 30H94M-4 64L36 30", "#fff", 20) + P("M0 9L31.500 30L0 51Z", "#ffb81c") + L("M-4 -4L36 30H94M-4 64L36 30", "#007749", 12) + P("M0 13L25 30L0 47Z", "#ffb81c") + P("M0 17L19 30L0 43Z", "#111"),
+    nepal: { w: 60, hang: -46, outline: "M4 -4L62 34H30L62 64H-4V-4Z", art: () => R(-10, -10, 80, 80, "#dc143c") + P("M13 17Q14 25 21.500 25Q29 25 30 17Q26 21.500 21.500 21.500Q17 21.500 13 17Z", "#fff") + star(21.5, 19.5, 4.5, "#fff", 8, .55) + star(20, 47, 8.5, "#fff", 12, .6) },
+  };
+  FLAGS.turkey = FLAGS.türkiye; FLAGS["czech republic"] = FLAGS.czechia; FLAGS["ivory coast"] = FLAGS["côte d'ivoire"]; FLAGS["united states of america"] = FLAGS["united states"];
+  // a country's badge is its flag and nothing else: a rounded rectangle, or the flag's own shape if it isn't one
+  function flagBadge(p, how, id, title) {
+    const f = FLAGS[p.name.toLowerCase()], w = f.w || 90, art = (f.art || f)(), k = how === "run" ? 2.1 : 2.08, cy = how === "run" ? 26 : 0, ring = RIBBON[p.name.toLowerCase()] || "#1a4f86";
+    const d = f.outline || `M7 0H${w - 7}Q${w} 0 ${w} 7V53Q${w} 60 ${w - 7} 60H7Q0 60 0 53V7Q0 0 7 0Z`, edge = (stroke, width, x = "") => `<path d="${d}" fill="${stroke}" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" ${x}/>`;
+    const flag = `<clipPath id="${id}c"><path d="${d}"/></clipPath><g clip-path="url(#${id}c)">${art}</g>`, box = (s) => `<g transform="translate(${-w * k / 2} ${cy - 30 * k}) scale(${k})">${s}</g>`;
+    if (how === "run") return `<svg class="bdg" viewBox="-106 -172 212 278" ${title}><g transform="translate(${f.hang || 0} 0)">${ribbon(1, ring, cy - 30 * k - 6)}${ribbon(-1, ring, cy - 30 * k - 6)}<circle cy="${cy - 30 * k - 9}" r="10" fill="none" stroke="#c98f1d" stroke-width="5"/></g>${box(edge("#c98f1d", 9.5) + edge("#f4c542", 7) + edge("#c98f1d", 1.6) + flag)}</svg>`;
+    return `<svg class="bdg" viewBox="-106 -106 212 212" ${title}>${box(edge(INK, 10) + `<path d="${d}" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="5.8" stroke-dasharray="3 2"/><path d="${d}" fill="none" stroke="${INK}" stroke-width="4.200"/>` + flag)}</svg>`;
+  }
+  // medal ribbons that suit the flag better than blue
+  const RIBBON = { england: "#ce1124", scotland: "#005eb8", malta: "#cf142b", austria: "#ed2939", germany: "#d00000", france: "#0055a4", italy: "#009246", ireland: "#169b62", spain: "#aa151b", portugal: "#046a38", switzerland: "#da291c", denmark: "#c8102e", norway: "#ba0c2f", poland: "#dc143c",
+    netherlands: "#e8730c", belgium: "#c8102e", japan: "#bc002d", canada: "#d80621", "united states": "#3c3b6e", morocco: "#c1272d", türkiye: "#e30a17", turkey: "#e30a17", "south africa": "#007749", "new zealand": "#111111", australia: "#00843d", hungary: "#477050", croatia: "#d00000", jamaica: "#009b3a", brazil: "#009c3b", nepal: "#dc143c", china: "#ee1c25", vietnam: "#da251d" };
+  const ribbon = (s, ring, y) => P(`M${-44 * s} -172H${-8 * s}L${26 * s} ${y}H${-10 * s}Z`, ring) + P(`M${-32 * s} -172H${-20 * s}L${14 * s} ${y}H${2 * s}Z`, "#fff", 'opacity=".9"');
+
   // ----- frames -----
   // each patch shape: its outline, its middle, where the scene goes, and the band its name is on: [y, height, width for the name]
   const SHAPES = {
@@ -204,7 +252,7 @@ window.Badges = (() => {
   const width = (s) => [...s].reduce((w, c) => w + (/[ '.,\-IJ]/.test(c) ? .38 : /[MWOQ]/.test(c) ? .9 : .7), 0);      // in ems, as capitals
 
   // there's a Portsmouth and a Brighton elsewhere, so a drawing only counts in its own country
-  const ownArt = (p) => { const a = PLACES[p.name.toLowerCase()] || PLACES[p.name.replace(/ national park$/i, "").trim().toLowerCase()]; return a && (p.group === "country" || (a.in || "England") === p.country) ? a : null; };
+  const ownArt = (p) => { const a = PLACES[p.name.toLowerCase()] || PLACES[p.name.replace(/ national park$/i, "").trim().toLowerCase()]; return a && (a.in || "England") === p.country ? a : null; };
   function look(p) {
     const plain = p.name.replace(/ national park$/i, "").trim(), own = ownArt(p);
     const kind = KINDS[p.group === "country" ? "country" : p.kind] || KINDS.Attraction;
@@ -231,9 +279,9 @@ window.Badges = (() => {
   // p: {name, kind, group, country, year}; how: "walk" for a patch, "run" for a medal
   function svg(p, how) {
     const k = look(p), id = `bdg${++n}`, title = `role="img" aria-label="${esc(k.name)} ${how === "run" ? "medal" : "patch"}"`;
+    if (p.group === "country" && FLAGS[p.name.toLowerCase()]) return flagBadge(p, how, id, title);
     if (how === "run") {
-      const ribbon = (s) => P(`M${-44 * s} -172H${-8 * s}L${26 * s} -92H${-10 * s}Z`, k.ring) + P(`M${-32 * s} -172H${-20 * s}L${14 * s} -92H${2 * s}Z`, "#fff", 'opacity=".9"');
-      return `<svg class="bdg" viewBox="-106 -172 212 278" ${title}>${ribbon(1)}${ribbon(-1)}<circle cy="-105" r="10" fill="none" stroke="#c98f1d" stroke-width="5"/>${C(0, 0, 104, "#c98f1d")}${C(0, 0, 101, "#f4c542")}${P("M-71.400 71.400A101 101 0 0 1 71.400 -71.400Z", "#ffdc73")}${C(0, 0, 94, "#c98f1d")}${C(0, 0, 92.5, "#fffaf0")}${round(id, k)}</svg>`;
+      return `<svg class="bdg" viewBox="-106 -172 212 278" ${title}>${ribbon(1, k.ring, -92)}${ribbon(-1, k.ring, -92)}<circle cy="-105" r="10" fill="none" stroke="#c98f1d" stroke-width="5"/>${C(0, 0, 104, "#c98f1d")}${C(0, 0, 101, "#f4c542")}${P("M-71.400 71.400A101 101 0 0 1 71.400 -71.400Z", "#ffdc73")}${C(0, 0, 94, "#c98f1d")}${C(0, 0, 92.5, "#fffaf0")}${round(id, k)}</svg>`;
     }
     const stitch = 'fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1.8" stroke-dasharray="6 4"';
     if (k.shape === "round") return `<svg class="bdg" viewBox="-106 -106 212 212" ${title}>${C(0, 0, 104, k.ring)}<circle r="99" ${stitch}/>${C(0, 0, 94, CREAM)}${round(id, k)}</svg>`;
@@ -242,5 +290,5 @@ window.Badges = (() => {
       <use href="#${id}" fill="${k.ring}" stroke="${k.ring}" stroke-width="5" stroke-linejoin="round"/><path d="${s.d}" ${at(.955)} ${stitch}/><path d="${s.d}" ${at(.895)} fill="${CREAM}"/>
       <g clip-path="url(#${id}c)"><g transform="${s.at}">${k.art().replaceAll("V80", "V100")}</g>${R(-106, y, 212, h, CREAM)}${R(-106, y - 1, 212, 2, INK)}${R(-106, y + h - 1, 212, 2, INK)}</g><path d="${s.d}" ${at(.86)} fill="none" stroke="${INK}" stroke-width="2.2"/>${straight(k.name, s.band)}</svg>`;
   }
-  return { svg, name: (p) => look(p).name, PLACES, KINDS };
+  return { svg, name: (p) => look(p).name, PLACES, KINDS, FLAGS };
 })();

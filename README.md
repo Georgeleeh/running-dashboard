@@ -841,7 +841,8 @@ count. For anywhere else you've been, open it on the Places page and choose **Ma
   put up from there.
 
 The artwork is in `static/badges.js`, as code rather than image files, so it stays sharp at any size and nothing is
-looked up. Some places have a drawing of their own. Anywhere else gets a picture for its kind (a castle, a beach, a pier), in one of
+looked up. Countries get their flag, on a rounded rectangle (or the flag's own shape, for the few
+that aren't). Some places have a drawing of their own. Anywhere else gets a picture for its kind (a castle, a beach, a pier), in one of
 a few colours, and changes by itself if a drawing is added later. To add one, see the note at the top of that file.
 
 Badges work offline: what you change is sent when you're back.
