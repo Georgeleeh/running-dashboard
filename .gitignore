@@ -31,5 +31,8 @@ activities.csv
 # Docker data folder (see docker-compose.yml)
 runlog-data/
 
+# Your own Docker settings, password included (see the README)
+docker-compose.override.yml
+
 # Temporary files from atomic writes
 .*.tmp

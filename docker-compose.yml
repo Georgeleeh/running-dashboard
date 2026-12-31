@@ -1,3 +1,5 @@
+# Don't edit this file on your server: updates change it, and git pull would clash with your edits. Put your password and
+# other settings of your own in docker-compose.override.yml, which Docker reads as well (see the README).
 services:
   runlog:
     build: .
@@ -5,14 +7,9 @@ services:
     container_name: runlog
     restart: unless-stopped
     ports:
-      - "5050:5050"        # change the left number to use another port on the Pi
+      - "5050:5050"
     volumes:
       - ./runlog-data:/data   # runs, plan, settings and Garmin/Strava tokens
-      # - /mnt/usb/runlog:/backups   # keep the nightly backups on another disk (with RUNLOG_BACKUPS below)
     environment:
       TZ: Europe/London
-      SYNC_EVERY_HOURS: "1"   # background sync from Garmin; remove to only sync with the button
-      # RUNLOG_BACKUPS: /backups
-      # RUNLOG_PASSWORD: "choose-something"   # turn on if the dashboard is reachable beyond your home network
-      # RUNLOG_USER: "runner"
-      # RUNLOG_SESSION_DAYS: "90"             # how long a browser stays signed in after its last visit
+      SYNC_EVERY_HOURS: "1"   # background sync from Garmin

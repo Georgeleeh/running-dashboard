@@ -36,6 +36,7 @@ Claude Code ignores this file when a `CLAUDE.md` exists, so `CLAUDE.md` must con
 
 ## Deployment
 - Pushing deploys nothing: there is no pipeline. George updates the Pi by hand, in the repo folder there: `git pull && docker compose up -d --build`.
+- The Pi's own settings, password included, are in `docker-compose.override.yml` there, which git ignores. Never tell George to edit `docker-compose.yml` on the Pi: it makes `git pull` clash.
 - There is no set rollback. The suggested way, not yet tried, is to check out the previous commit on the Pi and run `docker compose up -d --build`.
 - Agents never connect to the Pi. Give George the commands to run.
 

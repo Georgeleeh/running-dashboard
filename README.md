@@ -84,7 +84,22 @@ docker compose up -d
 Open `http://<pi>:5050`. To update after pulling new code: `git pull && docker compose up -d --build`.
 Logs: `docker compose logs -f runlog`.
 
-### Settings (environment variables in `docker-compose.yml`)
+### Settings
+
+Settings are environment variables. Put yours in a file called `docker-compose.override.yml`, next to `docker-compose.yml`.
+Docker reads both, and yours wins. Git ignores it, so it's never committed and `git pull` can't clash with it, which it
+can if you edit `docker-compose.yml` itself. For example, to set a password:
+
+```yaml
+services:
+  runlog:
+    environment:
+      RUNLOG_PASSWORD: "choose-something"   # write any $ in it as $$
+      RUNLOG_USER: "runner"
+```
+
+Run `chmod 600 docker-compose.override.yml` so only you can read it, then `docker compose up -d` to use the new settings.
+It isn't in the nightly backups, so keep your password somewhere else too.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -119,7 +134,17 @@ one zip of everything as it is now, photos included.
 
 **Keep a copy somewhere else.** By default the backups are on the same disk as the app: they cover a mistake or a damaged
 file, but not a dead SD card. Either download one now and then, or put them on a USB drive or network share. Mount it
-on the Pi, make a folder there that you own (uid 1000), and uncomment the two backup lines in `docker-compose.yml`.
+on the Pi, make a folder there that you own (uid 1000), and add both of these to `docker-compose.override.yml` (see
+[Settings](#settings)), under the same `runlog:` as any settings already there. With only the second, backups fail:
+
+```yaml
+services:
+  runlog:
+    volumes:
+      - /mnt/usb/runlog:/backups
+    environment:
+      RUNLOG_BACKUPS: /backups
+```
 
 **To restore**, put the zip in `runlog-data` if it isn't one of the nightly ones, then:
 ```bash
@@ -516,6 +541,7 @@ files it downloads the picture instead.
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
+- `docker-compose.override.yml` (created by you, not committed): your own Docker settings, such as the password
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
 - `static/sw.js`: the service worker that keeps a copy for offline use (served at `/sw.js`)
 - `static/icons/`: the home-screen icon (`icon.svg` is the source; the PNGs are made from it)
