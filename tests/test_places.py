@@ -18,7 +18,7 @@ import places  # noqa: E402
 logging.disable(logging.CRITICAL)                # the failures here are on purpose
 
 M = 1 / 111_195                                  # a metre north, in degrees
-LAT, LON = 10.05, 0.05                           # nowhere near anyone's home
+LAT, LON = 10.043, 0.05                          # nowhere near anyone's home
 
 
 def node(i, lat, lon, **tags):
@@ -42,6 +42,7 @@ ANSWER = [
     node(3, LAT + 1000 * M, LON + 50 * M, historic="castle", name="Near Castle"),
     node(4, LAT + 1000 * M, LON + 300 * M, historic="castle", name="Far Castle"),
     node(5, LAT, LON, historic="archaeological_site", name="Tumulus"),
+    way(11, box(LAT + 1000 * M, LON + 150 * M + 500 * M, 500), aeroway="aerodrome", name="Midton Airport", iata="MID"),
     node(10, LAT, LON, man_made="pier", name="D / E"),
     way(6, box(LAT + 1000 * M, LON, 900), leisure="nature_reserve", name="Big Reserve"),
     way(7, [(LAT + 500 * M, LON), (LAT + 520 * M, LON)], historic="citywalls", name="City Walls"),
@@ -86,7 +87,7 @@ class Places(unittest.TestCase):
         run = self.north("1")
         self.fill([run])
         s = places.summary([run], [])
-        self.assertEqual(self.names(s), {"Midton", "Near Castle", "Big Reserve", "City Walls"})
+        self.assertEqual(self.names(s), {"Midton", "Near Castle", "Big Reserve", "City Walls", "Midton Airport"})
         self.assertEqual([c["name"] for c in s["countries"]], ["Scotland"])
         self.assertEqual(s["waiting"], 0)
 
@@ -100,6 +101,27 @@ class Places(unittest.TestCase):
         self.fill([run, walk])
         town = next(p for p in places.summary([run], [walk])["places"] if p["name"] == "Midton")
         self.assertEqual(town["acts"], [["walk:1", "2026-01-01"], ["run:2", "2026-01-02"]])
+
+    def test_national_parks(self):
+        """Inside one far bigger than the square, and outside one whose outline goes all the way round."""
+        run = self.north("1")
+        big, ring = box(LAT, LON, 60_000), box(LAT, LON, 40_000)
+        park = lambda i, name, *lines, **more: {"type": "relation", "id": i, "tags": {"type": "boundary", "boundary": "national_park", "name": name, "wikipedia": "en:x", **more},
+                                        "members": [{"type": "way", "geometry": [{"lat": a, "lon": b} for a, b in line]} for line in lines]}
+        # the first park's outline is in two pieces, as they usually are
+        self.fill([run], lambda *a, **k: answers({"elements": [park(1, "Big Park", big[:3], big[2:], boundary="protected_area", designation="national_park"), park(2, "Doughnut Park", big, ring)]}))
+        s = places.summary([run], [])
+        self.assertEqual([(p["name"], p["kind"], p["wp"]) for p in s["places"]], [("Big Park", "National park", True)])
+
+    def test_an_older_answer_is_used_until_there_is_a_new_one(self):
+        run = self.north("1")
+        with mock.patch.object(places, "VERSION", places.VERSION - 1):
+            self.fill([run])
+        s = places.summary([run], [])
+        self.assertIn("Midton", self.names(s))
+        self.assertEqual(s["waiting"], 1)
+        self.assertEqual(self.fill([run]).call_count, 1)
+        self.assertEqual(places.summary([run], [])["waiting"], 0)
 
     def test_a_ticket_office_is_not_a_place(self):
         run = self.north("1")
@@ -124,6 +146,7 @@ class Places(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         sent = post.call_args.kwargs["data"]["data"]
         self.assertIn("10.0000,0.0000,10.1000,0.1500", sent)
+        self.assertNotIn("out tags geom", sent)           # leaves out the shape of anything made of several parts
         self.assertNotIn(str(LAT), sent)
         self.assertEqual(self.fill([run, self.north("2")]).call_count, 0)
 

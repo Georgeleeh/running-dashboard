@@ -8,6 +8,7 @@ file a square, and your routes are matched against them here.
 - A town is one you've been to when a route comes within REACH of its centre (further for a city than a village). Where two
   overlap, each part of the route counts for the one it's closer to for its size.
 - A point of interest counts when a route passes within NEAR_M of it, or goes inside it (a nature reserve, say).
+- A national park counts when a route goes inside it, and an airport when one passes within AIRPORT_M of its edge.
 - A route's country is that of the nearest town or village. England, Scotland, Wales and Northern Ireland are told apart.
 
 Map data © OpenStreetMap contributors, under the Open Database Licence.
@@ -30,10 +31,11 @@ import osm
 log = logging.getLogger(__name__)
 
 SQUARES_DIR = garmin_sync.DATA_DIR / "osm"
-VERSION = 1                          # of what a square is asked for: a new one fetches them all again
+VERSION = 2                          # of what a square is asked for: a new one fetches them all again, using the old answers until then
 LAT, LON = 0.1, 0.15                 # a square's size in degrees: about 11 km by 10 km in Britain
 REACH = {"city": 2500, "town": 1500, "village": 600}     # metres from its centre
 NEAR_M = 75
+AIRPORT_M = 200                      # its roads and paths keep further off
 STEP_M = 25                          # a route is checked about this often
 GAP_M = 300                          # a longer jump than this is the watch losing GPS or a pause, not a path
 THIN_M = 15                          # detail kept in a point of interest's outline
@@ -55,13 +57,16 @@ KINDS = [
     ("historic", "archaeological_site", "Ancient site", "landmark"),
     ("natural", "peak", "Hilltop", "nature"), ("natural", "beach", "Beach", "nature"), ("natural", "arch", "Rock arch", "nature"),
     ("waterway", "waterfall", "Waterfall", "nature"), ("tourism", "viewpoint", "Viewpoint", "nature"),
-    ("leisure", "nature_reserve", "Nature reserve", "nature"), ("tourism", "attraction", "Attraction", "landmark"),
+    ("leisure", "nature_reserve", "Nature reserve", "nature"), ("aeroway", "aerodrome", "Airport", "landmark"), ("tourism", "attraction", "Attraction", "landmark"),
 ]
+# national parks: Britain's are the second sort
+PARKS = ["[boundary=national_park]", '[boundary=protected_area][designation~"^national.park$",i]']
 # names that say no more than the kind does
 _DULL = re.compile(r"^(site of )?(bowl |round |long |disc |bell |saucer )?(barrows?|tumulus|tumuli|cairn|earthworks?|enclosure|ruins?|viewpoint|"
                    r"view ?point|the beach|beach|pier|jetty|pontoon|pill ?box|monument|trig(onometry)? (point|pillar))( \d+)?$", re.I)
-# part of somewhere, not a place itself. Checked as routes are matched, so it covers squares already looked up
-_PART = re.compile(r"\b(ticket (office|booth|kiosk)|tickets|car park|gift shop|toilets?|entrance|exit)$", re.I)
+# part of somewhere, or an official zone, not a place itself. Checked as routes are matched, so it covers squares already looked up
+_PART = re.compile(r"\b(ticket (office|booth|kiosk)|tickets|car park|gift shop|toilets?|entrance|exit|"
+                   r"special area of conservation|special protection area|conservation zone|sssi|site of special scientific interest)$", re.I)
 _UK = {"GB-ENG": "England", "GB-SCT": "Scotland", "GB-WLS": "Wales", "GB-NIR": "Northern Ireland"}
 
 _filling = threading.Lock()
@@ -94,33 +99,57 @@ def _query(sq: str) -> str:
         by_key[key].append(value)
     # attraction=* are the rides and animals inside a theme park or zoo
     pois = "".join(f'nwr[{k}~"^({"|".join(vs)})$"][name][!attraction]({box});' for k, vs in by_key.items())
+    # national parks: any with an edge in the square, and any the whole square is inside. Their full outlines are needed
+    # to tell inside from outside
+    parks = "".join(f"wr{p}[name]({box});rel(pivot.m){p}[name];way(pivot.m){p}[name];" for p in PARKS)
+    parks = f"is_in({(s + n) / 2:.4f},{(w + e) / 2:.4f})->.m;({parks});out geom;"
     return (f'[out:json][timeout:60];node[place~"^({"|".join(REACH)})$"][name]({more})->.p;.p out body;.p is_in->.c;'
             '(area.c[admin_level="2"]["ISO3166-1"];area.c["ISO3166-2"~"^GB-(ENG|SCT|WLS|NIR)$"];)->.k;'
-            f"foreach.k->.one(.one out tags;node.p(area.one);out ids;);({pois});out tags geom;")
+            f"foreach.k->.one(.one out tags;node.p(area.one);out ids;);({pois});out geom;{parks}")
 
 
-def _read(elements: list[dict]) -> dict:
-    """A square's towns and points of interest, from Overpass's answer."""
-    towns, pois, country = {}, {}, None
+def _known(t: dict) -> dict:
+    """How well known somewhere is: whether it has a Wikipedia page, and its Wikidata id."""
+    return {**({"wp": True} if t.get("wikipedia") else {}), **({"wd": t["wikidata"]} if t.get("wikidata") else {})}
+
+
+def _read(elements: list[dict], sq: str) -> dict:
+    """A square's towns, points of interest and national parks, from Overpass's answer."""
+    towns, pois, parks, country = {}, {}, {}, None
     for e in elements:
         t = e.get("tags") or {}
         if e["type"] == "area":                       # followed by the towns in it
             iso = t.get("ISO3166-2")
             country = {"name": _UK.get(iso) or t.get("name:en") or t.get("name"), "part": iso in _UK}
         elif e["type"] == "node" and t.get("place") in REACH:
-            towns[e["id"]] = {"id": f"n{e['id']}", "name": t.get("name:en") or t["name"], "kind": t["place"], "at": [e["lat"], e["lon"]], "country": None}
+            towns[e["id"]] = {"id": f"n{e['id']}", "name": t.get("name:en") or t["name"], "kind": t["place"], "at": [e["lat"], e["lon"]], "country": None, **_known(t)}
         elif e["type"] == "node" and not t and country:
             town = towns.get(e["id"])
             if town and (country["part"] or not town["country"]):      # England rather than United Kingdom
                 town["country"] = country["name"]
+        elif t.get("boundary") == "national_park" or re.fullmatch("national.park", t.get("designation", ""), re.I):
+            parks[e["type"], e["id"]] = {"id": f"{e['type'][0]}{e['id']}", "name": t.get("name:en") or t["name"], "kind": "National park", "group": "nature",
+                                         **_known(t), "edges": _edges(e, sq)}
         elif kind := next((k for k in KINDS if t.get(k[0]) == k[1]), None):
             name = (t.get("name:en") or t.get("name") or "").strip()
             lines = _lines(e)
             # (a marina's pontoons are piers called "A" and "D / E")
             if re.search(r"[^\W\d_]{3}", name) and lines and not _DULL.match(name):
                 same = pois.setdefault((name.lower(), kind[3]), {"id": f"{e['type'][0]}{e['id']}", "name": name, "kind": kind[2], "group": kind[3], "lines": []})
+                same.update(_known(t))
+                if kind[2] == "Airport":
+                    same.update({"near": AIRPORT_M}, **({} if t.get("iata") else {"kind": "Airfield"}))
                 same["lines"] += lines                # a castle and its marker, or a wall in 40 pieces, are one place
-    return {"v": VERSION, "towns": list(towns.values()), "pois": list(pois.values())}
+    return {"v": VERSION, "towns": list(towns.values()), "pois": list(pois.values()), "parks": list(parks.values())}
+
+
+def _edges(e: dict, sq: str) -> list:
+    """The parts of a park's outline needed to tell whether a point in this square is inside it (see _inside): those level with
+    the square, and not wholly west of it. A park's whole outline can be thousands of points."""
+    s, w, n, _ = _bounds(sq)
+    lines = [e.get("geometry")] if e["type"] == "way" else [m.get("geometry") for m in e.get("members", []) if m["type"] == "way"]
+    return [[a, b] for line in (_thin(g, 40) for g in lines) for a, b in zip(line, line[1:])
+            if max(a[0], b[0]) >= s and min(a[0], b[0]) <= n and max(a[1], b[1]) >= w]
 
 
 def _lines(e: dict) -> list[dict]:
@@ -135,13 +164,13 @@ def _lines(e: dict) -> list[dict]:
     return [{"in": area, "pts": p} for p in parts if p]
 
 
-def _thin(geometry: list | None) -> list:
+def _thin(geometry: list | None, every_m: float = THIN_M) -> list:
     pts = [[round(g["lat"], 5), round(g["lon"], 5)] for g in geometry or [] if g]
     if len(pts) < 3:
         return pts
     out = [pts[0]]
     for q in pts[1:-1]:
-        if _metres(out[-1], q) >= THIN_M:
+        if _metres(out[-1], q) >= every_m:
             out.append(q)
     return out + [pts[-1]]
 
@@ -154,7 +183,7 @@ def _fetch(sq: str) -> None:
         raise ValueError(f"OpenStreetMap didn't finish: {body.get('remark')}")
     SQUARES_DIR.mkdir(parents=True, exist_ok=True)
     tmp = SQUARES_DIR / f".{sq}.tmp"
-    tmp.write_text(json.dumps(_read(body["elements"]), separators=(",", ":")))
+    tmp.write_text(json.dumps(_read(body["elements"], sq), separators=(",", ":")))
     tmp.replace(SQUARES_DIR / f"{sq}.json")
 
 
@@ -175,10 +204,11 @@ def _track(key: str) -> list:
     return out
 
 
-def _load(sq: str) -> dict | None:
+def _load(sq: str, current: bool = False) -> dict | None:
+    """What's known about a square: an older version's answer will do, unless current."""
     try:
         d = json.loads((SQUARES_DIR / f"{sq}.json").read_text())
-        return d if d.get("v") == VERSION else None
+        return d if d.get("v") == VERSION or not current else None
     except (OSError, ValueError):
         return None
 
@@ -211,7 +241,7 @@ def fill(acts: list[dict]) -> int:
         return 0
     done = 0
     try:
-        for sq in [s for s in _squares(acts) if not _load(s)]:
+        for sq in [s for s in _squares(acts) if not _load(s, current=True)]:
             if done:
                 time.sleep(PAUSE_S)
             try:
@@ -260,9 +290,18 @@ def _inside(p, outlines: list) -> bool:
     return odd
 
 
+def _in_park(p, park: dict) -> bool:
+    """To the nearest 100 m or so, remembering the answers: most runs use the same few streets, and an outline is long."""
+    at = (round(p[0], 3), round(p[1], 3))
+    seen = park.setdefault("seen", {})
+    if at not in seen:
+        seen[at] = _inside(at, park["edges"])
+    return seen[at]
+
+
 def _box(poi: dict) -> tuple:
     ys, xs = zip(*(q for line in poi["lines"] for q in line["pts"]))
-    dy = NEAR_M / 111_195
+    dy = poi.get("near", NEAR_M) / 111_195
     dx = dy / math.cos(math.radians(ys[0]))
     return min(ys) - dy, min(xs) - dx, max(ys) + dy, max(xs) + dx
 
@@ -270,7 +309,18 @@ def _box(poi: dict) -> tuple:
 def _passes(pts: list, poi: dict) -> bool:
     k = 111_195 * math.cos(math.radians(pts[0][0]))
     areas = [line["pts"] for line in poi["lines"] if line["in"]]
-    return any(_inside(p, areas) or any(_to_line(p, line["pts"], k) <= NEAR_M for line in poi["lines"]) for p in pts)
+    return any(_inside(p, areas) or any(_to_line(p, line["pts"], k) <= poi.get("near", NEAR_M) for line in poi["lines"]) for p in pts)
+
+
+def _about(x: dict) -> dict:
+    return {k: x[k] for k in ("id", "name", "kind", "group", "country", "wp", "wd") if k in x}
+
+
+def _by_square(pts: list) -> dict:
+    out = defaultdict(list)
+    for p in pts:
+        out[square(*p)].append(p)
+    return out
 
 
 def _visit(key: str, squares: dict) -> dict:
@@ -288,8 +338,12 @@ def _visit(key: str, squares: dict) -> dict:
         near = [p for (y, x), ps in cells.items() if ys[0] <= y <= ys[1] and xs[0] <= x <= xs[1]
                 for p in ps if s <= p[0] <= n and w <= p[1] <= e]
         if near and _passes(near, poi):
-            pois[poi["id"]] = {k: poi[k] for k in ("id", "name", "kind", "group")}
-    rough = pts[::4]                                   # 100 m apart is plenty for a town
+            pois[poi["id"]] = _about(poi)
+    rough = pts[::4]                                   # 100 m apart is plenty for a town or a park
+    for sq, ps in _by_square(rough).items():           # each square has only the edges that matter to it
+        for park in (squares(sq) or {}).get("parks", []):
+            if park["id"] not in pois and any(_in_park(p, park) for p in ps):
+                pois[park["id"]] = _about(park)
     dist, been = {}, set()
     for p in rough:
         away = {i: _metres(t["at"], p) for i, t in towns.items()}
@@ -299,7 +353,7 @@ def _visit(key: str, squares: dict) -> dict:
         if best and away[best] <= REACH[towns[best]["kind"]]:
             been.add(best)
     near = min((i for i in dist if towns[i]["country"]), key=dist.get, default=None)
-    return {"towns": [{k: towns[i][k] for k in ("id", "name", "kind", "country")} for i in towns if i in been],
+    return {"towns": [_about(towns[i]) for i in towns if i in been],
             "pois": list(pois.values()), "country": towns[near]["country"] if near else None}
 
 
@@ -329,4 +383,4 @@ def summary(runs: list[dict], walks: list[dict]) -> dict:
     _visits.clear()
     _visits.update(keep)                               # forget routes and squares that have gone or changed
     return {"places": list(places.values()), "countries": list(countries.values()),
-            "waiting": sum(1 for s in _squares([{"track": t} for _, _, t in acts]) if not squares(s))}
+            "waiting": sum(1 for s in _squares([{"track": t} for _, _, t in acts]) if (squares(s) or {}).get("v") != VERSION)}

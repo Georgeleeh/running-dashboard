@@ -812,8 +812,8 @@ walk's pop-up lists its places too, marking those you went to for the first time
   Where two overlap, each part of the route counts for the one it's closest to for its size, so passing a town on the far
   side of a harbour usually doesn't count.
 - **Points of interest:** a route passes within 75 m, or goes inside. Landmarks are castles, forts, cathedrals, monuments,
-  ruins, ancient sites, piers, windmills, lighthouses and tourist attractions; nature is hilltops, beaches, waterfalls,
-  viewpoints and nature reserves. Only those with a name on OpenStreetMap count, and not
+  ruins, ancient sites, piers, windmills, lighthouses, airports (within 200 m) and tourist attractions; nature is national
+  parks, hilltops, beaches, waterfalls, viewpoints and nature reserves. Only those with a name on OpenStreetMap count, and not
   ticket offices, car parks and the like.
 - **Countries:** that of the nearest town. England, Scotland, Wales and Northern Ireland count separately.
 
