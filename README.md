@@ -81,8 +81,41 @@ scp data/*.json *.json pi@<pi>:running-dashboard/runlog-data/   # races, pace_ex
 ```bash
 docker compose up -d
 ```
-Open `http://<pi>:5050`. To update after pulling new code: `git pull && docker compose up -d --build`.
+Open `http://<pi>:5050`. To update by hand: `git pull && docker compose up -d --build`, or see
+[Updating by itself](#updating-by-itself).
 Logs: `docker compose logs -f runlog`.
+
+### Updating by itself
+
+`deploy.sh` keeps the server up to date with `main` on GitHub. Turn it on once, in the repo folder on the server:
+
+```bash
+./deploy.sh install
+```
+
+Every 5 minutes it checks for new commits. When there are some, it:
+
+1. builds the new version from a separate copy of the code, while the one you have keeps running
+2. runs the tests in it, on made-up data with no network
+3. makes a backup
+4. switches over, which takes a few seconds
+5. checks the page and your data load; if they don't within 90 seconds, it goes back to the version before
+
+Your phone gets a notification when it updates or doesn't (if they're on: see "Year in review"). A version that fails isn't
+tried again until there's a newer commit. A failed build gets 3 tries, as that may only be the network. Nothing on GitHub
+can reach the server: the server does the asking. But anything pushed to `main` goes live, so keep that account secure.
+
+| Command | What it does |
+|---|---|
+| `./deploy.sh status` | What's running, and the latest from its log |
+| `./deploy.sh` | Update now, without waiting for the next check |
+| `./deploy.sh pause` | Stop updating for now |
+| `./deploy.sh resume` | Carry on, and try again a version that failed |
+| `./deploy.sh back` | Go back to the version before, and stay there until there's a newer commit |
+| `./deploy.sh uninstall` | Stop for good |
+
+Going back changes the app, not your data: that's what the backup is for. It won't update over files changed on the server, so keep
+your settings in `docker-compose.override.yml`. The log, and the full output of the last update, are in `.deploy/`.
 
 ### Settings
 
@@ -541,6 +574,7 @@ files it downloads the picture instead.
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
+- `deploy.sh`: updates the server by itself when there are new commits (see "Updating by itself")
 - `docker-compose.override.yml` (created by you, not committed): your own Docker settings, such as the password
 - `templates/index.html`, `static/`: the dashboard (vanilla JS and SVG, no CDN dependencies)
 - `static/sw.js`: the service worker that keeps a copy for offline use (served at `/sw.js`)

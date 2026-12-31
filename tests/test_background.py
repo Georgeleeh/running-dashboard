@@ -37,7 +37,7 @@ class BackgroundSync(unittest.TestCase):
 
     def last_sync(self, minutes):
         at = (datetime.now() - timedelta(minutes=minutes)).isoformat(timespec="seconds")
-        garmin_sync.CACHE_FILE.write_text(json.dumps({"runs": [], "synced_at": at}))
+        garmin_sync._write(garmin_sync.CACHE_FILE, json.dumps({"runs": [], "synced_at": at}))     # a page load may be reading it
 
     def run_sync(self, quiet=False):
         self.quiet.append(quiet)

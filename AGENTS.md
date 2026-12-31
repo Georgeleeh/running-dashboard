@@ -35,9 +35,12 @@ Claude Code ignores this file when a `CLAUDE.md` exists, so `CLAUDE.md` must con
 - Don't force-push or rewrite history on `main`.
 
 ## Deployment
-- Pushing deploys nothing: there is no pipeline. George updates the Pi by hand, in the repo folder there: `git pull && docker compose up -d --build`.
+- **Pushing to `main` deploys.** The Pi runs `deploy.sh` every 5 minutes: it builds new commits, runs the tests, backs up, switches over, and goes back if the page or data don't load. Say so when asking for a yes to push.
+- So check page changes in a browser before asking to push: the tests don't cover how pages look.
+- A flaky test blocks deploys. Fix it rather than rerunning.
+- Changing `deploy.sh`: try it on a throwaway clone with its own image, container name and port, including an update that fails. The Pi uses the old copy to install the new one.
 - The Pi's own settings, password included, are in `docker-compose.override.yml` there, which git ignores. Never tell George to edit `docker-compose.yml` on the Pi: it makes `git pull` clash.
-- There is no set rollback. The suggested way, not yet tried, is to check out the previous commit on the Pi and run `docker compose up -d --build`.
+- To roll back, George runs `./deploy.sh back` on the Pi, or push a revert.
 - Agents never connect to the Pi. Give George the commands to run.
 
 ## Boundaries
