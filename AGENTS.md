@@ -14,7 +14,7 @@ Claude Code ignores this file when a `CLAUDE.md` exists, so `CLAUDE.md` must con
 
 ## Code style
 - Follow the file you are editing. Don't reformat code you have not changed.
-- No build step, framework or CDN: `static/dashboard.js` is one plain script and `static/style.css` one stylesheet. Add no libraries without asking.
+- No build step, framework or CDN: `static/dashboard.js` is one plain script (with the badge artwork beside it in `static/badges.js`) and `static/style.css` one stylesheet. Add no libraries without asking.
 - Wording in the app is plain British English, in short sentences.
 - Update the README when behaviour changes, and add finished features to Done in `ROADMAP.md`.
 
@@ -47,7 +47,7 @@ Claude Code ignores this file when a `CLAUDE.md` exists, so `CLAUDE.md` must con
 - Agents may edit code, run the tests and run the app locally without asking.
 - Garmin is read-only: the app's saved sign-in may be used to fetch data, never to change anything in the account. Keep requests few.
 - Never commit, print or share personal data or secrets: `data/`, the root settings JSONs, `runlog-data/`, tokens, `secret_key`, `vapid.pem` or backup zips. Keep personal dates and places out of the README and commit messages.
-- Gym logs, goals, run notes, shoes, photos and past plan weeks can't be fetched again. Never delete or overwrite them. A change to how they are stored must still read the old format.
+- Gym logs, goals, run notes, shoes, photos, badges and past plan weeks can't be fetched again. Never delete or overwrite them. A change to how they are stored must still read the old format.
 - Never send locations or routes to a new outside service without asking.
 
 ## Product decisions

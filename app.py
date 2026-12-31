@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import backup
+import badges
 import config
 import efforts
 import garmin_sync
@@ -1042,6 +1043,22 @@ def _find_places_soon() -> None:
             log.exception("Looking up places failed")
     if places.ready() and not places.filling():
         threading.Thread(target=go, daemon=True).start()
+
+
+@app.get("/api/badges")
+def badges_kept():
+    """Where you've put your badges, and those you said no to (badges.py)."""
+    return jsonify({"badges": {} if app.config["DEMO"] else badges.load()})
+
+
+@app.post("/api/badges")
+def badges_change():
+    try:
+        return jsonify({"badges": badges.change((request.get_json(silent=True) or {}).get("changes"))})
+    except json.JSONDecodeError:
+        raise                                          # the saved file is damaged: that's ours, not a bad request
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
 
 
 @app.get("/api/review/<int:n>/places")

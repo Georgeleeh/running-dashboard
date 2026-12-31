@@ -4,9 +4,10 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 
 ## Up next
 
-Nothing planned: pick the next idea.
+- [ ] **Badges in the year in review**: a page with the patches and medals earned that year.
 
 ## Done
+- [x] **Badges**: patches on a bag for places you've walked and medals on a wall for places you've run, to drag into place.
 - [x] **Updates itself**: the server checks GitHub every 5 minutes, tests new versions, backs up, switches over, and goes
   back if one doesn't work, with a notification each time.
 - [x] **Places**: the towns, countries, landmarks and nature spots your runs and walks have been to, from OpenStreetMap,

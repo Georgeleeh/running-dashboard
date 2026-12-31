@@ -2216,6 +2216,10 @@
     const q = toName(), n = q.length, walks = q.filter((x) => x.r.walk).length;
     const what = !walks ? (n === 1 ? "run" : "runs") : walks === n ? (n === 1 ? "walk" : "walks") : "runs and walks";
     if (n) chips.push(`<button type="button" class="chip-b warn" data-go="name"><b>${n}</b> ${what} to name</button>`);
+    for (const how of ["walk", "run"]) {                  // badges for somewhere new
+      const m = newBadges(how).length;
+      if (m) chips.push(`<button type="button" class="chip-b warn" data-go="badge" data-how="${how}"><b>${m}</b> new ${m === 1 ? BADGE_HOW[how].one : BADGE_HOW[how].some}</button>`);
+    }
     const p = state.plan;
     if (p?.end) {
       const togo = Math.round((new Date(p.end + "T00:00") - new Date(today + "T00:00")) / 864e5);
@@ -2230,6 +2234,11 @@
   document.querySelectorAll(".glance:not(#s-glance):not(#w-glance)").forEach((host) => host.addEventListener("click", (e) => {
     const b = e.target.closest("[data-go]"); if (!b) return;
     if (b.dataset.go === "review") { location.hash = `#/review/${b.dataset.n}`; return; }
+    if (b.dataset.go === "badge") {                      // a few one at a time; lots (the first time) on their page, to unpack together
+      const q = newBadges(b.dataset.how);
+      if (q.length > 5) location.hash = `#/badges/${b.dataset.how}`; else if (q.length) openBadge(q[0], q.slice(1));
+      return;
+    }
     if (b.dataset.go === "name") {                       // the runs waiting for a title, oldest first, in the naming pop-up
       const q = toName(); if (q.length) openNewRun(q[0].n, q.length);
       return;
@@ -3425,6 +3434,7 @@
     }
     if (item.kind === "reviewed") return post(`/api/runs/${enc(item.run)}/reviewed`);
     if (item.kind === "skip") return post("/api/plan/skip", { date: item.date, name: item.name, skip: item.skip });
+    if (item.kind === "badge") return post("/api/badges", { changes: item.changes });
     if (item.kind === "gym") return post(`/api/gym/${enc(item.op)}`, item.body);
   }
   // Save an edit: to the server if it can be reached, otherwise queued here. Real errors (bad input) still throw.
@@ -4579,7 +4589,7 @@
     const only = (xs) => xs.map((x) => ({ ...x, acts: x.acts.filter(([k]) => how[2](k)) })).filter((x) => x.acts.length);
     const all = only(S.places), countries = only(S.countries).sort((a, b) => b.acts.length - a.acts.length), of = (g) => all.filter((p) => p.group === g);
     const group = PLACE_GROUPS.find(([g]) => g === state.placeGroup) || PLACE_GROUPS[0];
-    const key = `${state.placesN}|${state.unit}|${how[0]}|${sort}|${group[0]}|${allRuns().length}|${allWalks().length}`;
+    const key = `${Object.keys(state.badges || {}).length}|${state.placesN}|${state.unit}|${how[0]}|${sort}|${group[0]}|${allRuns().length}|${allWalks().length}`;
     if (host._key === key) return;                 // so an open row stays open
     host._key = key;
     const date = (d) => dfmt(new Date(d + "T00:00"), { day: "numeric", month: "short", year: "numeric" });
@@ -4599,17 +4609,214 @@
       <div class="pl-list">${rows.map((p) => { const last = p.acts.slice(-8).reverse();
         return `<details><summary><span><b>${escapeHtml(p.name)}</b><small>${placeKind(p)}${p.country ? ` · ${escapeHtml(p.country)}` : ""} · first ${date(p.acts[0][1])}</small></span><em>${times(p.acts)}</em></summary>
           <div>${last.map(([k, d]) => { const a = findAct(k.slice(k.indexOf(":") + 1)); return a ? `<button type="button" data-act="${escapeHtml(k)}"><b>${a.label}</b><span>${date(d)} · ${dist(a.distance_m, 1)} ${state.unit}</span></button>` : ""; }).join("")}
+          ${state.badges ? ["walk", "run"].filter((h) => !earnsBadge(p) && p.acts.some(([k]) => k.startsWith(h)) && !state.badges[badgeKey(h, p)]).map((h) =>
+            `<button type="button" class="pl-mk" data-make="${h}" data-key="${escapeHtml(badgeKey(h, p))}"><b>Make a ${BADGE_HOW[h].one}</b><span>for ${h === "walk" ? "walking" : "running"} here</span></button>`).join("") : ""}
           ${p.acts.length > last.length ? `<p class="hint">and ${p.acts.length - last.length} before that</p>` : ""}</div></details>`; }).join("") || `<p class="empty">None yet.</p>`}</div>
       <p class="hint">A town counts when you pass within 1.5 km of its centre (2.5 km for a city, 600 m for a village), and a landmark within 75 m. Places from © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>`;
   }
   $("#places").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.act) { const [k, id] = b.dataset.act.split(/:(.*)/); state.lastTile = b; (k === "walk" ? openWalk : openRun)(id); return; }
+    if (b.dataset.make) {
+      const h = b.dataset.make, p = state.places.places.find((x) => badgeKey(h, x) === b.dataset.key), acts = p?.acts.filter(([k]) => k.startsWith(h));
+      if (p) openBadge({ key: b.dataset.key, acts, p: { name: p.name, kind: p.kind, group: p.group, country: p.country } }, []);
+      return;
+    }
     if (b.dataset.how) state.placeHow = b.dataset.how;
     if (b.dataset.sort) state.placeSort = b.dataset.sort;
     if (b.dataset.group) state.placeGroup = b.dataset.group;
     renderPlaces();
   });
+
+  // ---------- Badges: patches on a bag for places walked, medals on a wall for places run (badges.py, badges.js) ----------
+  // Which places earn one is worked out here from Places. What you've decided about each, where it goes or no thanks, is saved.
+  const BADGE_HOW = { walk: { one: "patch", some: "patches", on: "Put it on my bag", where: "on your bag", did: "walked" },
+    run: { one: "medal", some: "medals", on: "Hang it on my wall", where: "on your wall", did: "ran" } };
+  const WALL_COLS = 4, BAG = { w: 100, h: 132, x: [18, 82], y: [30, 116] };      // the bag's size, and where a patch's middle can go
+  const badgeKey = (how, p) => [how, p.group, p.name.toLowerCase().replaceAll("|", " "), p.group === "country" ? "" : (p.country || "").toLowerCase()].join("|");
+  const earnsBadge = (p) => p.group === "country" || ["city", "National park", "Airport"].includes(p.kind) || (!!p.wp && ["landmark", "nature"].includes(p.group));
+  const badgeOutbox = (b) => { for (const it of outbox) if (it.kind === "badge") Object.assign(b, it.changes); return b; };
+  function loadBadges() {
+    const got = (b) => { if (b?.badges) { state.badges = badgeOutbox(b.badges); render(); } }, asked = loadBadges.edits || 0;
+    if (!state.badges) savedCopy("/api/badges").then((b) => { if (!state.badges) got(b); });
+    return fetch("/api/badges").then((r) => (r.ok ? r.json() : null)).then((b) => { if (asked === (loadBadges.edits || 0)) got(b); }).catch(() => {});
+  }
+  // every badge you've earned, kept or said no to: [{key, p, acts, saved}], oldest first
+  function badgesOf(how) {
+    if (!state.places || !state.badges) return [];
+    const out = [], seen = new Set();
+    for (const x of [...state.places.countries.map((c) => ({ ...c, group: "country", kind: "country" })), ...state.places.places]) {
+      const acts = x.acts.filter(([k]) => k.startsWith(how)), key = badgeKey(how, x), saved = state.badges[key];
+      if (!acts.length || !(saved || earnsBadge(x)) || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, saved, acts, p: { name: x.name, kind: x.kind, group: x.group, country: x.country, year: acts[0][1].slice(0, 4) } });
+    }
+    // one you've kept, for a place that isn't in Places just now
+    for (const [key, saved] of Object.entries(state.badges)) if (key.startsWith(how) && !seen.has(key) && !saved.no && saved.place) out.push({ key, saved, acts: [], p: saved.place });
+    return out.sort((a, b) => ((a.acts[0]?.[1] || "") < (b.acts[0]?.[1] || "") ? -1 : 1));
+  }
+  const newBadges = (how) => badgesOf(how).filter((b) => !b.saved), keptBadges = (how) => badgesOf(how).filter((b) => b.saved && !b.saved.no);
+  // changes: {key: where, or {no: true}}. Shown straight away, then saved (or queued, offline)
+  async function saveBadges(changes) {
+    const was = state.badges;
+    state.badges = { ...was, ...changes }; loadBadges.edits = (loadBadges.edits || 0) + 1;
+    render();
+    try { await saveEdit({ kind: "badge", changes }); }
+    catch (e) { state.badges = was; render(); await choose("That didn't save", escapeHtml(e.message), []); }
+  }
+  const withPlace = (b, where) => ({ ...where, place: Object.fromEntries(["name", "kind", "group", "country", "year"].filter((k) => b.p[k]).map((k) => [k, b.p[k]])) });
+  const patchSize = (n) => (n <= 8 ? 27 : n <= 14 ? 23 : n <= 22 ? 19 : 15);     // percent of the bag's width
+  // somewhere free: the next empty hook, or the roomiest spot on the bag
+  function freeSpots(how, n) {
+    const taken = keptBadges(how).map((b) => b.saved);
+    if (how === "run") {
+      const used = new Set(taken.map((t) => t.slot)), out = [];
+      for (let s = 0; out.length < n; s++) if (!used.has(s)) out.push({ slot: s });
+      return out;
+    }
+    const at = taken.map((t) => [t.x, t.y]), out = [];
+    for (let i = 0; i < n; i++) {
+      let best = null;
+      for (let y = 38; y <= 110; y += 4) for (let x = 23; x <= 77; x += 3) {
+        const near = Math.min(60, ...at.map((q) => Math.hypot(q[0] - x, q[1] - y))), score = near - Math.hypot(x - 50, y - 70) / 40;
+        if (!best || score > best.score) best = { score, x, y };
+      }
+      at.push([best.x, best.y]); out.push({ x: best.x, y: best.y, r: [-8, 5, -3, 9, -5, 3][(taken.length + i) % 6] });
+    }
+    return out;
+  }
+  const placeAll = (how, list) => { const at = freeSpots(how, list.length); return saveBadges(Object.fromEntries(list.map((b, i) => [b.key, withPlace(b, at[i])]))); };
+
+  const BAG_ART = `<svg class="bg-art" viewBox="0 0 100 132" aria-hidden="true">
+    <path d="M36 14V9Q36 2 43 2H57Q64 2 64 9V14" fill="none" stroke="#5e4128" stroke-width="3.4"/>
+    <path d="M9 52Q1 54 1 64V104Q1 112 9 113ZM91 52Q99 54 99 64V104Q99 112 91 113Z" fill="#9b7143"/><path d="M1 72H9M91 72H99" stroke="#5e4128" stroke-width="1.6"/>
+    <path d="M7 40Q7 12 34 12H66Q93 12 93 40V114Q93 128 79 128H21Q7 128 7 114Z" fill="#c2935a"/><path d="M7 100V114Q7 128 21 128H79Q93 128 93 114V100Q50 108 7 100Z" fill="#ab7d47"/>
+    <path d="M7 40Q7 12 34 12H66Q93 12 93 40V42H7Z" fill="#ab7d47"/><path d="M10 41H90" stroke="#5e4128" stroke-width="1.8"/><path d="M10 38.500H90" stroke="#e6c594" stroke-width=".6" stroke-dasharray="2 1.4"/>
+    <path d="M10.500 45V113Q10.500 124.500 22 124.500H78Q89.500 124.500 89.500 113V45" fill="none" stroke="#e6c594" stroke-width=".6" stroke-dasharray="2 1.4"/>
+    <path d="M30 41V20M70 41V20" stroke="#5e4128" stroke-width="3"/><rect x="27.500" y="26" width="5" height="6" rx="1" fill="none" stroke="#e9d08a" stroke-width="1.2"/><rect x="67.500" y="26" width="5" height="6" rx="1" fill="none" stroke="#e9d08a" stroke-width="1.2"/><circle cx="84" cy="43.500" r="1.7" fill="#e9d08a"/></svg>`;
+  const badgeBtn = (b, cls, style = "") => `<button type="button" class="${cls}" data-key="${escapeHtml(b.key)}" ${style && `style="${style}"`}>${Badges.svg(b.p, b.key.split("|")[0])}${b.key.startsWith("run") ? `<span>${escapeHtml(Badges.name(b.p))}</span>` : ""}</button>`;
+  const badgeHow = () => { const h = location.hash.split("/")[2]; return BADGE_HOW[h] ? h : BADGE_HOW[state.badgeHow] ? state.badgeHow : keptBadges("walk").length + newBadges("walk").length ? "walk" : "run"; };
+  function renderBadges() {
+    const host = $("#badges");
+    if (host._drag) return;
+    if (!state.places || !state.badges) { host.innerHTML = `<p class="hint">Loading your badges…</p>`; host._key = null; return; }
+    const how = badgeHow(), W = BADGE_HOW[how], all = badgesOf(how), fresh = all.filter((b) => !b.saved), kept = all.filter((b) => b.saved && !b.saved.no), no = all.filter((b) => b.saved?.no);
+    const key = JSON.stringify([how, !!state.arranging, state.places.waiting, all.map((b) => [b.key, b.saved, b.acts.length])]);
+    if (host._key === key) return;
+    host._key = key; state.badgeHow = how;
+    const tray = host.querySelector(".bg-tray")?.scrollLeft || 0, putAway = host.querySelector(".bg-no")?.open;
+    const size = patchSize(kept.length), rows = Math.max(2, Math.ceil((Math.max(-1, ...kept.map((b) => b.saved.slot)) + 1) / WALL_COLS) + (state.arranging || fresh.length ? 1 : 0));
+    const slots = new Map(kept.map((b) => [b.saved.slot, b]));
+    host.innerHTML = `<div class="bg-head"><div class="seg" role="group" aria-label="Collection">${[["walk", "Walking bag"], ["run", "Running medals"]].map(([k, n]) => { const m = newBadges(k).length;
+        return `<button type="button" data-how="${k}" class="${k === how ? "on" : ""}" aria-pressed="${k === how}">${n}${m && k !== how ? ` <i>${m} new</i>` : ""}</button>`; }).join("")}</div>
+        ${kept.length ? `<button type="button" class="linkish" data-do="arrange" aria-pressed="${!!state.arranging}">${state.arranging ? "Done" : "Rearrange"}</button>` : ""}</div>
+      ${fresh.length ? `<section class="bg-new"><div class="bg-new-h"><b>${fresh.length} new ${fresh.length === 1 ? W.one : W.some}</b><button type="button" class="linkish" data-do="all">${fresh.length === 1 ? W.on : "Put them all up"}</button></div>
+        <div class="bg-tray">${fresh.map((b) => badgeBtn(b, "bg-t")).join("")}</div><p class="hint">Drag one into place, or tap it to see more.</p></section>` : ""}
+      ${state.arranging ? `<p class="hint">Drag to move them. ${how === "run" ? "Drop one on another to swap them." : ""}</p>` : ""}
+      ${how === "walk" ? `<div class="bg-bag${state.arranging ? " arranging" : ""}" data-drop="walk">${BAG_ART}${kept.map((b) => badgeBtn(b, "bg-p", `left:${b.saved.x}%;top:${b.saved.y / BAG.h * 100}%;width:${size}%;--r:${b.saved.r || 0}deg`)).join("")}</div>`
+        : `<div class="bg-wall${state.arranging ? " arranging" : ""}" data-drop="run">${Array.from({ length: rows }, (_, r) => `<div class="bg-row">${Array.from({ length: WALL_COLS }, (_, c) => { const s = r * WALL_COLS + c, b = slots.get(s);
+          return `<div class="bg-cell" data-slot="${s}">${b ? badgeBtn(b, "bg-m") : ""}</div>`; }).join("")}</div>`).join("")}</div>`}
+      ${!all.length ? `<p class="empty">You'll earn a ${W.one} the first time you ${how} somewhere of note: a new country, city, national park or well-known landmark.</p>` : ""}
+      ${no.length ? `<details class="bg-no"${putAway ? " open" : ""}><summary>${no.length} you said no to</summary><div class="bg-tray">${no.map((b) => badgeBtn(b, "bg-t")).join("")}</div></details>` : ""}
+      ${state.places.waiting ? `<p class="hint">Still looking up ${plural(state.places.waiting, "area")} on your routes, so there may be more to come.</p>` : ""}
+      <p class="hint">Countries, cities, national parks, airports and landmarks with a Wikipedia page earn a badge. You can make one for anywhere else from <a href="#/places">Places</a>.</p>`;
+    if (tray) { const t = host.querySelector(".bg-new .bg-tray"); if (t) t.scrollLeft = tray; }
+    const just = state.justHung; state.justHung = null;
+    if (just) { const el = [...host.querySelectorAll(".bg-p, .bg-m")].find((x) => x.dataset.key === just); el?.classList.add("just"); requestAnimationFrame(() => el?.scrollIntoView({ block: "center" })); }      // after the page has gone to its top
+  }
+  const badgeWhen = (b) => { if (!b.acts.length) return ""; const [k, d] = b.acts[0], W = BADGE_HOW[b.key.split("|")[0]], n = b.acts.length;
+    return `You first ${W.did} here on ${dfmt(new Date(d + "T00:00"), { day: "numeric", month: "long", year: "numeric" })}${n > 1 ? `, and ${n - 1} ${n === 2 ? "time" : "times"} since` : ""}.${findAct(k.slice(k.indexOf(":") + 1)) ? ` <button type="button" class="linkish" data-act="${escapeHtml(k)}">See it</button>` : ""}`; };
+  // one badge, large. queue: the other new ones to go through after it
+  function openBadge(b, queue = null) {
+    const p = openPanel("gbadge"), sheet = p.firstElementChild, how = b.key.split("|")[0], W = BADGE_HOW[how], back = document.activeElement;
+    const close = () => { closePanel(p); removeEventListener("keydown", esc); back?.focus?.(); };
+    const esc = (e) => { if (e.key === "Escape") close(); };
+    addEventListener("keydown", esc);
+    const total = queue ? queue.length + 1 : 0; let left = queue || [];
+    const draw = () => {
+      const kept = b.saved && !b.saved.no;
+      sheet.innerHTML = `<button type="button" class="bx" data-a="close" aria-label="Close">✕</button>
+        ${b.saved ? "" : `<p class="bg-k">New ${W.one}${total > 1 ? ` · ${total - left.length} of ${total}` : ""}</p>`}
+        <div class="bg-big${b.saved ? "" : " pop"}">${Badges.svg(b.p, how)}</div><h3>${escapeHtml(b.p.name)}</h3>
+        <p>${b.p.group === "country" ? "Country" : placeKind(b.p)}${b.p.country && b.p.group !== "country" ? ` · ${escapeHtml(b.p.country)}` : ""}<br>${badgeWhen(b)}</p>
+        <div class="gc-opts">${kept ? `<button type="button" data-a="move">Move it</button><button type="button" data-a="no">Take it down</button>`
+          : `<button type="button" class="primary" data-a="put">${W.on}</button><button type="button" data-a="where">Choose where it goes</button>${b.saved ? "" : `<button type="button" data-a="no">No thanks</button>`}`}</div>`;
+      sheet.querySelector(".primary, [data-a=move]").focus({ preventScroll: true });
+    };
+    const next = (put) => { if (left.length) { b = left[0]; left = left.slice(1); draw(); return; } close(); if (put && queue) location.hash = `#/badges/${how}`; };
+    p.addEventListener("click", (e) => {
+      if (e.target === p) return close();
+      const t = e.target.closest("button"); if (!t) return;
+      if (t.dataset.act) { const [k, id] = t.dataset.act.split(/:(.*)/); close(); (k === "walk" ? openWalk : openRun)(id); return; }
+      const a = t.dataset.a;
+      if (a === "close") close();
+      else if (a === "no") { saveBadges({ [b.key]: withPlace(b, { no: true }) }); next(false); }
+      else if (a === "put") { state.justHung = b.key; placeAll(how, [b]); next(true); }
+      else if (a === "move" || a === "where") { close(); state.arranging = a === "move"; if (a === "where" && b.saved) { placeAll(how, [b]); state.arranging = true; }
+        location.hash = `#/badges/${how}`; renderBadges(); [...document.querySelectorAll("#badges [data-key]")].find((x) => x.dataset.key === b.key)?.scrollIntoView({ block: "center", inline: "center" }); }
+    });
+    draw();
+  }
+  (() => {
+    const host = $("#badges");
+    let wasDrag = false;
+    host.addEventListener("click", (e) => {
+      if (wasDrag) { wasDrag = false; e.preventDefault(); return; }
+      const t = e.target.closest("button"); if (!t) return;
+      const how = badgeHow();
+      if (t.dataset.how) { state.arranging = false; location.hash = `#/badges/${t.dataset.how}`; return; }
+      if (t.dataset.do === "arrange") { state.arranging = !state.arranging; renderBadges(); return; }
+      if (t.dataset.do === "all") { placeAll(how, newBadges(how)); return; }
+      const b = badgesOf(how).find((x) => x.key === t.dataset.key); if (b) openBadge(b);
+    });
+    host.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-key]")) e.preventDefault(); });      // a long press while dragging
+    // Dragging: from the tray any time, and on the bag or wall with a mouse, or by touch once Rearrange is on (so a swipe
+    // there scrolls the page as usual)
+    host.addEventListener("pointerdown", (e) => {
+      wasDrag = false;
+      const el = e.target.closest("[data-key]"); if (!el || e.button || host._drag) return;
+      const placed = el.matches(".bg-p, .bg-m"); if (placed && e.pointerType !== "mouse" && !state.arranging) return;
+      const how = badgeHow(), b = badgesOf(how).find((x) => x.key === el.dataset.key), x0 = e.clientX, y0 = e.clientY, id = e.pointerId; if (!b) return;
+      const d = host._drag = { x: x0, y: y0 };
+      let ghost = null, over = null, raf = 0;
+      const target = () => { const at = document.elementFromPoint(d.x, d.y)?.closest("[data-drop]"); if (!at) return null; if (how === "walk") return at;
+        return [...at.querySelectorAll(".bg-cell")].reduce((m, c) => { const r = c.getBoundingClientRect(), q = Math.hypot(r.left + r.width / 2 - d.x, r.top + r.height / 2 - d.y); return !m || q < m.q ? { q, c } : m; }, null)?.c; };
+      const show = () => { ghost.style.transform = `translate(${d.x}px, ${d.y}px) translate(-50%, -50%)`; const t = target(); if (t !== over) { over?.classList.remove("over"); t?.classList.add("over"); over = t; } };
+      const roll = () => { const edge = 70, v = d.y < edge ? d.y - edge : d.y > innerHeight - edge ? d.y - innerHeight + edge : 0; if (v) { scrollBy(0, v / 5); show(); } raf = requestAnimationFrame(roll); };
+      const move = (ev) => {
+        if (ev.pointerId !== id) return;
+        d.x = ev.clientX; d.y = ev.clientY;
+        if (!ghost) {
+          if (Math.hypot(d.x - x0, d.y - y0) < 7) return;
+          ghost = document.createElement("div"); ghost.className = "bg-ghost"; ghost.append(el.querySelector("svg").cloneNode(true));
+          const area = host.querySelector("[data-drop]").getBoundingClientRect().width;
+          ghost.style.width = `${how === "walk" ? area * patchSize(keptBadges(how).length + (placed ? 0 : 1)) / 100 : area / WALL_COLS * .86}px`;
+          document.body.append(ghost); el.classList.add("lifted"); raf = requestAnimationFrame(roll);
+        }
+        show();
+      };
+      const end = (ev) => {
+        if (ev.pointerId !== id) return;
+        removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
+        host._drag = null; cancelAnimationFrame(raf);
+        if (!ghost) { renderBadges(); return; }
+        const t = ev.type === "pointerup" ? target() : null;
+        ghost.remove(); over?.classList.remove("over"); el.classList.remove("lifted");
+        wasDrag = true; setTimeout(() => { wasDrag = false; }, 50);       // the click that follows isn't a tap
+        if (!t) { renderBadges(); return; }
+        state.justHung = b.key;
+        if (how === "walk") {
+          const r = t.getBoundingClientRect(), within = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+          saveBadges({ [b.key]: withPlace(b, { x: +within((d.x - r.left) / r.width * 100, BAG.x).toFixed(1), y: +within((d.y - r.top) / r.height * BAG.h, BAG.y).toFixed(1), r: placed ? b.saved.r : Math.round(Math.random() * 18 - 9) }) });
+          return;
+        }
+        const slot = +t.dataset.slot, there = keptBadges(how).find((x) => x.saved.slot === slot && x.key !== b.key), out = { [b.key]: withPlace(b, { slot }) };
+        if (there) out[there.key] = withPlace(there, placed ? { slot: b.saved.slot } : freeSpots(how, 1)[0]);
+        saveBadges(out);
+      };
+      addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+    });
+  })();
 
   // ---------- Year in review: each year of your running, counted from your first run (review.py) ----------
   function loadReview() {
@@ -5288,7 +5495,7 @@
   }
 
   // ---------- pages (#/, #/schedule, #/pbs, #/runs) ----------
-  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", places: "Places", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review" };
+  const PAGES = { overview: "Overview", schedule: "Workout Schedule", pbs: "All-time PBs", predictions: "Predictions", runs: "Runs", walks: "Walks", routes: "Routes", places: "Places", strength: "Strength", lifts: "Strength progress", hevy: "Hevy import", shoes: "Shoes", photos: "Photos from Strava", workout: "Workout", more: "More", review: "Year in review", badges: "Badges" };
   const RANGE_PAGES = new Set(["overview", "runs", "strength", "lifts"]);
   // Strength progress (behind More on a phone) is the Strength page's lifts, muscle groups and records
   const sectionOf = (page) => (page === "lifts" || page === "hevy" ? "strength" : page === "shoes" ? "runs" : page);
@@ -5318,6 +5525,7 @@
     if (page === "more") { pushView(); backupView(); }
     if (page === "review") loadReview();
     if (page === "places") loadPlaces();
+    if (page === "badges") { loadPlaces(); loadBadges(); } else state.arranging = false;
   }
   addEventListener("hashchange", () => { showPage(); scrollTo(0, 0); });
 
@@ -5343,6 +5551,7 @@
     if (currentPage() === "routes") renderRoutes();
     if (currentPage() === "review") renderReview();
     if (currentPage() === "places") renderPlaces();
+    if (currentPage() === "badges") renderBadges();
   }
 
   // Opening the app: draw the copy of the data saved on this device straight away, then the fresh one when it
@@ -5388,7 +5597,7 @@
       const back = state.offline && !saved;
       if (!opts || !saved) state.offline = saved ? (res.headers.get("x-saved-at") || true) : null;
       if (!saved) { load.answered = Date.now(); state.connecting = false; }
-      if (back) { loadPlan(); loadPred(); loadReview(); loadPlaces(); loadGoals(); loadPathsAgain(); }      // those had saved copies too
+      if (back) { loadPlan(); loadPred(); loadReview(); loadPlaces(); loadBadges(); loadGoals(); loadPathsAgain(); }      // those had saved copies too
       const body = await res.json();
       if (!res.ok || body.error) throw new Error(body.error || res.statusText);
       if (res.headers.get("x-refreshing")) followSync();
@@ -5460,6 +5669,7 @@
   loadPred();
   loadReview();
   loadPlaces();
+  loadBadges();
   loadGoals();
 
   // Back to the app after a while (e.g. reopening it from the home screen after a run): pick up anything the
@@ -5467,6 +5677,6 @@
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadReview(); loadPlaces(); loadGoals(); loadPathsAgain(); }
+    if (hiddenAt && Date.now() - hiddenAt > 2 * 60e3 && $("#wkt").hidden) { load("/api/runs"); loadPlan(); loadPred(); loadReview(); loadPlaces(); loadBadges(); loadGoals(); loadPathsAgain(); }
   });
 })();

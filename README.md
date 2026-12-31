@@ -16,6 +16,7 @@ a calendar heatmap of the year, and a table of recent runs. It has km/mi and dat
 | Year in review | `#/review` | A look back at each year of your running, counted from your first run: distance, time, climb, month by month, fastest efforts and PBs, races, habits, the gym, walks, shoes and photos (see "Year in review") |
 | Routes | `#/routes` | Route ideas for a run of the distance you pick, built from the roads you've run, on a map of every path you run |
 | Places | `#/places` | The countries, cities, towns and villages your runs and walks have been to, and the landmarks, viewpoints and nature reserves they passed (see [Places](#places)) |
+| Badges | `#/badges` | A bag of patches for places you've walked and a wall of medals for places you've run (see [Badges](#badges)) |
 | Workout | `#/workout` | Log a gym workout as you do it, like Hevy: your routines, a blank workout, and routines to create and edit (see "Logging workouts") |
 | Strength | `#/strength` | Gym sessions from Hevy matched to your watch's Strength activities: sessions, time, volume and sets, gym time per week, progress on any exercise (estimated 1-rep max), sets per muscle group, personal records and every session. Click a session for its sets, the muscles it worked, heart rate and zones. Upload your Hevy export here (see "Strength workouts") |
 
@@ -566,11 +567,13 @@ files it downloads the picture instead.
 - `planner.py`: suggests routes of a given distance from the paths you run, for the Routes page
 - `paths.py`: merges your runs' GPS into a network of the paths you run, for the Your paths map
 - `osm.py`: fetches footpaths and streets near you from OpenStreetMap, for route ideas where you haven't run
+- `badges.py`: keeps where you've put your badges, and those you said no to. The artwork is in `static/badges.js`
+- `data/badges.json` (created by the app, not committed): the same, saved. It can't be worked out again
 - `places.py`: looks up the towns, countries and points of interest on your routes, for the Places page
 - `data/osm/` (created by the app, not committed): what OpenStreetMap said about each map square, fetched again if deleted (so not in backups)
 - `backup.py`: nightly backups, the download in More, and restoring one
 - `data/backups/` (created by the app, not committed): the nightly backups and a copy of your photos
-- `tests/`: checks of what a sync does when Garmin fails, of syncs in the background, of backing up and restoring, and of matching routes to places, on made-up data. Run them with `python -m unittest discover tests`
+- `tests/`: checks of what a sync does when Garmin fails, of syncs in the background, of backing up and restoring, of matching routes to places, and of saving badges, on made-up data. Run them with `python -m unittest discover tests`
 - `app.py`: Flask server: localhost only unless `--host` is given (`--demo`, `--port`, `--host`); optional password and background sync
 - `config.py`: where data and tokens are stored, and the environment-variable settings
 - `Dockerfile`, `docker-compose.yml`: container setup (see "Running it on a server with Docker")
@@ -823,6 +826,25 @@ them), but never a route, a date or which places you passed: the matching is don
 The first time takes several minutes, as the service limits how fast it can be asked. After that it's only asked when you go
 somewhere new. If it can't be reached, the app leaves it half an hour and then tries again after the next sync, or when
 you next open the app.
+
+## Badges
+
+Going somewhere of note for the first time earns a badge: a patch for your bag if you walked there, a medal for your wall if you
+ran (or one of each). Countries, cities, national parks, airports, and landmarks and nature spots with a Wikipedia page
+count. For anywhere else you've been, open it on the Places page and choose **Make a patch** or **Make a medal**.
+
+- A chip on Plan and Runs says when there's a new one. Tap it to put the badge up, choose where it goes, or say no thanks. When
+  there are more than five, it opens the Badges page instead, where you can put them all up at once.
+- On the Badges page, drag new ones into place from the row at the top. To move one that's already up, drag it with a mouse,
+  or tap **Rearrange** first on a phone. Dropping a medal on another swaps them.
+- Tap a badge to see when you were first there, or to take it down. Those you've said no to are at the bottom of the page, and can be
+  put up from there.
+
+The artwork is in `static/badges.js`, as code rather than image files, so it stays sharp at any size and nothing is
+looked up. Some places have a drawing of their own. Anywhere else gets a picture for its kind (a castle, a beach, a pier), in one of
+a few colours, and changes by itself if a drawing is added later. To add one, see the note at the top of that file.
+
+Badges work offline: what you change is sent when you're back.
 
 ## Run analysis
 
