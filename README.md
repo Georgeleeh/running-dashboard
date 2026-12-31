@@ -813,7 +813,8 @@ walk's pop-up lists its places too, marking those you went to for the first time
   side of a harbour usually doesn't count.
 - **Points of interest:** a route passes within 75 m, or goes inside. Landmarks are castles, forts, cathedrals, monuments,
   ruins, ancient sites, piers, windmills, lighthouses and tourist attractions; nature is hilltops, beaches, waterfalls,
-  viewpoints and nature reserves. Only those with a name on OpenStreetMap count.
+  viewpoints and nature reserves. Only those with a name on OpenStreetMap count, and not
+  ticket offices, car parks and the like.
 - **Countries:** that of the nearest town. England, Scotland, Wales and Northern Ireland count separately.
 
 **What's sent:** the names come from OpenStreetMap's public Overpass service. The map is split into squares about 11 km

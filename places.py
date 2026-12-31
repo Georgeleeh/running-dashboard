@@ -60,6 +60,8 @@ KINDS = [
 # names that say no more than the kind does
 _DULL = re.compile(r"^(site of )?(bowl |round |long |disc |bell |saucer )?(barrows?|tumulus|tumuli|cairn|earthworks?|enclosure|ruins?|viewpoint|"
                    r"view ?point|the beach|beach|pier|jetty|pontoon|pill ?box|monument|trig(onometry)? (point|pillar))( \d+)?$", re.I)
+# part of somewhere, not a place itself. Checked as routes are matched, so it covers squares already looked up
+_PART = re.compile(r"\b(ticket (office|booth|kiosk)|tickets|car park|gift shop|toilets?|entrance|exit)$", re.I)
 _UK = {"GB-ENG": "England", "GB-SCT": "Scotland", "GB-WLS": "Wales", "GB-NIR": "Northern Ireland"}
 
 _filling = threading.Lock()
@@ -280,7 +282,7 @@ def _visit(key: str, squares: dict) -> dict:
     here = [d for s in {square(*p) for p in pts} if (d := squares(s))]
     towns = {t["id"]: t for d in here for t in d["towns"]}
     pois = {}
-    for poi in (x for d in here for x in d["pois"]):
+    for poi in (x for d in here for x in d["pois"] if not _PART.search(x["name"])):
         s, w, n, e = poi.get("box") or poi.setdefault("box", _box(poi))
         ys, xs = (int(s // CELL), int(n // CELL)), (int(w // CELL), int(e // CELL))
         near = [p for (y, x), ps in cells.items() if ys[0] <= y <= ys[1] and xs[0] <= x <= xs[1]

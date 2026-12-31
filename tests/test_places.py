@@ -101,6 +101,12 @@ class Places(unittest.TestCase):
         town = next(p for p in places.summary([run], [walk])["places"] if p["name"] == "Midton")
         self.assertEqual(town["acts"], [["walk:1", "2026-01-01"], ["run:2", "2026-01-02"]])
 
+    def test_a_ticket_office_is_not_a_place(self):
+        run = self.north("1")
+        named = [node(i, LAT, LON, tourism="attraction", name=n) for i, n in enumerate(("Odd House", "Odd House ticket office", "Exit Gate Museum"), 1)]
+        self.fill([run], lambda *a, **k: answers({"elements": named}))
+        self.assertEqual(self.names(places.summary([run], [])), {"Odd House", "Exit Gate Museum"})
+
     def test_the_next_town_along_does_not_count(self):
         run = self.route("1", [(LAT, LON + 1500 * M), (LAT, LON + 1600 * M)])      # 1.4 km from Overton, but well inside the city
         city, town = node(1, LAT, LON, place="city", name="Bigville"), node(2, LAT, LON + 3000 * M, place="town", name="Overton")
