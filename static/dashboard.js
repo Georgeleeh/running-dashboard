@@ -4868,6 +4868,9 @@
     D.shoes = [...shoes].sort((a, b) => b[1] - a[1]);
     D.photos = [...runs.map((r) => [`run:${r.id}`, r]), ...walks.map((w) => [`walk:${w.id}`, w]), ...gym.map((g) => [`gym:${g.id}`, g])]
       .sort((a, b) => a[1].date - b[1].date).flatMap(([k]) => mediaOf(k).filter((m) => !m.pending && m.kind !== "video"));
+    // badges earned this year (by when you first ran or walked there), apart from those you said no to
+    const from = dayKey(start), to = dayKey(end);
+    [D.medals, D.patches] = ["run", "walk"].map((how) => badgesOf(how).filter((b) => b.acts.length && b.acts[0][1] >= from && b.acts[0][1] < to && !b.saved?.no).map((b) => ({ how, p: b.p })));
     // goals: those hit this year, and those set this year
     D.goalsHit = (state.goals || []).filter((g) => g.hit && inYear({ date: parseDate(g.hit.start) }));
     D.goalsSet = (state.goals || []).filter((g) => inYear({ date: new Date(g.since) }) || D.goalsHit.includes(g));
@@ -4919,6 +4922,15 @@
       for (const p of L) p.name ||= day(new Date(p.routes[0].date + "T00:00"), { day: "numeric", month: "short" });
       c.big(L.length > 1 ? `${L.length} places` : L[0].name, 400, 130);
       c.places(a, 450); } });
+    if (D.medals.length + D.patches.length) { const all = D.medals.length + D.patches.length;
+      // more than fit: the countries, cities and best-known places first, still in the order you went
+      const top = (bs, most) => { if (bs.length <= most) return bs;
+        const rank = (b) => (b.p.group === "country" ? 0 : b.p.group === "town" ? 1 : ["National park", "Airport"].includes(b.p.kind) ? 2 : 3);
+        const keep = new Set([...bs].sort((x, y) => rank(x) - rank(y)).slice(0, most)); return bs.filter((b) => keep.has(b)); };
+      const sets = [["medal", D.medals, 48], ["patch", D.patches, 24]].filter(([, bs]) => bs.length)
+        .map(([what, bs, most]) => ({ what, label: `${bs.length} ${what === "medal" ? (bs.length === 1 ? "MEDAL" : "MEDALS") : bs.length === 1 ? "PATCH" : "PATCHES"} ${what === "medal" ? "FROM RUNS" : "FROM WALKS"}${bs.length > most ? ` · ${most} SHOWN` : ""}`, list: top(bs, most) }));
+      add({ alt: `Badges: ${plural(D.medals.length, "medal")} and ${D.patches.length} ${D.patches.length === 1 ? "patch" : "patches"}`, badges: sets, draw: (c) => {
+        c.kicker("PLACES YOU COLLECTED", 260); c.big(plural(all, "badge"), 400, 130); c.badges(sets, 460); } }); }
     if (D.goalsSet.length) add({ alt: `Goals: ${D.goalsHit.length} hit`, draw: (c) => {
       c.kicker("YOUR GOALS", 300); c.big(`${D.goalsHit.length} hit`, 470, 150);
       // a trophy for each, filling one after another: full for a goal hit, part-full for the one you're on
@@ -5102,6 +5114,27 @@
           set(40, 800); const lw = ctx.measureText(label).width; ctx.fillStyle = "rgba(0,0,0,.45)"; round(box.x + 24, box.y + box.h - 92, lw + 48, 68, 34); ctx.fill();
           set(40, 800); ctx.fillText(label, box.x + 48, box.y + box.h - 44); }
         slot += Math.ceil((350 + months.length * each + DRAW + FADE) / ANIM_STEP); },
+      // medals hanging on a wall and patches on the bag's cloth, as big as fit, popping in one after another
+      badges: (sets, y) => { const W = RW - 2 * RM, pad = 34, head = 66, gap = 18, H = RH - 190 - y, ratio = (s) => (s.what === "medal" ? 278 / 212 : 1);
+        const size = (cols) => Math.min(300, (W - 2 * pad - gap * (cols - 1)) / cols);
+        const tall = (s, cols) => { const rows = Math.ceil(s.list.length / cols); return rows * size(cols) * ratio(s) + (rows - 1) * gap + 2 * pad; };
+        const all = (cols) => sets.reduce((h, s) => h + head + tall(s, cols), 0) + (sets.length - 1) * 26;
+        let cols = 2; while (cols < 10 && all(cols) > H) cols++;
+        const w = size(cols), count = sets.reduce((k, s) => k + s.list.length, 0), each = Math.min(160, 3200 / count); const start = at(); let done = 0;
+        y += Math.max(0, (H - all(cols)) / 3);                      // sit a little lower when there's room
+        for (const s of sets) { const h = tall(s, cols), h1 = w * ratio(s), wall = s.what === "medal", yy = y + head;
+          enter(prog(start), () => { set(32, 800, 0.9); ctx.letterSpacing = "2px"; ctx.fillText(s.label, RM, y + 40); ctx.letterSpacing = "0px";
+            ctx.fillStyle = wall ? "#e8ddca" : "#b98a50"; round(RM, yy, W, h, 36); ctx.fill();
+            if (wall) { ctx.fillStyle = "#9c7648"; for (let k = 0; k < Math.ceil(s.list.length / cols); k++) { round(RM + 14, yy + pad - 8 + k * (h1 + gap), W - 28, 12, 5); ctx.fill(); } }
+            else { ctx.strokeStyle = "#e6c48f"; ctx.lineWidth = 4; ctx.setLineDash([18, 12]); round(RM + 14, yy + 14, W - 28, h - 28, 26); ctx.stroke(); ctx.setLineDash([]); } }, 0, 0);
+          s.list.forEach((b, i) => { const row = Math.floor(i / cols), inRow = Math.min(cols, s.list.length - row * cols), x = RM + (W - inRow * w - (inRow - 1) * gap) / 2 + (i % cols) * (w + gap), by = yy + pad + row * (h1 + gap), q = prog(start + 350 + done++ * each, 420);
+            if (q <= 0 || !b.art) return;
+            ctx.save(); ctx.globalAlpha = q;                         // a medal drops onto its hook; a patch is pressed on, a little askew
+            if (wall) ctx.drawImage(b.art, x, by - (1 - q) * 60, w, h1);
+            else { const z = 1.35 - 0.35 * q; ctx.translate(x + w / 2, by + w / 2); ctx.rotate(([-5, 3, -2, 6, -4][i % 5] * Math.PI) / 180); ctx.scale(z, z); ctx.drawImage(b.art, -w / 2, -w / 2, w, w); }
+            ctx.restore(); });
+          y = yy + h + 26; }
+        slot += Math.ceil((350 + count * each) / ANIM_STEP); },
       // trophies in rows of three, coming in together, then filling with gold one after another
       trophies: (list, y) => { const n = list.length, cols = Math.min(3, n), cw = (RW - 2 * RM) / 3, sc = n > 3 ? 2.9 : 3.4, tw = 64 * sc, th = 72 * sc;
         const rowH = th + 230, inAt = at(), fill0 = inAt + 500, FILL = 900;
@@ -5168,6 +5201,11 @@
     page.track = page.trackPts || null;
     if (page.photos && !page.loaded) page.loaded = page.photos = await Promise.all(page.photos.map((m) => new Promise((ok) => {
       const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = mediaSrc(m, true); })));
+    // the badges' drawings, each made into a picture once, so they're quick to move
+    if (page.badges) await Promise.all(page.badges.flatMap((s) => s.list).map((b) => new Promise((ok) => {
+      const w = 320, h = Math.round(b.how === "run" ? (w * 278) / 212 : w), img = new Image();
+      img.onload = () => { const cv = document.createElement("canvas"); cv.width = w; cv.height = h; cv.getContext("2d").drawImage(img, 0, 0, w, h); b.art = cv; ok(); }; img.onerror = ok;
+      img.src = "data:image/svg+xml," + encodeURIComponent(Badges.svg(b.p, b.how).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" `)); })));
     if (page.places && !page.placeList) { try { const res = await fetch(page.places); if (res.ok) page.placeList = await res.json(); } catch {}
       if (!page.placeList) return page; }                          // offline: tried again next time it's opened
     page.ready = true; return page;
@@ -5180,7 +5218,7 @@
     if (!R.years.length) { host.innerHTML = `<p class="empty">Your year in review starts with your first run.</p>`; return; }
     const want = +location.hash.split("/")[2], ys = R.years;
     const y = ys.find((x) => x.n === want) || ys.filter((x) => x.ready).at(-1) || ys.at(-1);
-    const key = `${y.n}|${state.unit}|${allRuns().length}|${allWalks().length}|${allSessions().length}|${(state.goals || []).length}|${Object.keys(state.media?.items || {}).length}`;
+    const key = `${y.n}|${state.unit}|${allRuns().length}|${allWalks().length}|${allSessions().length}|${(state.goals || []).length}|${Object.keys(state.media?.items || {}).length}|${state.placesN || 0}|${Object.values(state.badges || {}).filter((b) => !b.no).length}/${Object.keys(state.badges || {}).length}|${!!state.badges}|${!!host._waited}`;
     if (host._key === key) return;
     host._key = key;
     const D = reviewData(y), pages = reviewPages(D);
@@ -5196,6 +5234,8 @@
       <p class="hint">Tap a page to open it full screen, and share it from there: to Instagram Stories, WhatsApp or anywhere your phone shares pictures.</p>`;
     host.querySelectorAll(".rv-thumbs canvas").forEach((cv, i) => preparePage(pages[i]).then((p) => cv.isConnected && paintPage(cv, p, D, i, pages.length)));
     // opened from the notification or Plan's chip (#/review/1): straight into the pages
+    // (once the badges are in, or after 3 seconds without them, so their page isn't left out)
+    if (!host._waited && !(state.places && state.badges)) { host._timer ||= setTimeout(() => { host._waited = true; if (currentPage() === "review") renderReview(); }, 3000); return; }
     if (want && y.ready && state.reviewAutoplay !== location.hash) { state.reviewAutoplay = location.hash; openStory(D, pages, 0); }
   }
   $("#review").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) $("#review")._open?.(+b.dataset.i); });

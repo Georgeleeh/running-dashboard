@@ -396,6 +396,8 @@ share sheet: Instagram Stories, WhatsApp, Messages and the rest. It's always the
 - everywhere you ran: your routes drawing themselves month by month, the place you run most in a big box (the roads you
   run most end up brightest) and everywhere else in a small box each. Runs starting within 8 km of each other are one
   place, named from the town Garmin puts in a run's name, else the run's title or date; nothing is looked up online
+- your [badges](#badges) from that year: medals dropping onto the wall and patches pressed onto the bag, for the places you
+  first ran or walked in that year. Those you said no to are left out
 - your goals that year as a row of trophies that fill with gold one after another (with sparkles for each goal hit, and
   the one you're still on filled as far as you've got), then a page for each goal hit: when, on which run, its distance
   and time, and its route

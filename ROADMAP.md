@@ -4,9 +4,10 @@ Ideas to build next, roughly in the order we're likely to get to them. Tick them
 
 ## Up next
 
-- [ ] **Badges in the year in review**: a page with the patches and medals earned that year.
+Nothing planned: pick the next idea.
 
 ## Done
+- [x] **Year in review: badges**: a page with the medals and patches earned that year.
 - [x] **Badges**: patches on a bag for places you've walked and medals on a wall for places you've run, to drag into place.
 - [x] **Updates itself**: the server checks GitHub every 5 minutes, tests new versions, backs up, switches over, and goes
   back if one doesn't work, with a notification each time.
