@@ -184,7 +184,21 @@ window.Badges = (() => {
   const plus = (x, y, w, t, f) => R(x - w / 2, y - t / 2, w, t, f) + R(x - t / 2, y - w / 2, t, w, f);
   const shield = (x, y, w, h, f, x2 = "") => P(`M${x} ${y}h${w}v${h * .55}q0 ${h * .3} ${-w / 2} ${h * .45}q${-w / 2} ${-h * .15} ${-w / 2} ${-h * .45}Z`, f, x2);
   const jack = `<svg width="45" height="30" viewBox="0 0 60 30" preserveAspectRatio="none"><rect width="60" height="30" fill="#012169"/>${L("M0 0L60 30M60 0L0 30", "#fff", 6)}${P("M0 0L30 15H25L0 2.500ZM60 0L35 15H30L55 0ZM60 30L30 15H35L60 27.500ZM0 30L25 15H30L5 30Z", "#c8102e")}${L("M30 0V30M0 15H60", "#fff", 10)}${L("M30 0V30M0 15H60", "#c8102e", 6)}</svg>`;
+  // the Welsh dragon, simplified: drawn 980 by 588, then made small
+  const dragon = () => { const red = "#c8102e", dark = "#6d0a1b", edge = `stroke="${dark}" stroke-width="5" stroke-linejoin="round"`, body = (d) => P(d, red, edge), line = (d) => L(d, dark, 5);
+    const foot = (x, y) => G(`translate(${x} ${y})`, body("M275 462Q250 490 215 486Q190 470 164 479Q178 491 195 494Q170 492 151 510Q178 513 190 509Q170 520 170 538Q192 527 210 526Q250 513 278 515Q300 531 343 528Q330 506 290 500Z"));
+    return G("translate(45 30.400) scale(.096) translate(-491 -294)",
+      L("M680 314C790 326 824 292 820 250C814 212 740 212 738 245C738 270 776 272 800 262", dark, 44) + L("M680 314C790 326 824 292 820 250C814 212 740 212 738 245C738 270 776 272 800 262", red, 34) + body("M871 102L884 222L854 196L838 236L812 222L834 190L780 196Z") +
+      foot(0, 0) + foot(228, 2) + foot(472, 4) +
+      body("M610 355Q700 372 748 392Q764 430 752 468L766 492Q790 430 776 392L816 410Q780 360 715 338L620 290Z") + body("M470 380Q450 430 520 447Q532 462 504 470L520 500Q575 482 606 442L643 455Q640 428 606 426Q560 405 580 380L640 340L520 330Z") +
+      body("M147 303Q165 345 200 370Q236 400 232 448L252 408L300 404L300 360Q215 350 180 310Q188 280 174 254Q196 244 194 222Q200 205 182 200Q184 222 166 232Q172 212 166 200Q160 182 141 184Q156 200 148 236Q138 226 130 212Q122 198 102 207Q118 214 122 240Q140 262 137 288Q112 308 114 326L98 345Q122 350 128 328Z") +
+      body("M310 340Q290 400 275 470L290 500Q305 460 352 416L368 460Q388 430 378 395Z") +
+      body("M172 128Q205 97 255 99L268 86Q300 78 328 84Q345 64 376 62L382 48Q388 66 378 78L404 58Q406 80 396 88L412 85Q398 108 372 112Q384 130 415 146Q398 144 388 152Q390 168 416 182Q396 181 386 189Q388 205 412 220Q394 220 382 228Q384 240 406 249Q388 248 381 256L386 272L640 280L740 300L720 345L620 365Q540 350 520 372Q480 395 452 400Q400 428 375 400L300 405Q255 398 262 372Q246 362 252 338Q244 315 250 290Q244 262 267 245Q262 222 280 210Q282 186 296 174L276 176L268 196L262 184L255 208L246 178Q238 168 246 162L312 164L310 150Q292 118 262 128L252 142Q232 142 236 128Q210 121 172 128Z") +
+      L("M712 317.500L752 320", red, 33) + body("M310 144L176 149L190 136L119 112Q140 158 182 179L176 163L310 163Z") + line("M330 180Q300 240 312 318M268 246Q290 256 312 250M250 292Q275 302 304 296M252 340Q275 346 300 342M282 211L318 214") +
+      body("M456 262L456 205Q462 180 500 155L647 59Q628 110 650 119L700 108L787 70Q720 105 730 135L754 157Q680 165 685 225L699 255Q650 245 628 285L634 319Q580 315 555 352Q515 345 487 376Q450 345 421 382Q400 350 375 367L373 345L343 365L343 340L297 339Q340 280 410 267Z") +
+      line("M458 282L421 378M458 282L487 372M473 269L555 348M488 257L630 316M500 236L695 254M502 220L750 158M517 195L700 116") + C(287, 107, 11, "#fff") + C(290, 107, 5.5, "#111")); };
   const FLAGS = {
+    wales: () => H("#fff", "#00a03c") + dragon(),
     england: () => R(0, 0, 90, 60, "#fff") + R(39, 0, 12, 60, "#ce1124") + R(0, 24, 90, 12, "#ce1124"),
     scotland: () => R(0, 0, 90, 60, "#005eb8") + L("M-5 -3.330L95 63.330M95 -3.330L-5 63.330", "#fff", 11),
     malta: () => V("#fff", "#cf142b") + G("translate(12 12)", P("M-7 -2V2H-2V7H2V2H7V-2H2V-7H-2V-2Z", "#a9adb3", 'stroke="#cf142b" stroke-width="1"') + C(0, 0, 2, "#8b9097")),
@@ -230,7 +244,7 @@ window.Badges = (() => {
     return `<svg class="bdg" viewBox="-106 -106 212 212" ${title}>${box(edge(INK, 10) + `<path d="${d}" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="5.8" stroke-dasharray="3 2"/><path d="${d}" fill="none" stroke="${INK}" stroke-width="4.200"/>` + flag)}</svg>`;
   }
   // medal ribbons that suit the flag better than blue
-  const RIBBON = { england: "#ce1124", scotland: "#005eb8", malta: "#cf142b", austria: "#ed2939", germany: "#d00000", france: "#0055a4", italy: "#009246", ireland: "#169b62", spain: "#aa151b", portugal: "#046a38", switzerland: "#da291c", denmark: "#c8102e", norway: "#ba0c2f", poland: "#dc143c",
+  const RIBBON = { england: "#ce1124", scotland: "#005eb8", wales: "#00a03c", malta: "#cf142b", austria: "#ed2939", germany: "#d00000", france: "#0055a4", italy: "#009246", ireland: "#169b62", spain: "#aa151b", portugal: "#046a38", switzerland: "#da291c", denmark: "#c8102e", norway: "#ba0c2f", poland: "#dc143c",
     netherlands: "#e8730c", belgium: "#c8102e", japan: "#bc002d", canada: "#d80621", "united states": "#3c3b6e", morocco: "#c1272d", türkiye: "#e30a17", turkey: "#e30a17", "south africa": "#007749", "new zealand": "#111111", australia: "#00843d", hungary: "#477050", croatia: "#d00000", jamaica: "#009b3a", brazil: "#009c3b", nepal: "#dc143c", china: "#ee1c25", vietnam: "#da251d" };
   const ribbon = (s, ring, y) => P(`M${-44 * s} -172H${-8 * s}L${26 * s} ${y}H${-10 * s}Z`, ring) + P(`M${-32 * s} -172H${-20 * s}L${14 * s} ${y}H${2 * s}Z`, "#fff", 'opacity=".9"');
 
